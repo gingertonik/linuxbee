@@ -213,6 +213,47 @@ desktop library (an empty one is the library); `sendToTrash` and
 `moveFilesToTrash` are these with the library. `pathInTrash` is
 written for `Went` only.
 
+## FD-TIDY: the trash is tidied before files are sent
+
+Moving files to the trash (the CLI's `trash`, and Delete Files) first
+tidies each trash the regular files given would go to: the data
+folder's own when a file is on its disk, else the two of the file's
+disk (fix-h2b; Trash F6 of the audit, and the orchestrator's rules of
+11-23 09:11 and 09:14). A kill inside the desktop library's mover can
+leave a file with no record, or a record with no file.
+
+The rules, in the owner's real trash:
+
+- A record whose file is there is never removed. An empty one is kept
+  too, and its file is named as one with no usable record.
+- No file is ever removed. A file with no record is named, and not
+  touched (FD-TAKEN still keeps its name while we send).
+- A record with no file is removed only when its last change is more
+  than 10 minutes old: the freedesktop trash writes the record first,
+  so a younger one may be another program's, mid-trash.
+  `LINUXBEE_LEFTOVER_AGE` names another age in seconds, for the tests.
+
+Only the trash's own `files` and `info` are looked in, and neither is
+gone into through a link. Only regular files in `info` whose names end
+`.trashinfo` (and are more than that) are records; nothing else there is
+judged. A send of nothing (no regular file given) tidies nothing.
+
+What was done and found is said once, after the outcomes: on the CLI
+(FD-CLI) as
+
+```
+removed N trash records with no file
+N files in the trash have no record:
+  PATH
+N files in the trash have an empty record:
+  PATH
+```
+
+(`removed 1 trash record with no file`, `1 file in the trash has no
+record:`, `1 file in the trash has an empty record:` for one; a part
+with nothing in it is not said). The exit status does not change. The
+window says it in the Delete Files line (library-shell.md, SH-DELETE).
+
 ## FD-CLI
 
 ```
