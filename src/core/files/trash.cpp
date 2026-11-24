@@ -1,6 +1,7 @@
 #include "files/trash.h"
 
 #include "files/names.h"
+#include "files/trashtidy.h"
 
 #include <QDir>
 #include <QFile>
@@ -189,8 +190,8 @@ private:
 }
 
 // Every trash a file in `folder` can go to: the one of the data folder, and the two on the file's
-// own disk, whichever the library picks.
-static QStringList trashesFor(const QString &folder, const QString &trash)
+// own disk, whichever the library picks. (Declared in trashtidy.h, which tidies the same trashes.)
+QStringList trashesFor(const QString &folder, const QString &trash)
 {
     QStringList trashes { trash };
     const QString top = QStorageInfo(folder).rootPath();

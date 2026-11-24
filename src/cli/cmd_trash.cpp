@@ -2,6 +2,7 @@
 
 #include "command.h"
 #include "files/trash.h"
+#include "files/trashtidy.h"
 
 namespace {
 
@@ -22,6 +23,8 @@ int runTrash(const QStringList &arguments)
     using Status = linuxbee::TrashOutcome::Status;
     QTextStream out(stdout);
     bool all = true;
+    // FD-TIDY: the trashes are tidied first, and what was done is said after the outcomes.
+    const linuxbee::TrashTidy tidy = linuxbee::tidyTrashesFor(arguments);
     for (const linuxbee::TrashOutcome &outcome : linuxbee::moveFilesToTrash(arguments)) {
         switch (outcome.status) {
         case Status::Trashed:
@@ -42,6 +45,22 @@ int runTrash(const QStringList &arguments)
             break;
         }
     }
+    if (tidy.removedRecords == 1)
+        out << "removed 1 trash record with no file\n";
+    else if (tidy.removedRecords > 1)
+        out << QStringLiteral("removed %1 trash records with no file").arg(tidy.removedRecords)
+            << '\n';
+    const auto say = [&out](const QStringList &paths, const QString &one, const QString &many) {
+        if (paths.isEmpty())
+            return;
+        out << (paths.size() == 1 ? one : many.arg(paths.size())) << '\n';
+        for (const QString &path : paths)
+            out << QStringLiteral("  ") << path << '\n';
+    };
+    say(tidy.noRecord, QStringLiteral("1 file in the trash has no record:"),
+        QStringLiteral("%1 files in the trash have no record:"));
+    say(tidy.emptyRecord, QStringLiteral("1 file in the trash has an empty record:"),
+        QStringLiteral("%1 files in the trash have an empty record:"));
     out.flush();
     return all ? 0 : 3;
 }

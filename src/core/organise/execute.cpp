@@ -5,6 +5,9 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QSet>
+#include <QTemporaryFile>
+
+#include <cstdio>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -14,6 +17,7 @@
 #include "aftermath.h"
 #include "files/trash.h"
 #include "transfer.h"
+#include "trashrecord.h"
 
 namespace linuxbee {
 
@@ -58,22 +62,44 @@ QString waitingFolder(const QString &target)
 
 // O-REPLACED: the trash record of a file sent from the waiting folder names
 // that folder as the place it came from. Rewrites its Path to the target's
-// folder, which is the waiting folder without its name. False when the record
-// cannot be rewritten.
+// folder, which is the waiting folder without its name. The new text goes under a short spare
+// name in `info` (it does not end in .trashinfo, so no trash tool reads it), is written, checked,
+// flushed and fsync'd, and then renamed over the record: a kill or a full disk leaves the old
+// record, never an empty one. Not QSaveFile: its spare is the record's own name and an ending,
+// and a record of a 245-byte name is 255 bytes already. False, with the old record standing and
+// the spare removed, when anything fails.
 bool recordTargetPath(const QString &inTrash, const QString &waitingName)
 {
     const QFileInfo trashed(inTrash);
-    const QString record
-        = trashed.dir().filePath(QStringLiteral("../info/%1.trashinfo").arg(trashed.fileName()));
+    const QString infoFolder = trashed.dir().filePath(QStringLiteral("../info"));
+    const QString record = infoFolder + QStringLiteral("/%1.trashinfo").arg(trashed.fileName());
     QFile file(record);
     if (!file.open(QIODevice::ReadOnly))
         return false;
-    QByteArray text = file.readAll();
+    const QByteArray text = file.readAll();
+    const bool readWhole = file.error() == QFileDevice::NoError;
     file.close();
-    text.replace(QByteArray("/") + waitingName.toUtf8() + QByteArray("/"), QByteArray("/"));
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    if (!readWhole)
         return false;
-    return file.write(text) == text.size();
+    const QByteArray changed = organise::recordWithTargetPath(text, waitingName.toUtf8());
+    if (changed == text)
+        return true;
+    QTemporaryFile spare(infoFolder + QStringLiteral("/.lbrec-XXXXXX"));
+    if (!spare.open())
+        return false;
+    // The record's own permissions, not the spare's 0600.
+    spare.setPermissions(QFile::permissions(record));
+    if (spare.write(changed) != changed.size() || !spare.flush() || ::fsync(spare.handle()) != 0)
+        return false; // the spare is removed with the object
+    const QString spareName = spare.fileName();
+    spare.close();
+    spare.setAutoRemove(false);
+    if (::rename(QFile::encodeName(spareName).constData(), QFile::encodeName(record).constData())
+        != 0) {
+        QFile::remove(spareName); // the spare this call made
+        return false;
+    }
+    return true;
 }
 
 using FileId = std::pair<quint64, quint64>;
@@ -190,7 +216,17 @@ MoveOutcome carryOut(const PlannedMove &move, const OrganiseOptions &options,
             }
         } else {
             QString inTrash;
-            if (sendToTrash(aside, &inTrash)) {
+            // FD-NAMES: a name over 245 bytes is not sent; the old file stays where it waits.
+            const qsizetype nameBytes = QFileInfo(aside).fileName().toUtf8().size();
+            if (nameBytes > 245) {
+                outcome.replacedNow = aside;
+                outcome.message
+                    = QStringLiteral("replaced; the old file is still at %1: the name is too long "
+                                     "for the trash: %2 bytes, and the trash takes names of up to "
+                                     "245")
+                          .arg(aside)
+                          .arg(nameBytes);
+            } else if (sendToTrash(aside, &inTrash)) {
                 outcome.replacedNow = inTrash;
                 QDir().rmdir(waiting);
                 if (!recordTargetPath(inTrash, QFileInfo(waiting).fileName())) {

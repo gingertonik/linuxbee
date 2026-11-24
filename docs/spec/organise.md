@@ -434,9 +434,18 @@ told that a file was replaced.
   it had at the target; the trash adds a number if that name is taken
   there), and its trash record names the target path as the place it came
   from, so that restoring it puts it back where it was. No name the
-  organiser used while putting it aside shows in either. `replacedNow` is
+  organiser used while putting it aside shows in either. Only its `Path` line is changed, and the
+  waiting folder is taken out of it wherever it is, at the start (a
+  trash at the top of a disk writes the path from there) or inside. The
+  new record is written beside the old under a name no trash tool reads,
+  checked, forced to the disk and renamed over it, so that a kill or a
+  full disk leaves the old record and never an empty one (fix-h2b). `replacedNow` is
   its path in the trash.
 - Deleted, `replacedNow` is empty.
+- A name too long for the trash, more than 245 bytes (delete-files.md, FD-NAMES), is not sent:
+  the old file stays where it waits, `replacedNow` is that path, and `message` is `replaced; the
+  old file is still at PATH: the name is too long for the trash: N bytes, and the trash takes
+  names of up to 245` (fix-h2b).
 - Nothing the organiser made while putting the file aside is left in the
   target's folder: no file and no folder.
 - If the old file could be neither trashed nor deleted, the entry is still

@@ -200,6 +200,11 @@ The action's text is set whenever the view changes.
    `; K could not be moved` for the refused and the failed together,
    with its reason when it is one: `; 1 could not be moved: REASON`
    (delete-files.md, FD-TRASH and FD-NAMES).
+   Then what the tidy of the trash did and found (delete-files.md,
+   FD-TIDY): `; removed N trash records with no file` (`1 trash record`),
+   then `; the trash holds N files with no usable record` (`1 file`),
+   which counts files with no record and files with an empty one
+   together.
 
    When the library did not take the removal (library.md, L-FAILED),
    the files are in the trash all the same, and the message says

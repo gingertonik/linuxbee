@@ -3,6 +3,7 @@
 
 #include "actions/actionregistry.h"
 #include "files/trash.h"
+#include "files/trashtidy.h"
 #include "mainwindow/mainwindow.h"
 #include "navigator/navigatorpanel.h"
 #include "shell/scanrunner.h"
@@ -237,6 +238,8 @@ void LibraryShell::deleteSelected()
     int couldNot = 0; // refused and failed together
     QString whyNot; // the reason of the last of them
     QList<qint64> gone;
+    // FD-TIDY: the trashes are tidied first; the line says what was done and found.
+    const TrashTidy tidy = tidyTrashesFor(paths);
     for (const TrashOutcome &outcome : moveFilesToTrash(paths)) {
         switch (outcome.status) {
         case TrashOutcome::Status::Trashed:
@@ -292,6 +295,16 @@ void LibraryShell::deleteSelected()
         text += tr("; 1 could not be moved: %1").arg(whyNot); // SH-DELETE step 4, FD-NAMES
     else if (couldNot > 0)
         text += tr("; %1 could not be moved").arg(couldNot);
+    // SH-DELETE step 4, FD-TIDY: what the tidy of the trash did and found.
+    if (tidy.removedRecords == 1)
+        text += tr("; removed 1 trash record with no file");
+    else if (tidy.removedRecords > 1)
+        text += tr("; removed %1 trash records with no file").arg(tidy.removedRecords);
+    const qsizetype unusable = tidy.noRecord.size() + tidy.emptyRecord.size();
+    if (unusable == 1)
+        text += tr("; the trash holds 1 file with no usable record");
+    else if (unusable > 1)
+        text += tr("; the trash holds %1 files with no usable record").arg(unusable);
     showMessage(text);
 }
 
