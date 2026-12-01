@@ -387,29 +387,43 @@ px wide. The paths are in the tooltip (SH-SCAN-DETAILS).
 
 While the scan's line is shown, the status bar's tooltip lists the
 paths behind those two clauses, a part at a time, each part a heading
-and its paths indented by two spaces, one per line:
+and its paths indented by two spaces, one per line, what must be looked at first
+(fix-u2c; the review of fix-u1, item 3: the 40 lines went to the parts
+that need nothing first):
 
 ```
-Put back, set aside by Organise:
-  PATH
-Kept, set aside by Organise (a file has its name):
-  WAITING-PATH (beside PATH)
 Not put back, set aside by Organise (left where it is):
   WAITING-PATH (REASON)
 Not checked, set aside by Organise (left where it is):
   WAITING-PATH (beside PATH)
-Half-made files removed:
-  PATH
 Half-made files not checked (left where they are):
+  PATH
+Kept, set aside by Organise (a file has its name):
+  WAITING-PATH (beside PATH)
+Put back, set aside by Organise:
+  PATH
+Half-made files removed:
   PATH
 ```
 
 A part with no path is left out. A part names at most 20 paths, then
 `  and N more`. The tooltip has at most 40 lines in all, headings
 included: once 39 are written, one last line `and N more` counts every
-path not named. Each line is elided in the middle to 900 px at the
-tooltip's font, so that none is wrapped (fix-u1: a tooltip cannot
-scroll, and 25 deep paths in one part made it 1451 px high). The tooltip goes when any other line takes the status
+path not named. Each line is fitted to the width W, at the tooltip's
+font, so that none is wrapped (fix-u1: a tooltip cannot scroll, and 25
+deep paths in one part made it 1451 px high). W is
+`ui::detailsWidth()` (`shell/details.h`): 900 px, or the
+primary screen's available width less 100 px when that is less (fix-u2c;
+the review of fix-u1, item 7: a line of 900 px wrapped on a screen under
+about 910 px). A heading and an `and N more` line are elided in the
+middle to W. A path line is two spaces, the path shortened in its
+middle (Qt's `elidedText`, `Qt::ElideMiddle`), and its tail kept whole:
+` (REASON)`, so the path gets W less the two spaces and the tail; or,
+for a line with a second path, ` (beside ` the second path `)`, where the
+first path is shortened to half of what W leaves after the two spaces,
+` (beside ` and `)`, and the second to the rest (fix-u2c; item 4: the
+middle elision had cut a kept line's `(beside PATH)`). The scan's
+tooltip is `ui::scanDetails()`, in the same header. The tooltip goes when any other line takes the status
 bar, the shell's own or another's, and a scan with nothing for these
 clauses has none.
 

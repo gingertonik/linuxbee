@@ -1,4 +1,5 @@
 #include "shell/libraryshell.h"
+#include "shell/details.h"
 #include "shell/libraryshell_p.h"
 
 #include "actions/actionregistry.h"
@@ -56,6 +57,9 @@ bool shownInOwnOrder(const QString &nodeId)
     return nodeId.startsWith(kPlaylistPrefix) || nodeId == kPlayingNode;
 }
 
+}
+
+// fix-u2c: out of the unnamed namespace, declared in shell/details.h.
 // SH-SCAN-DETAILS: the paths of a scan's report, a part at a time, each on its own line after two
 // spaces, at most 20 a part and then `  and N more`; a part with none is left out. A tooltip cannot
 // scroll (fix-u1): it has at most 40 lines in all, headings included. Once 39 are written, a last
@@ -136,8 +140,6 @@ QString scanDetails(const ScanReport &report)
     for (QString &line : lines)
         line = metrics.elidedText(line, Qt::ElideMiddle, widest);
     return lines.join(QLatin1Char('\n'));
-}
-
 }
 
 LibraryShell::LibraryShell(MainWindow *window, ActionRegistry *actions, Library *library,
