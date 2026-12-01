@@ -143,6 +143,24 @@ used as it is. A leftover is recognised by the same shortened name
 (WS-KILLED, C-CLEAN), so the leftovers of another file whose name begins
 alike are left alone.
 
+### NM-SCRATCH-HOLD: a scratch file is held while it is written
+
+Every file linuxBee makes beside the owner's files while it writes
+(this copy, `.lbsave-`; the converter's part file, `.lbpart-`;
+Organise's spare copy, `.lbmove-`; and the file Organise sets aside,
+organise.md, O-REPLACED) is held with `flock` (`LOCK_EX`) by the
+writer, from when it is made until it is renamed or removed (fix-h2a1).
+A cleaner never removes a file somebody holds: it opens the file
+without following a link, and when `flock(LOCK_EX | LOCK_NB)` is
+refused, for any reason, the file is held and stays.
+
+Known and left: a writer makes its file and takes the lock a few
+calls later. A cleaner that matches the name in that gap can take it.
+Only a second save or conversion of the same file, started in the
+same moments, can hit it; the cost is that run failing, never the
+owner's file. Closing it needs a file made with no name (`O_TMPFILE`),
+which some disks lack.
+
 ## WS-KEEP
 
 The new version has the original's permission bits and extended
@@ -240,7 +258,11 @@ A process that dies between steps 2 and 6 leaves the original whole and
 its copy behind. The next save of that same file removes, at step 1,
 every file in the folder whose name is exactly `.lbsave-`, six
 characters, `-` and the file's name. Files of any other name are not
-touched, including the leftovers of other files.
+touched, including the leftovers of other files. A leftover somebody
+holds (NM-SCRATCH-HOLD) is a save at work and is not removed; the copy
+is held by its save from when it is made until it replaces the original
+or is removed, and at the second look of WS-SAME it must still be the
+file the save made and holds, or nothing is replaced.
 
 Two programs saving the same file at the same moment are not guarded
 against.
@@ -264,6 +286,7 @@ reason for a failure.
 
 ## Not in this version
 
-- Clearing up leftovers of files that are never saved again (a scan
+- (Done in fix-h2a1: a scan somebody asks for removes them, library.md,
+  L-LEFTOVERS.) Clearing up leftovers of files that are never saved again (a scan
   could offer it).
 - Keeping every hard link in step (decided against: WS-LINK).

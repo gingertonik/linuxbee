@@ -13,6 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "files/names.h"
 #include "organise/transfer.h"
 
 namespace linuxbee::setaside {
@@ -55,6 +56,27 @@ bool isWaitingName(const QByteArray &name)
     return true;
 }
 
+// L-LEFTOVERS: `.lbpart-` or `.lbsave-`, six of a-z and 0-9, `-` and at least one byte more; or
+// `.lbmove-`, six of them and nothing after.
+bool isLeftoverName(const QByteArray &name)
+{
+    const auto sixAt = [&name](qsizetype at) {
+        if (name.size() < at + 6)
+            return false;
+        for (qsizetype i = at; i < at + 6; ++i) {
+            const char c = name.at(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
+                return false;
+        }
+        return true;
+    };
+    if (name.startsWith(".lbmove-"))
+        return name.size() == 8 + 6 && sixAt(8);
+    if (name.startsWith(".lbpart-") || name.startsWith(".lbsave-"))
+        return name.size() >= 8 + 6 + 1 + 1 && sixAt(8) && name.at(14) == '-';
+    return false;
+}
+
 struct Entry {
     QByteArray name;
     struct stat info { };
@@ -85,6 +107,7 @@ struct Walk {
     qint64 ageNs = 0;
     QSet<QString> putBack;
     QSet<QString> kept;
+    QSet<QString> removed;
 
     void waiting(const QByteArray &folder)
     {
@@ -96,6 +119,12 @@ struct Walk {
                 continue;
             const QString from = QFile::decodeName(folder + '/' + entry.name);
             const QString to = QFile::decodeName(above + '/' + entry.name);
+            // N2: Organise holds the file it set aside until it is trashed or put back. One that
+            // cannot be held is left where it is and not said; the one put back is held while it
+            // moves.
+            ScratchHold hold;
+            if (!hold.take(from) || !hold.isAt(from))
+                continue;
             // Never over a name that is taken: the move of O-SPARE does not replace, and a link
             // that leads nowhere is taken for it.
             if (organise::transferFile(from, to, true).isEmpty()) {
@@ -115,6 +144,12 @@ struct Walk {
     void below(const QByteArray &folder)
     {
         for (const Entry &entry : entriesOf(folder)) {
+            if (S_ISREG(entry.info.st_mode) && isLeftoverName(entry.name)) {
+                const QString leftover = QFile::decodeName(folder + '/' + entry.name);
+                if (removeIfFree(leftover, ageNs))
+                    removed.insert(leftover);
+                continue;
+            }
             if (!S_ISDIR(entry.info.st_mode))
                 continue; // a link is never followed
             const QByteArray path = folder + '/' + entry.name;
@@ -142,8 +177,10 @@ Swept sweepSetAside(const QStringList &folders)
     Swept swept;
     swept.putBack = QStringList(walk.putBack.cbegin(), walk.putBack.cend());
     swept.kept = QStringList(walk.kept.cbegin(), walk.kept.cend());
+    swept.removed = QStringList(walk.removed.cbegin(), walk.removed.cend());
     swept.putBack.sort();
     swept.kept.sort();
+    swept.removed.sort();
     return swept;
 }
 

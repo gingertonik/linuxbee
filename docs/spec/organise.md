@@ -356,7 +356,10 @@ reads what the link points to, as before.)
 - The bytes go to a file named `.lbmove-` and six characters of `a`
   to `z` and `0` to `9`, in the target's folder, made new (never a
   file or link that is there). It is hidden, and its name ends in
-  nothing a scan takes for music.
+  nothing a scan takes for music. It is held with `flock` from when it is
+  made until it has the target's name or is removed (tag-safe-save.md,
+  NM-SCRATCH-HOLD; fix-h2a1), so a scan's sweep (library.md,
+  L-LEFTOVERS) never takes a copy at work.
 - One look comes before the bytes: if anything is at the target (a
   link counts, a dangling one too), the transfer fails with `the
   target already exists` and nothing is read.
@@ -451,6 +454,24 @@ told that a file was replaced.
 - If the old file could be neither trashed nor deleted, the entry is still
   `Done`; `replacedNow` is where the old file was left and `message` says
   so.
+- **The set-aside is held** (fix-h2a1; N2 of H1's review): before the
+  file being replaced is moved aside, the organiser opens it (never
+  through a link) and holds it with `flock`, and it holds it until the
+  file is in the trash, deleted, or put back. A file another holds is not
+  replaced: the entry fails with `the file at the target is in use`. A
+  file that cannot be opened for it is moved aside without the hold.
+- **The set-aside never copies and never replaces.** The waiting folder
+  is made in the target's own folder, so the move is on one disk and
+  the hold follows the file. It is `renameat2` with `RENAME_NOREPLACE`;
+  where the disk does not know that (`EINVAL`), a second name (`link`)
+  and then the first taken away, which is the same file. When the
+  second name is refused for any reason, or the first cannot be taken
+  away (the second is then taken back), the file is not set aside and
+  the entry fails with `could not put the file being replaced aside`.
+  It never falls back to a copy, nor to a rename that could replace.
+  The put-back after a failed transfer is the same move. There is no
+  set-aside to another disk; one added later must hold the new file
+  before the old is taken away.
 - If the organiser is killed while the old file waits, a scan puts it back (library.md, L-SETASIDE)
   under its name when nothing has taken it, or keeps it and names both
   files. It is never removed.

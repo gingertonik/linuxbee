@@ -177,6 +177,13 @@ LibraryShell::LibraryShell(MainWindow *window, ActionRegistry *actions, Library 
         else if (report.setAsideKept.size() > 1)
             text += tr("; kept %1 files Organise had set aside, beside files of their names")
                         .arg(report.setAsideKept.size());
+        // L-LEFTOVERS: the half-made files removed, after the set-aside parts and before the
+        // refusal's words.
+        if (report.leftoversRemoved.size() == 1)
+            text += tr("; removed 1 half-made file linuxBee had left");
+        else if (report.leftoversRemoved.size() > 1)
+            text += tr("; removed %1 half-made files linuxBee had left")
+                        .arg(report.leftoversRemoved.size());
         if (!report.refused.isEmpty())
             text += tr("; the library could not be changed, and what was not stored will be "
                        "found by the next scan");

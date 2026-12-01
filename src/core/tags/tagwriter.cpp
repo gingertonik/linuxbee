@@ -1001,7 +1001,8 @@ bool syncToDisk(const QString &path, bool isFolder)
 
 // WS-KILLED: a process that died during an earlier save of this file left its copy
 // behind. Step 1 of WS-ORDER removes every file in the folder shaped exactly like
-// this file's copies, and nothing else. The names are compared by hand on purpose:
+// this file's copies that nobody holds (NM-SCRATCH-HOLD: a held one is a save at work),
+// and nothing else. The names are compared by hand on purpose:
 // a music file's name carries [ ] * ? , which a name filter takes for wildcards.
 void clearLeftovers(const QString &folder, const QString &fileName)
 {
@@ -1018,7 +1019,7 @@ void clearLeftovers(const QString &folder, const QString &fileName)
                     || (c.unicode() >= u'0' && c.unicode() <= u'9');
             }))
             continue;
-        QFile::remove(folder + QLatin1Char('/') + name);
+        removeIfFree(folder + QLatin1Char('/') + name); // held: left; no age
     }
 }
 
@@ -1247,6 +1248,19 @@ WriteResult writeTags(
         result.status = WriteResult::Status::Failed;
         return result;
     }
+    // NM-SCRATCH-HOLD, WS-KILLED: the copy is held from here until it replaces the original or is
+    // removed (the gap between making it and holding it is named in the spec and left).
+    ScratchHold copyHold;
+    if (!copyHold.take(copyPath, true)) {
+        QFile::remove(copyPath);
+        result.status = WriteResult::Status::Failed;
+        return result;
+    }
+    // Only the file made here is removed; a stranger now at the copy's name is not ours.
+    const auto dropCopy = [&]() {
+        if (copyHold.isAt(copyPath))
+            QFile::remove(copyPath);
+    };
 
     // WS-ORDER 3: the changes are saved into the copy. Nothing of the original is
     // opened for writing, so until step 6 it is byte for byte what it was.
@@ -1260,7 +1274,7 @@ WriteResult writeTags(
         saved = false;
     }
     if (!saved) {
-        QFile::remove(copyPath);
+        dropCopy();
         result.status = WriteResult::Status::Failed;
         return result;
     }
@@ -1287,14 +1301,14 @@ WriteResult writeTags(
     // WS-ORDER 4: the copy's contents are forced to the disk before the swap. WS-SYNC:
     // when that fails the copy goes, the original stays, and the hook is not called.
     if (!syncToDisk(copyPath, false)) {
-        QFile::remove(copyPath);
+        dropCopy();
         result.status = WriteResult::Status::Failed;
         return result;
     }
 
     // WS-HOOK: the last moment to stop a save, with both versions complete.
     if (options.beforeReplace && !options.beforeReplace(copyPath)) {
-        QFile::remove(copyPath);
+        dropCopy();
         result.status = WriteResult::Status::Failed;
         return result;
     }
@@ -1302,10 +1316,16 @@ WriteResult writeTags(
     // WS-SAME: the second look, immediately before the swap and after the hook. The file that
     // is replaced is the file that was read: if it is gone, or anything the system says of it
     // differs from the first look, the copy goes and the other program's change stays.
+    // The copy must still be the file this save made and holds, or nothing is replaced.
+    if (!copyHold.isAt(copyPath)) {
+        return refusal(WriteResult::Status::ChangedOnDisk,
+            QStringLiteral("the copy made for the save was replaced by another program; nothing "
+                           "was written, try again"));
+    }
     struct stat secondLook { };
     if (::stat(QFile::encodeName(target).constData(), &secondLook) != 0
         || !sameFile(firstLook, secondLook)) {
-        QFile::remove(copyPath);
+        dropCopy();
         return refusal(WriteResult::Status::ChangedOnDisk,
             QStringLiteral("the file was changed by another program while it was being saved; "
                            "nothing was written, try again"));
@@ -1315,10 +1335,11 @@ WriteResult writeTags(
     // the path never holds half a file. Then the folder's entries are forced too.
     if (::rename(QFile::encodeName(copyPath).constData(), QFile::encodeName(target).constData())
         != 0) {
-        QFile::remove(copyPath);
+        dropCopy();
         result.status = WriteResult::Status::Failed;
         return result;
     }
+    copyHold.release(); // renamed: it is the file now
     // WS-SYNC: the new version is already in place, so a folder that cannot be forced
     // is reported as Failed and nothing is removed or renamed.
     if (!syncToDisk(folder, true)) {

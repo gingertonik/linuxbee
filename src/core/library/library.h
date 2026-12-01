@@ -90,6 +90,9 @@ struct ScanReport {
     // file has the name; each ascending.
     QStringList setAsidePutBack;
     QStringList setAsideKept;
+    // L-LEFTOVERS: the paths of the half-made scratch files (`.lbpart-`, `.lbsave-`, `.lbmove-`)
+    // the scan removed, ascending.
+    QStringList leftoversRemoved;
 };
 
 // L-SCAN: the reader's number. Raised by one whenever what the reader makes of a file changes
@@ -149,6 +152,8 @@ struct ScanFindings {
     // L-SETASIDE: as ScanReport::setAsidePutBack and setAsideKept; carried by the last part only.
     QStringList setAsidePutBack;
     QStringList setAsideKept;
+    // L-LEFTOVERS: as ScanReport::leftoversRemoved; carried by the last part only.
+    QStringList leftoversRemoved;
 };
 
 struct ScanFindOptions {

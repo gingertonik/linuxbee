@@ -404,9 +404,46 @@ int runLibrary(const QStringList &arguments)
         options.now = now;
         options.emptyMeansGone = parser.isSet(emptyMeansGoneOption); // L-UNPLUGGED
         const linuxbee::ScanReport report = library->scan(positional.mid(1), options);
+        // L-CLI, L-SETASIDE, L-LEFTOVERS: what Organise had set aside, put back or kept, then the
+        // half-made files removed. The files have moved, so a refused storing prints these too.
+        const auto printMoved = [&out](const linuxbee::ScanReport &report) {
+            if (!report.setAsidePutBack.isEmpty()) {
+                out << (report.setAsidePutBack.size() == 1
+                        ? QStringLiteral("put back 1 file that Organise had set aside:")
+                        : QStringLiteral("put back %1 files that Organise had set aside:")
+                              .arg(report.setAsidePutBack.size()))
+                    << '\n';
+                for (const QString &path : report.setAsidePutBack)
+                    out << QStringLiteral("  ") << path << '\n';
+            }
+            if (!report.setAsideKept.isEmpty()) {
+                out << (report.setAsideKept.size() == 1
+                        ? QStringLiteral(
+                              "kept 1 file that Organise had set aside, because a file has "
+                              "its name now:")
+                        : QStringLiteral("kept %1 files that Organise had set aside, because files "
+                                         "have their names now:")
+                              .arg(report.setAsideKept.size()))
+                    << '\n';
+                for (const QString &path : report.setAsideKept)
+                    out << QStringLiteral("  ") << path << QStringLiteral(" (beside ")
+                        << linuxbee::setaside::realPathOf(path) << ')' << '\n';
+            }
+            if (!report.leftoversRemoved.isEmpty()) {
+                out << (report.leftoversRemoved.size() == 1
+                        ? QStringLiteral("removed 1 half-made file linuxBee had left:")
+                        : QStringLiteral("removed %1 half-made files linuxBee had left:")
+                              .arg(report.leftoversRemoved.size()))
+                    << '\n';
+                for (const QString &path : report.leftoversRemoved)
+                    out << QStringLiteral("  ") << path << '\n';
+            }
+        };
         // L-CLI, L-FAILED: a scan that could not be stored prints no result line, which would
         // say "added 0" for what did not happen; the words go to standard error, exit 3.
         if (!report.refused.isEmpty()) {
+            printMoved(report); // standard output first: the files have moved already
+            out.flush();
             QTextStream err(stderr);
             err << QStringLiteral("linuxbeectl: the scan was not stored: %1").arg(report.refused)
                 << '\n';
@@ -458,29 +495,7 @@ int runLibrary(const QStringList &arguments)
                                   "--empty-means-gone")
                 << '\n';
         }
-        // L-CLI, L-SETASIDE: what Organise had set aside, put back or kept, after the unplugged
-        // block.
-        if (!report.setAsidePutBack.isEmpty()) {
-            out << (report.setAsidePutBack.size() == 1
-                    ? QStringLiteral("put back 1 file that Organise had set aside:")
-                    : QStringLiteral("put back %1 files that Organise had set aside:")
-                          .arg(report.setAsidePutBack.size()))
-                << '\n';
-            for (const QString &path : report.setAsidePutBack)
-                out << QStringLiteral("  ") << path << '\n';
-        }
-        if (!report.setAsideKept.isEmpty()) {
-            out << (report.setAsideKept.size() == 1
-                    ? QStringLiteral("kept 1 file that Organise had set aside, because a file has "
-                                     "its name now:")
-                    : QStringLiteral("kept %1 files that Organise had set aside, because files "
-                                     "have their names now:")
-                          .arg(report.setAsideKept.size()))
-                << '\n';
-            for (const QString &path : report.setAsideKept)
-                out << QStringLiteral("  ") << path << QStringLiteral(" (beside ")
-                    << linuxbee::setaside::realPathOf(path) << ')' << '\n';
-        }
+        printMoved(report);
         if (report.passedOver > 0) {
             out << (report.passedOver == 1
                     ? QStringLiteral("passed over 1 file the library had changed meanwhile; the "

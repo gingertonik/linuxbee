@@ -12,6 +12,7 @@
 
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -185,6 +186,11 @@ QString moveAcross(const TransferIo &io, const QString &source, const QString &t
     }
     if (out.fd < 0)
         return couldNotCopy;
+    // NM-SCRATCH-HOLD, O-SPARE: the spare file is held from the moment it is made. The lock
+    // belongs to the open file description, so the descriptor taken below (a dup of this one)
+    // keeps it after this descriptor is closed. A file system with no locks says no, and the
+    // copy goes on: nobody else has this name yet, so the answer is not a refusal.
+    (void)::flock(out.fd, LOCK_EX | LOCK_NB);
     // The move's own descriptor on the copy, kept until the move returns: while it is open
     // the file's number cannot pass to another file.
     Fd held(io, ::fcntl(out.fd, F_DUPFD_CLOEXEC, 0));
@@ -403,4 +409,32 @@ TransferIo::TransferIo()
 {
 }
 
+// O-REPLACED: the set-aside move. The never-replacing rename; where the disk does not know it
+// (EINVAL), a second name (link, which never replaces) and then the first taken away, which is
+// the same file, so a hold taken on it before still holds it. A second name refused for any
+// reason is a refusal. It never copies, never calls moveByLink (which goes to a copy on EXDEV
+// and to a plain rename on EPERM), and never calls a rename that could replace.
+QString setAsideRename(const TransferIo &io, const QString &from, const QString &to)
+{
+    const QString words = QStringLiteral("could not put the file being replaced aside");
+    const QByteArray source = QFile::encodeName(from);
+    const QByteArray target = QFile::encodeName(to);
+    if (io.renameNoReplace(source.constData(), target.constData()) == 0)
+        return { };
+    if (errno != EINVAL)
+        return words;
+    if (io.link(source.constData(), target.constData()) != 0)
+        return words;
+    if (io.unlink(source.constData()) == 0)
+        return { };
+    // The first name stays: take the second back, but only while it is still the same file, and
+    // never when the first name is gone (then the second is all that is left).
+    if (!sourceStillThere(source))
+        return { };
+    struct stat a { }, b { };
+    if (::lstat(source.constData(), &a) == 0 && ::lstat(target.constData(), &b) == 0
+        && sameFile(a, b))
+        io.unlink(target.constData());
+    return words;
+}
 }

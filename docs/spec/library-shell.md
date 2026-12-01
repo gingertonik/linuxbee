@@ -370,6 +370,11 @@ aside` (`; put back N files Organise had set aside` for more), then
 N files Organise had set aside, beside files of their names` for more),
 before the refusal's words.
 
+**Half-made files** (fix-h2a1; library.md, L-LEFTOVERS): then `; removed
+1 half-made file linuxBee had left` (`; removed N half-made files linuxBee
+had left` for more), before the refusal's words. A refused scan says
+both of these too, since the files have moved already.
+
 **A scan the library refused.** When the scan's own report says it was
 refused (its report's `refused` is not empty; fix-75d: not any `failed`
 heard while it ran, which may be a play or a command), the scan's line is followed by
