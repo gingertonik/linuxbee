@@ -127,8 +127,8 @@ bool appendToList(const QString &list, const QByteArray &lines)
     const QByteArray name = QFile::encodeName(list);
     struct stat before { };
     const bool existed = ::lstat(name.constData(), &before) == 0;
-    const int fd
-        = ::open(name.constData(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    const int fd = ::open(name.constData(),
+        O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
     if (fd < 0)
         return false;
     struct stat info { };
@@ -140,16 +140,28 @@ bool appendToList(const QString &list, const QByteArray &lines)
         else
             done += qsizetype(put);
     }
-    ok = ok && ::fsync(fd) == 0;
+    ok = ok && undoIo().fsync(fd) == 0;
     ok = (::close(fd) == 0) && ok;
     if (ok && !existed) {
         const QByteArray folder = QFile::encodeName(QFileInfo(list).absolutePath());
         const int dir = ::open(folder.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         if (dir < 0)
             return false;
-        ok = ::fsync(dir) == 0;
+        ok = undoIo().fsync(dir) == 0;
         ::close(dir);
     }
+    return ok;
+}
+
+// UN-RECORD step 5: forces a folder's entries to the disk. False when it could not be forced.
+bool syncFolder(const QString &folder)
+{
+    const int dir
+        = ::open(QFile::encodeName(folder).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0)
+        return false;
+    const bool ok = undoIo().fsync(dir) == 0;
+    ::close(dir);
     return ok;
 }
 
@@ -217,8 +229,12 @@ std::optional<QString> TagUndo::Private::keepPicture(const QByteArray &data)
     if (file.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         made.insert(
             name); // a file this object made from here on, so a failed write below is cleaned up
-        const bool wrote = file.write(data) == data.size() && file.flush();
+        bool wrote = file.write(data) == data.size() && file.flush();
+        // UN-RECORD step 5, on the disk first: the picture file, then the folder that holds its
+        // name.
+        wrote = wrote && undoIo().fsync(file.handle()) == 0;
         file.close();
+        wrote = wrote && syncFolder(scratch);
         if (!wrote || file.error() != QFileDevice::NoError
             || QFileInfo(target).size() != data.size()) {
             QFile::remove(target);
