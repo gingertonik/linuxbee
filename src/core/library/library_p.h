@@ -48,6 +48,8 @@ struct Library::Private {
     QStringList leftovers;
     // L-OPEN-LEFTOVERS (fix-h2a2f): those it could not check, left where they are; ascending.
     QStringList leftoversUnchecked;
+    // L-OPEN-LEFTOVERS (fix-u2b): those free and old whose removal was refused; ascending.
+    QList<NotRemovedFile> leftoversNotRemoved;
     // L-READFAIL 5: the library that says `failed` for the answers. Set once the object is made.
     Library *owner = nullptr;
     // L-READFAIL 5: an answer that could not be read was said, and no reading of the whole

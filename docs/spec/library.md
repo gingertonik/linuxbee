@@ -103,8 +103,19 @@ no locks: ENOLCK on NFS) stays and is said, by the rule of
 fix-h2a2a: a whole library's copy left unseen on every start would pile
 up (fix-h2a2f; the review of fix-h2a2c, needs-planner 1). A held
 `-journal` beside a free old copy stays and is not said; the copy goes.
+A `-journal` beside a copy that could not be checked is not checked
+either: it is listed with its copy, as one it could not check (fix-u2b;
+it had been said only once the copy went).
+A copy or `-journal` that was free and old, but whose removal was
+refused, stays and is said as not removed, with the reason's words of
+L-SETASIDE (`the folder could not be written` for EACCES and EPERM,
+`the disk is read-only` for EROFS, otherwise the system's own); one
+gone by then is not said (fix-u2b; the review of fix-h2a2f, item 1).
+`Library::leftoversNotRemovedAtOpening()` gives them, ascending.
 A library in memory (`:memory:`) has no folder, and the working folder
-is not one: nothing is looked at.
+is not one: nothing is looked at. (Qt reads `:memory:` as a resource
+path, so no row can tell the guard from its absence; it stays, and is
+read, not tested.)
 `Library::openToRead` removes nothing. `Library::leftoversAtOpening()`
 gives the paths removed, ascending; `leftoversUncheckedAtOpening()`
 those it could not check, ascending. `linuxbeectl library` writes, to
@@ -123,10 +134,25 @@ linuxbeectl: could not check N half-made files linuxBee had left beside the libr
 ```
 
 (`could not check 1 half-made file linuxBee had left beside the library,
-so it is left where it is:` for one). The application writes the same
+so it is left where it is:` for one), then, for what it could not
+remove (fix-u2b),
+
+```
+linuxbeectl: could not remove N half-made files linuxBee had left beside the library, so they are left where they are:
+  PATH (REASON)
+```
+
+(`could not remove 1 half-made file linuxBee had left beside the
+library, so it is left where it is:` for one). The application writes the same
 after `linuxbee: `, and the playlists' (Y-LEFTOVERS) after it, in this
 order: removed beside the library, removed among the playlists, not
-checked beside the library, not checked among the playlists. The status bar's start line is
+checked beside the library, not checked among the playlists,
+not removed beside the library, not removed among the playlists.
+The application makes these with `library/startleftovers.h`
+(fix-u2b): `sweepAtStart()` gathers the opening's lists and sweeps
+the playlists once, `startLeftoverLines()` gives the lines for standard
+error, and `startLine(step, left)` the status bar's start line, so the
+counts are those of the lists (R6 of fix-h2a2f's review). The status bar's start line is
 `startLine()`: the count first, then the step without the copy's place,
 joined by `; ` (fix-h2a2d: the copy's full place made the line long
 enough that a data folder's long path cut the count off at 1280 px):
@@ -141,12 +167,20 @@ sweeps could not check, counted together, comes after the removed:
 `; N more were not checked (left where they are)` (`; 1 more was not
 checked (left where it is)`), or alone `N half-made files linuxBee had
 left were not checked (left where they are)` (`1 half-made file linuxBee
-had left was not checked (left where it is)`) (fix-h2a2f). The bar's
+had left was not checked (left where it is)`) (fix-h2a2f). What the
+two sweeps could not remove, counted together, comes last:
+`; N more could not be removed (left where they are)` (`; 1 more could
+not be removed (left where it is)`), or alone `N half-made files
+linuxBee had left could not be removed (left where they are)` (`1
+half-made file linuxBee had left could not be removed (left where it
+is)`) (fix-u2b). The bar's
 tooltip is then the step's whole line, with the copy's place (L-SCHEMA),
 when a step ran. `MainWindow::showStartLine` shows the line and its
 tooltip; the tooltip goes when any other line takes the bar, the empty
 one of `clearMessage()` included (fix-h2a2f; the review of fix-h2a2d,
-item 3). Nothing to say: nothing is shown (SH-MAIN).
+item 3). So a caller that sets the bar's tooltip before its own
+`showMessage` loses it while the start line is up: set it after
+(the review of fix-h2a2f, item 5). Nothing to say: nothing is shown (SH-MAIN).
 
 ### L-READ
 

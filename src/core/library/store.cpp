@@ -1710,8 +1710,8 @@ bool olderThanNs(const struct stat &info, qint64 ageNs)
 
 }
 
-QStringList removeCopyLeftovers(
-    const QString &folder, qint64 olderThanNsAge, QStringList *unchecked)
+QStringList removeCopyLeftovers(const QString &folder, qint64 olderThanNsAge,
+    QStringList *unchecked, QList<NotRemovedFile> *notRemoved)
 {
     QStringList removed;
     DIR *dir = ::opendir(QFile::encodeName(folder).constData());
@@ -1741,8 +1741,16 @@ QStringList removeCopyLeftovers(
                 // refusal, with the file still there, is said (fix-h2a2f).
                 struct stat there { };
                 if (unchecked && !hold.refused()
-                    && ::lstat(QFile::encodeName(copy).constData(), &there) == 0)
+                    && ::lstat(QFile::encodeName(copy).constData(), &there) == 0) {
                     unchecked->append(copy);
+                    // fix-u2b: its journal could not be checked either, and is listed with it.
+                    const QString beside = copy + QStringLiteral("-journal");
+                    struct stat journalThere { };
+                    if (present.contains(name + "-journal")
+                        && ::lstat(QFile::encodeName(beside).constData(), &journalThere) == 0
+                        && S_ISREG(journalThere.st_mode))
+                        unchecked->append(beside);
+                }
                 continue;
             }
             struct stat held { };
@@ -1752,29 +1760,43 @@ QStringList removeCopyLeftovers(
             // Its journal goes with it, while the copy is held; then the copy, while held.
             const QString journal = copy + QStringLiteral("-journal");
             if (present.contains(name + "-journal")) {
-                const Freed freed = sweepIfFree(journal);
+                QString why;
+                const Freed freed = sweepIfFree(journal, -1, &why);
                 if (freed == Freed::Removed)
                     removed.append(journal);
                 else if (freed == Freed::NotChecked && unchecked)
                     unchecked->append(journal);
+                else if (freed == Freed::NotRemoved && notRemoved)
+                    notRemoved->append({ journal, why });
             }
-            if (hold.isAt(copy) && scratchIo().unlink(QFile::encodeName(copy).constData()) == 0)
-                removed.append(copy);
+            if (hold.isAt(copy)) {
+                if (scratchIo().unlink(QFile::encodeName(copy).constData()) == 0) {
+                    removed.append(copy);
+                } else if (errno != ENOENT && notRemoved) { // gone by then: not said
+                    notRemoved->append({ copy, notRemovedWords(errno) });
+                }
+            }
         } else if (isCopyName(name, true)) {
             // A journal whose copy is not there goes by the same rules for itself.
             if (present.contains(name.left(name.size() - 8)))
                 continue;
             const QString journal = pathOf(name);
-            const Freed freed = sweepIfFree(journal, olderThanNsAge);
+            QString why;
+            const Freed freed = sweepIfFree(journal, olderThanNsAge, &why);
             if (freed == Freed::Removed)
                 removed.append(journal);
             else if (freed == Freed::NotChecked && unchecked)
                 unchecked->append(journal);
+            else if (freed == Freed::NotRemoved && notRemoved)
+                notRemoved->append({ journal, why });
         }
     }
     removed.sort();
     if (unchecked)
         unchecked->sort();
+    if (notRemoved)
+        std::sort(notRemoved->begin(), notRemoved->end(),
+            [](const NotRemovedFile &a, const NotRemovedFile &b) { return a.path < b.path; });
     return removed;
 }
 

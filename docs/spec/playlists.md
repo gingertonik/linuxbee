@@ -291,7 +291,10 @@ still names the file held; removed while held (fix-h2a2c). It returns
 the paths removed, ascending; with `removeLeftovers(&unchecked)` it
 also gives the spares it could not check (any refusal but EWOULDBLOCK:
 they cannot be opened, or the disk gives no locks), ascending. They stay
-(fix-h2a2f). A spare written through a link beside a
+(fix-h2a2f). With `removeLeftovers(&unchecked, &notRemoved)` it also
+gives the spares that were free and old but whose removal was refused,
+each with the reason's words of L-OPEN-LEFTOVERS, ascending; they stay
+too (fix-u2b). A spare written through a link beside a
 playlist outside the store is not looked for. Known and left: a
 playlist in a folder reached by a link is listed and written (Y-STORE),
 so a kill while it is written leaves its spare there; that folder is not

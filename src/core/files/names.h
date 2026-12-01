@@ -11,6 +11,13 @@
 // Contract: docs/spec/tag-safe-save.md (NM-SCRATCH) and docs/spec/delete-files.md (NM-UTF8).
 namespace linuxbee {
 
+// L-OPEN-LEFTOVERS, Y-LEFTOVERS (fix-u2b): a half-made file the sweep checked and found free and
+// old, whose removal was refused: where it is, and the reason's words.
+struct NotRemovedFile {
+    QString path;
+    QString why;
+};
+
 // NM-SCRATCH: the file's name as it goes into a scratch name that has `headBytes` bytes before it
 // (".lbpart-" + six letters + "-" is 15). A name that fits in 255 bytes with them is returned as
 // it is. A longer one becomes: its start, cut between two characters, then "~" and the first
@@ -101,11 +108,18 @@ bool removeIfFree(const QString &path, qint64 olderThanNs = -1);
 // was removed, held. `Left`: it stays and is not said (somebody holds it, EWOULDBLOCK; or it is a
 // link, not regular, too young, gone, or not the file held). `NotChecked`: it is an old regular
 // file that stays because it could not be checked for any other reason (it cannot be opened, or
-// the disk gives no locks), which is said.
-enum class Freed { Removed, Left, NotChecked };
+// the disk gives no locks), which is said. `NotRemoved` (fix-u2b): it was checked, free and old,
+// and the removal was refused (one gone by then is `Left`); said, with the reason's words.
+enum class Freed { Removed, Left, NotChecked, NotRemoved };
 
 // As removeIfFree, but says which way a file that stays stays. The age, when asked, is asked first
-// of the entry itself (lstat, no link followed).
-Freed sweepIfFree(const QString &path, qint64 olderThanNs = -1);
+// of the entry itself (lstat, no link followed). With `why`, a `NotRemoved` answer fills it with
+// notRemovedWords of the refusal.
+Freed sweepIfFree(const QString &path, qint64 olderThanNs = -1, QString *why = nullptr);
+
+// L-OPEN-LEFTOVERS (fix-u2b): the reason's words for a refused removal, as L-SETASIDE has them:
+// `the folder could not be written` for EACCES and EPERM, `the disk is read-only` for EROFS,
+// otherwise the system's own.
+QString notRemovedWords(int error);
 
 }

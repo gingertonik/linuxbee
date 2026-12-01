@@ -106,6 +106,20 @@ void sayStep(const linuxbee::Library &library)
         for (const QString &path : unchecked)
             err << QStringLiteral("  ") << path << '\n';
     }
+    // fix-u2b: what was free and old but could not be removed stays and is said, last.
+    const QList<linuxbee::NotRemovedFile> notRemoved = library.leftoversNotRemovedAtOpening();
+    if (!notRemoved.isEmpty()) {
+        err << (notRemoved.size() == 1
+                ? QStringLiteral("linuxbeectl: could not remove 1 half-made file linuxBee had "
+                                 "left beside the library, so it is left where it is:")
+                : QStringLiteral("linuxbeectl: could not remove %1 half-made files linuxBee had "
+                                 "left beside the library, so they are left where they are:")
+                      .arg(notRemoved.size()))
+            << '\n';
+        for (const linuxbee::NotRemovedFile &file : notRemoved)
+            err << QStringLiteral("  ") << file.path << QStringLiteral(" (") << file.why
+                << QLatin1Char(')') << '\n';
+    }
     err.flush();
 }
 
