@@ -9,6 +9,10 @@ struct Swept {
     QStringList putBack; // the real paths of the files given back their names, ascending
     QStringList kept; // the waiting paths of the files that stay, ascending
     QStringList removed; // L-LEFTOVERS: the half-made files removed, ascending
+    // fix-h2a2a: the waiting files and the old half-made files the sweep could not check (they
+    // cannot be opened, or the disk gives no locks): left where they are, ascending.
+    QStringList unchecked;
+    QStringList leftoversUnchecked;
 };
 
 // Looks below each of `folders` (clean paths), never through a link and never into a hidden
@@ -18,10 +22,13 @@ struct Swept {
 // folder above by the never-replacing move of O-SPARE; when the name is taken it stays and is
 // kept. A waiting file somebody holds (flock, not waiting) is left where it is, whatever its age,
 // and not kept either: Organise has it at work (N2). A waiting folder left empty is taken away.
+// A waiting file or a half-made file gets one of three answers (NM-SCRATCH-HOLD): held (the lock
+// is refused as held): left, not said; could not check (it cannot be opened, or the lock fails
+// for another reason): left, and in `unchecked` or `leftoversUnchecked`; free: as below.
 // L-LEFTOVERS, in the same walk: every regular file of the exact shapes `.lbpart-` or `.lbsave-`
-// + six of a-z and 0-9 + `-` + at least one byte, or `.lbmove-` + six and nothing after, that
-// nobody holds and whose last change (ctime) is older than the age, is removed (while held).
-// Nothing else is ever removed.
+// + six of a-z and 0-9 + `-` + at least one byte, or `.lbmove-` + six and nothing after, whose
+// last change (ctime) is older than the age (a younger one is passed over before anything is
+// asked of it) and that nobody holds, is removed (while held). Nothing else is ever removed.
 Swept sweepSetAside(const QStringList &folders);
 
 // The path a file in a waiting folder had before it was set aside: the same name in the folder

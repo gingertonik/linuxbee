@@ -14,7 +14,14 @@
 // executeOrganise does.
 namespace linuxbee {
 
+namespace organise {
+struct TransferIo;
+}
+
 struct OrganiseOptions {
+    // O-REPLACED: when set, the calls of the set-aside and its put-back (for tests only, as O-IO).
+    const organise::TransferIo *io = nullptr;
+
     // O-TARGET: the folder the template's path is built under. Empty: each
     // file stays in its own folder and only its name changes.
     QString targetRoot;

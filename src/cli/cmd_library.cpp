@@ -429,6 +429,19 @@ int runLibrary(const QStringList &arguments)
                     out << QStringLiteral("  ") << path << QStringLiteral(" (beside ")
                         << linuxbee::setaside::realPathOf(path) << ')' << '\n';
             }
+            // fix-h2a2a: what the scan could not check is left where it is, and said, every scan.
+            if (!report.setAsideUnchecked.isEmpty()) {
+                out << (report.setAsideUnchecked.size() == 1
+                        ? QStringLiteral("could not check 1 file that Organise had set aside, so "
+                                         "it is left where it is:")
+                        : QStringLiteral("could not check %1 files that Organise had set aside, "
+                                         "so they are left where they are:")
+                              .arg(report.setAsideUnchecked.size()))
+                    << '\n';
+                for (const QString &path : report.setAsideUnchecked)
+                    out << QStringLiteral("  ") << path << QStringLiteral(" (beside ")
+                        << linuxbee::setaside::realPathOf(path) << ')' << '\n';
+            }
             if (!report.leftoversRemoved.isEmpty()) {
                 out << (report.leftoversRemoved.size() == 1
                         ? QStringLiteral("removed 1 half-made file linuxBee had left:")
@@ -436,6 +449,17 @@ int runLibrary(const QStringList &arguments)
                               .arg(report.leftoversRemoved.size()))
                     << '\n';
                 for (const QString &path : report.leftoversRemoved)
+                    out << QStringLiteral("  ") << path << '\n';
+            }
+            if (!report.leftoversUnchecked.isEmpty()) {
+                out << (report.leftoversUnchecked.size() == 1
+                        ? QStringLiteral("could not check 1 half-made file linuxBee had left, so "
+                                         "it is left where it is:")
+                        : QStringLiteral("could not check %1 half-made files linuxBee had left, "
+                                         "so they are left where they are:")
+                              .arg(report.leftoversUnchecked.size()))
+                    << '\n';
+                for (const QString &path : report.leftoversUnchecked)
                     out << QStringLiteral("  ") << path << '\n';
             }
         };

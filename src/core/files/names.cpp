@@ -148,13 +148,19 @@ void ScratchHold::release()
     m_fd = -1;
 }
 
+void ScratchHold::unlock()
+{
+    if (m_fd >= 0)
+        (void)scratchIo().flock(m_fd, LOCK_UN);
+}
+
 namespace {
 
 // Takes the lock on `fd`. False when another holds it, or (unless `without`) when the lock cannot
 // be asked for at all.
 bool lockOf(int fd, bool without)
 {
-    if (::flock(fd, LOCK_EX | LOCK_NB) == 0)
+    if (scratchIo().flock(fd, LOCK_EX | LOCK_NB) == 0)
         return true;
     return without && errno != EWOULDBLOCK;
 }
@@ -165,8 +171,8 @@ bool ScratchHold::take(const QString &path, bool without)
 {
     release();
     m_refused = false;
-    const int fd = ::open(
-        QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    const int fd = scratchIo().open(
+        QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
     if (fd < 0)
         return false;
     struct stat info { };
@@ -186,7 +192,7 @@ bool ScratchHold::take(const QString &path, bool without)
 int ScratchHold::make(const QString &path, mode_t mode)
 {
     release();
-    const int fd = ::open(QFile::encodeName(path).constData(),
+    const int fd = scratchIo().open(QFile::encodeName(path).constData(),
         O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
     if (fd < 0)
         return errno;
@@ -223,7 +229,23 @@ bool removeIfFree(const QString &path, qint64 olderThanNs)
     }
     if (!hold.isAt(path))
         return false;
-    return ::unlink(QFile::encodeName(path).constData()) == 0;
+    // The name is checked and then removed: Linux removes by name only, so a file renamed onto it
+    // in between goes in its place (tag-safe-save.md, "Known and left"; named, not closed).
+    return scratchIo().unlink(QFile::encodeName(path).constData()) == 0;
+}
+
+// NM-SCRATCH-IO: the real calls (fix-h2a2a; written with the red, kept).
+ScratchIo::ScratchIo()
+    : open([](const char *path, int flags, mode_t mode) { return ::open(path, flags, mode); })
+    , flock([](int fd, int operation) { return ::flock(fd, operation); })
+    , unlink([](const char *path) { return ::unlink(path); })
+{
+}
+
+ScratchIo &scratchIo()
+{
+    static ScratchIo calls;
+    return calls;
 }
 
 }
