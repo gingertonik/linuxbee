@@ -34,6 +34,7 @@
 
 #include <fcntl.h>
 #include <stdio.h>
+#include <unistd.h>
 
 namespace linuxbee::ui {
 
@@ -170,6 +171,17 @@ struct ToolsShell::Private {
             if (!mkdtemp(name.data()))
                 return;
             const QString made = QFile::decodeName(name);
+            // TS-UNDO: the root is forced, so the run folder's name is on the disk before a
+            // cover is kept in it. A root that cannot be forced is a run folder not made.
+            const int rootFd
+                = ::open(QFile::encodeName(root).constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+            const bool forced = rootFd >= 0 && undoIo().fsync(rootFd) == 0;
+            if (rootFd >= 0)
+                ::close(rootFd);
+            if (!forced) {
+                QDir(made).removeRecursively();
+                return;
+            }
             auto held = std::make_unique<QLockFile>(made + QStringLiteral("/lock"));
             held->setStaleLockTime(0);
             if (!held->tryLock(0)) {

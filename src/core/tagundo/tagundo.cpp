@@ -220,8 +220,17 @@ std::optional<QString> TagUndo::Private::keepPicture(const QByteArray &data)
     if (made.contains(name))
         return name; // this object made it, for this or the other step
     const QDir folder(scratch);
-    if (QFileInfo(scratch).isSymLink() || (!folder.exists() && !QDir().mkpath(scratch))
-        || !QFileInfo(scratch).isDir())
+    if (QFileInfo(scratch).isSymLink())
+        return std::nullopt;
+    if (!folder.exists()) {
+        if (!QDir().mkpath(scratch))
+            return std::nullopt;
+        // UN-RECORD step 5: a scratch folder this made has the folder it is made in forced, so
+        // its name is on the disk before the writer; with no list nothing else forces it.
+        if (!syncFolder(QFileInfo(scratch).absolutePath()))
+            return std::nullopt;
+    }
+    if (!QFileInfo(scratch).isDir())
         return std::nullopt;
     const QString target = folder.filePath(name);
     QFile file(target);
@@ -250,6 +259,10 @@ std::optional<QString> TagUndo::Private::keepPicture(const QByteArray &data)
         return std::nullopt;
     QFile existing(target);
     if (!existing.open(QIODevice::ReadOnly) || existing.readAll() != data)
+        return std::nullopt;
+    // UN-RECORD step 5: used and forced like a file this made (the file, then the folder), and
+    // left where it is when that fails.
+    if (undoIo().fsync(existing.handle()) != 0 || !syncFolder(scratch))
         return std::nullopt;
     return name;
 }
