@@ -170,7 +170,11 @@ name. Linux removes a file by name only, so a file another program
 renames onto that name in the time between (measured 0.1 to 7
 microseconds) is removed in its place. Only a program that renames a
 file onto linuxBee's random hidden scratch name can do that; linuxBee
-itself never does (every scratch name is made new).
+itself never does (every scratch name is made new). The same holds for
+another program's file left at a scratch name that way: by its name it
+is half-made, and once it is old and free a scan removes it. The tidy's
+`.lbrec-` sweep (delete-files.md, FD-TIDY-SPARE) has the same window,
+about one microsecond, between its identity check and the unlink.
 
 A cleaner tells three answers apart. **Held** (the lock is refused as
 held, `EWOULDBLOCK`): somebody is at work; the file stays and nothing is

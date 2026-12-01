@@ -289,7 +289,10 @@ not a link, older than the age (ctime; `LINUXBEE_LEFTOVER_AGE`, 600
 seconds when not named; asked first), that can be held, and whose name
 still names the file held; removed while held (fix-h2a2c). It returns
 the paths removed, ascending. A spare written through a link beside a
-playlist outside the store is not looked for.
+playlist outside the store is not looked for. Known and left: a
+playlist in a folder reached by a link is listed and written (Y-STORE),
+so a kill while it is written leaves its spare there; that folder is not
+gone into, and the spare stays until it is removed by hand.
 
 The application calls it once, at its start, after the library is
 open: it writes `linuxbee: removed N half-made files linuxBee had left

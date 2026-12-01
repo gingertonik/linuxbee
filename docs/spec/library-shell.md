@@ -365,24 +365,45 @@ and their tracks are left as they are`, before the refusal's words.
 Its tracks are not marked, so neither this line nor the folder
 monitor's shows them as lost.
 
-**What Organise had set aside** (fix-h1; library.md, L-SETASIDE): the
-scan's line goes on with `; put back PATH, which Organise had set
-aside` (`; put back N files Organise had set aside` for more), then
-`; kept WAITING-PATH, which Organise had set aside, beside PATH` (`; kept
-N files Organise had set aside, beside files of their names` for more),
-before the refusal's words.
+**What Organise had set aside, and half-made files** (fix-h1, fix-h2a1,
+fix-h2a2a; library.md, L-SETASIDE, L-LEFTOVERS). Counts only, never a
+path (fix-h2a2d: a path made the line 1442 px wide against a 1280 px
+bar, and the words after it were cut). Before the refusal's words, two
+clauses, each said only when one of its counts is above 0, and in each
+only the counts above 0, in this order, joined by `, `:
 
-**Half-made files** (fix-h2a1; library.md, L-LEFTOVERS): then `; removed
-1 half-made file linuxBee had left` (`; removed N half-made files linuxBee
-had left` for more), before the refusal's words. A refused scan says
-both of these too, since the files have moved already.
+- `; set aside by Organise: N put back, N kept, N not checked`
+  (`kept`: a file has its name now, so both stay; `not checked`: the
+  scan could not check it, so it is left where it is);
+- `; half-made files linuxBee had left: N removed, N not checked`.
 
-**Files it could not check** (fix-h2a2a; library.md, L-SETASIDE,
-L-LEFTOVERS): then `; could not check WAITING-PATH, which Organise had
-set aside` (`; could not check N files Organise had set aside` for
-more), then `; could not check 1 half-made file linuxBee had left`
-(`; could not check N half-made files linuxBee had left`), before the
-refusal's words.
+A refused scan says both, since the files have moved already. The
+line with every one of these counts in two digits fits a window 1280
+px wide. The paths are in the tooltip (SH-SCAN-DETAILS).
+
+### SH-SCAN-DETAILS: the paths behind the scan's line
+
+While the scan's line is shown, the status bar's tooltip lists the
+paths behind those two clauses, a part at a time, each part a heading
+and its paths indented by two spaces, one per line:
+
+```
+Put back, set aside by Organise:
+  PATH
+Kept, set aside by Organise (a file has its name):
+  WAITING-PATH (beside PATH)
+Not checked, set aside by Organise (left where it is):
+  WAITING-PATH (beside PATH)
+Half-made files removed:
+  PATH
+Half-made files not checked (left where they are):
+  PATH
+```
+
+A part with no path is left out. A part names at most 20 paths, then
+`  and N more`. The tooltip goes when any other line takes the status
+bar, the shell's own or another's, and a scan with nothing for these
+clauses has none.
 
 **A scan the library refused.** When the scan's own report says it was
 refused (its report's `refused` is not empty; fix-75d: not any `failed`

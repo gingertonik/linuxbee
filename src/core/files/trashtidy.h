@@ -16,9 +16,11 @@ struct TrashTidy {
 };
 
 // Tidies each trash the regular files given would go to: the data folder's own when the file is on
-// its disk, else the file's disk's `.Trash/UID` and `.Trash-UID`. Nothing else is looked in. No
-// regular file given means nothing is done. `LINUXBEE_LEFTOVER_AGE` (seconds) names another age,
-// for the tests.
+// its disk, else the file's disk's `.Trash/UID` and `.Trash-UID`. Nothing else is looked in. What
+// it tidies: a record with no file, and a half-made record (`.lbrec-`) in `info`, each when old
+// enough and not held; files with no record, or with an empty record, are only named. No file is
+// removed. No regular file given means nothing is done. `LINUXBEE_LEFTOVER_AGE` (seconds) names
+// another age, for the tests.
 TrashTidy tidyTrashesFor(const QStringList &paths);
 
 // FD-TIDY, FD-TIDY-ROOT: tidies the data folder's trash `home` and the two trashes at the top `top`

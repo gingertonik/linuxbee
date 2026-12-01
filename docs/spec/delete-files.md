@@ -267,8 +267,8 @@ under `.lbrec-` and six letters or digits, held while it is written
 removes such a file in the `info` of a trash it tidies, and nowhere
 else (not in `files`), when all of these hold: the name is exactly that
 shape; it is a regular file, not a link; its last change (ctime) is
-older than the age (`LINUXBEE_LEFTOVER_AGE`), asked before anything
-else; the lock is not refused (a refusal or any failure: it stays, and
+older than the age (`LINUXBEE_LEFTOVER_AGE`), looked at before the lock is asked for
+(the file is opened, not following a link, to look); the lock is not refused (a refusal or any failure: it stays, and
 is not said, since it holds a copy of a record and never a file); and
 the name still names the file held. It is removed while held. Each one
 removed is said (fix-h2a2b).

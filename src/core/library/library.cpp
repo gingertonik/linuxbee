@@ -221,6 +221,29 @@ QString schemaStepNotice(const SchemaStep &step)
         .arg(step.copyPath);
 }
 
+// L-OPEN-LEFTOVERS, L-SCHEMA: the window's start line (fix-h2a2d: written by the builder).
+QString startLine(const SchemaStep &step, qsizetype removed)
+{
+    QStringList parts;
+    if (removed == 1)
+        parts << QStringLiteral("Removed 1 half-made file linuxBee had left");
+    else if (removed > 1)
+        parts << QStringLiteral("Removed %1 half-made files linuxBee had left").arg(removed);
+    if (!(step.from == 0 && step.to == 0 && step.copyPath.isEmpty())) {
+        // The copy's place is not said here (schemaStepNotice has it); the count comes first.
+        const QString said
+            = QStringLiteral("the library was brought up to date (schema %1 to %2), and a copy of "
+                             "it as it was is beside it")
+                  .arg(step.from)
+                  .arg(step.to);
+        parts << said;
+    }
+    QString line = parts.join(QStringLiteral("; "));
+    if (!line.isEmpty())
+        line[0] = line.at(0).toUpper();
+    return line;
+}
+
 // L-SCHEMA: the number this version writes, and the highest it accepts.
 int Library::currentSchemaVersion()
 {

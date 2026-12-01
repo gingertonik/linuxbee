@@ -185,11 +185,6 @@ int main(int argc, char *argv[])
     sayLeft(leftBesideLibrary, QStringLiteral("beside the library"));
     sayLeft(leftAmongPlaylists, QStringLiteral("among the playlists"));
     const qsizetype leftCount = leftBesideLibrary.size() + leftAmongPlaylists.size();
-    const QString leftNotice = leftCount == 0
-        ? QString()
-        : (leftCount == 1
-                  ? QStringLiteral("Removed 1 half-made file linuxBee had left")
-                  : QStringLiteral("Removed %1 half-made files linuxBee had left").arg(leftCount));
 
     linuxbee::ui::ActionRegistry registry;
     registry.load(settings);
@@ -199,11 +194,13 @@ int main(int argc, char *argv[])
     linuxbee::ui::SkinApplier skinApplier(&application, &settings);
 
     linuxbee::ui::MainWindow window(&registry, &settings);
-    if (!stepNotice.isEmpty() || !leftNotice.isEmpty()) {
-        const QString line = stepNotice.isEmpty() || leftNotice.isEmpty()
-            ? stepNotice + leftNotice
-            : stepNotice + QStringLiteral("; ") + leftNotice;
-        window.statusBar()->showMessage(line);
+    // L-OPEN-LEFTOVERS, L-SCHEMA: the count first, no path; the whole notice, with the copy's
+    // place, is the bar's tooltip when a step ran.
+    const QString startLine = linuxbee::startLine(library->stepAtOpening(), leftCount);
+    if (!startLine.isEmpty()) {
+        window.statusBar()->showMessage(startLine);
+        if (!stepNotice.isEmpty())
+            window.statusBar()->setToolTip(stepNotice);
     }
 
     // SC-MAIN (docs/spec/skins.md): View > Skins, over the window, the registry and the applier,

@@ -106,9 +106,19 @@ linuxbeectl: removed N half-made files linuxBee had left beside the library:
 ```
 
 (`removed 1 half-made file` for one). The application writes the
-same after `linuxbee: ` and puts `Removed N half-made files linuxBee
-had left` in the status bar, after the schema line when there is one
-(SH-MAIN).
+same after `linuxbee: `. The status bar's start line is
+`startLine()`: the count first, then the step without the copy's place,
+joined by `; ` (fix-h2a2d: the copy's full place made the line long
+enough that a data folder's long path cut the count off at 1280 px):
+
+```
+Removed N half-made files linuxBee had left; the library was brought up to date (schema A to B), and a copy of it as it was is beside it
+```
+
+(`Removed 1 half-made file` for one; either part alone, the step's then
+with a capital `The`; nothing when there is neither). The bar's tooltip
+is then the step's whole line, with the copy's place (L-SCHEMA), when a
+step ran (SH-MAIN).
 
 ### L-READ
 
@@ -251,8 +261,9 @@ older program then refuses it. So the library as it was is kept.
   was before: PLACE`. `linuxbeectl library` writes that line to
   standard error after `linuxbeectl: `; what it writes to standard
   output does not change. The application writes it to standard
-  error after `linuxbee: ` and shows it in the status bar of the
-  window. No question is asked.
+  error after `linuxbee: `; the status bar shows the shorter line of
+  `startLine()` (L-OPEN-LEFTOVERS), with this one as its tooltip. No
+  question is asked.
 
 Known and left:
 
@@ -631,7 +642,9 @@ no line to say it on), before it looks at any file:
    could not check (it cannot be opened, or the disk gives no locks:
    tag-safe-save.md, NM-SCRATCH-HOLD) is left where it is and is in
    `setAsideUnchecked` (the waiting paths, ascending), said by every scan
-   until it can be checked: it may be the only copy (fix-h2a2a).
+   until it can be checked: it may be the only copy (fix-h2a2a). A name
+   that is a link or a folder by the time the scan holds it is said as
+   one it could not check; a file that is gone by then is not said.
 3. A waiting folder left empty is taken away; one that is not empty
    stays.
 
@@ -1292,7 +1305,10 @@ linuxbeectl library --db FILE list [--category C] [--format TEMPLATE]
   with `could not check 1 file that Organise had set aside, so it is
   left where it is:` and `could not check 1 half-made file linuxBee had
   left, so it is left where it is:` for one. A refused storing prints
-  these too. Then, when it passed something over (L-PARTS):
+  these too. Each of these lists names at most 20 paths, then `  and N
+  more`; the heading keeps the whole count (fix-h2a2d: on a network
+  disk every file can be one it could not check). Then, when it passed
+  something over (L-PARTS):
   `passed over N files the library had changed meanwhile; the next
   scan looks again` (`1 file` for one). The exit status does not
   change.
