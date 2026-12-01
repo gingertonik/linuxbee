@@ -1,4 +1,5 @@
 #pragma once
+#include <QByteArray>
 #include <QString>
 
 #include <functional>
@@ -58,6 +59,9 @@ public:
     // being held) is not a refusal: the file stays open and counts as held, so that
     // `isAt` still tells it from another file. A cleaner passes false: any refusal means held.
     bool take(const QString &path, bool without = false);
+    // The same, for a name given as its bytes (fix-u1: a name that is not valid UTF-8 has no text
+    // that names it). `take` calls this with the path's bytes.
+    bool takeBytes(const QByteArray &path, bool without = false);
 
     // Makes a new regular file at `path` (O_CREAT | O_EXCL | O_NOFOLLOW, `mode`) and holds it.
     // 0 on success, otherwise the errno of the call that failed (EEXIST: the name is taken).
@@ -71,6 +75,8 @@ public:
 
     // Whether the name `path` (not following a link) is the file held: same device and number.
     bool isAt(const QString &path) const;
+    // The same, for a name given as its bytes; `isAt` calls this.
+    bool isAtBytes(const QByteArray &path) const;
 
     // Lets go of the lock but keeps the file open (flock LOCK_UN): the descriptor still tells the
     // file from another at the same name (`isAt`). C-CLEAN, before the tags are carried.

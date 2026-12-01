@@ -58,7 +58,8 @@ void collectMusicFiles(const QString &folder, bool recursive, QStringList *found
 // that reports errors and not by a round trip through QString.
 bool isValidUtf8(const QByteArray &name)
 {
-    QStringDecoder decoder(QStringDecoder::Utf8);
+    // Stateless: a letter cut off at the end is an error, not held back for more bytes (fix-u1).
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
     [[maybe_unused]] const QString decoded = decoder(name); // without this use, no error is seen
     return !decoder.hasError();
 }

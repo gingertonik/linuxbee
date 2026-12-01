@@ -327,7 +327,8 @@ QList<TrashOutcome> moveFilesToTrashWith(const QStringList &paths, const TrashMo
             if (usableFolder(path).isEmpty()) {
                 outcome.status = TrashOutcome::Status::Failed;
                 outcome.reason = QStringLiteral("its folder cannot be written");
-            } else if (const qsizetype bytes = info.fileName().toUtf8().size(); bytes > 245) {
+            } else if (const qsizetype bytes = QFile::encodeName(info.fileName()).size();
+                bytes > 245) {
                 // FD-NAMES: the record is 10 bytes longer than the name, and 255 is the most.
                 outcome.status = TrashOutcome::Status::Failed;
                 outcome.reason = QStringLiteral("the name is too long for the trash: %1 bytes, and "

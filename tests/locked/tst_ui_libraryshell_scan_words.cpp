@@ -19,6 +19,7 @@
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTimeZone>
+#include <QToolTip>
 #include <QtTest>
 
 #include <unistd.h>
@@ -34,6 +35,16 @@ using namespace linuxbee;
 using namespace linuxbee::ui;
 
 namespace {
+
+// SH-SCAN-DETAILS (fix-u1): each line of the tooltip elided in the middle to 900 px at its font.
+QString elided(const QString &tip)
+{
+    const QFontMetrics metrics(QToolTip::font());
+    QStringList lines = tip.split(QLatin1Char('\n'));
+    for (QString &line : lines)
+        line = metrics.elidedText(line, Qt::ElideMiddle, 900);
+    return lines.join(QLatin1Char('\n'));
+}
 
 bool put(const QString &path, const QByteArray &bytes)
 {
@@ -171,8 +182,8 @@ void LibraryShellScanWordsTest::everyPartIsCountedAndFitsTheBar()
         qPrintable(QStringLiteral("needs %1, the bar is %2")
                 .arg(needs)
                 .arg(r.window.statusBar()->width())));
-    QCOMPARE(r.tip(),
-        QStringLiteral("Put back, set aside by Organise:\n  ") + r.music
+    QCOMPARE(r.tip(), // fix-u1: elided as SH-SCAN-DETAILS says
+        elided(QStringLiteral("Put back, set aside by Organise:\n  ") + r.music
             + QStringLiteral("/old.mp3\nKept, set aside by Organise (a file has its name):\n  ")
             + waiting + QStringLiteral("/a.flac (beside ") + r.music
             + QStringLiteral("/a.flac)\nNot checked, set aside by Organise (left where it is):\n  ")
@@ -181,7 +192,7 @@ void LibraryShellScanWordsTest::everyPartIsCountedAndFitsTheBar()
             + QStringLiteral("/.lbpart-aaa111-x.mp3\nHalf-made files not checked (left where they "
                              "are):\n  ")
             + r.music + QStringLiteral("/.lbmove-ccc333\n  ") + r.music
-            + QStringLiteral("/.lbpart-bbb222-y.mp3"));
+            + QStringLiteral("/.lbpart-bbb222-y.mp3")));
 }
 
 void LibraryShellScanWordsTest::theReviewsLineFitsTheBar()
@@ -229,7 +240,7 @@ void LibraryShellScanWordsTest::theTooltipListsTwentyAtMostPerPart()
         want << QStringLiteral("  ") + r.music
                 + QStringLiteral("/.lbpart-a%1-x.mp3").arg(i, 5, 10, QLatin1Char('0'));
     want << QStringLiteral("  and 2 more");
-    QCOMPARE(r.tip(), want.join(QLatin1Char('\n')));
+    QCOMPARE(r.tip(), elided(want.join(QLatin1Char('\n')))); // fix-u1
 }
 
 void LibraryShellScanWordsTest::theTooltipGoesWithTheLine()

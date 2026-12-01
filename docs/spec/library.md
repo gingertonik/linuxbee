@@ -596,7 +596,10 @@ not every folder below it.
    (L-FOLLOW: the same size and time to the second, and not known to
    the library) was moved, not unplugged, and does not count toward the
    half (fix-m1b): a watched inbox emptied into another library folder
-   by a file manager is followed.
+   by a file manager is followed. Each such file excuses one track with
+   no file in the folder judged, not every track of its size and time
+   (fix-u1; N-2 of M-1b's re-review): one moved and three deleted, all
+   alike, leave three of four with no file.
 
 A library folder inside another library folder is judged on its own:
 emptied, it can look unplugged while the folder around it still holds
@@ -635,7 +638,21 @@ no line to say it on), before it looks at any file:
    above, by the never-replacing move of O-SPARE (`renameat2` with
    `RENAME_NOREPLACE`, or a second name and then the first taken away).
    It never takes the place of anything: when the name is taken, a link
-   that leads nowhere included, it stays where it is and is kept. A file
+   that leads nowhere included, it stays where it is and is kept. The
+   move is by the name's bytes, so a name that is not valid UTF-8 is put
+   back as any other (fix-u1; it had failed its hold and been passed over
+   without a word). When the move is refused for another reason the
+   file stays and is in `setAsideNotPutBack` (its waiting path, ascending,
+   and the reason's words): `the folder could not be written` (EACCES,
+   EPERM), `the disk is read-only` (EROFS), otherwise the system's own
+   words for the error; one that is gone by then is not said (fix-u1; N1
+   of H1's review: every refusal had been said as a taken name). A
+   waiting folder on another disk than the folder above (a bind mount;
+   EXDEV) is said too, with the system's words, and not copied across:
+   Organise sets a file aside beside it, on the same disk, so such a
+   folder is not one Organise made as it is, and a scan nobody asked to
+   copy would otherwise copy whole files between disks on its own; the
+   owner settles it (orchestrator, 12-01 07:09). A file
    somebody holds (Organise, until it has trashed or put back what it set
    aside; tag-safe-save.md, NM-SCRATCH-HOLD) is left where it is, whatever
    its age, and not said (fix-h2a1; N2 of H1's review). One the scan
@@ -696,7 +713,10 @@ are not there: it counts them.
 
 - `unreadableNames` is the number of entries, files and folders alike and
   whatever their ending, inside the scanned folders whose own name is not
-  valid UTF-8. Such a folder is counted once and not gone into.
+  valid UTF-8. Such a folder is counted once and not gone into. A name
+  whose last letter is cut off at its end (`trunc\xE2\x82`) is not
+  valid UTF-8 either (fix-u1: the check had held the unfinished letter
+  back instead of calling it an error).
 - `unreadableIn` is the folders holding them, each once, in ascending
   order of path.
 - Each entry is counted once, however often its folder was named or
@@ -1293,7 +1313,17 @@ linuxbeectl library --db FILE list [--category C] [--format TEMPLATE]
   ```
 
   with `removed 1 half-made file linuxBee had left:` for one. Then,
-  when it could not check files (fix-h2a2a):
+  when it could not put back files for another reason than a taken
+  name (fix-u1):
+
+  ```
+  could not put back N files that Organise had set aside, so they are left where they are:
+    WAITING-PATH (REASON)
+  ```
+
+  with `could not put back 1 file that Organise had set aside, so it is
+  left where it is:` for one. Then, when it could not check files
+  (fix-h2a2a):
 
   ```
   could not check N files that Organise had set aside, so they are left where they are:

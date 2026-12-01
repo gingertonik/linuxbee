@@ -141,7 +141,10 @@ file's name in it is shortened (fix-c1; Convert F7 of the audit):
 as long as the whole fits in 255 bytes. A name of 240 bytes or less is
 used as it is. A leftover is recognised by the same shortened name
 (WS-KILLED, C-CLEAN), so the leftovers of another file whose name begins
-alike are left alone.
+alike are left alone. Eight hex digits can be another name's too, so a
+sweep could take a user's own `HEAD~HASH.EXT` file only if it also
+begins with a scratch prefix, which no file of the user's does: only
+scratch files are ever taken, never the user's (accepted, fix-u1).
 
 ### NM-SCRATCH-HOLD: a scratch file is held while it is written
 

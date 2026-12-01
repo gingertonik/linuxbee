@@ -1,9 +1,17 @@
 #pragma once
+#include <QList>
 #include <QString>
 #include <QStringList>
 
 // L-SETASIDE: what Organise set aside and a kill left behind. Private to the library and its tests.
 namespace linuxbee::setaside {
+
+// fix-u1: a waiting file that could not be given its name back for another reason than a taken name
+// (nor gone by then): where it waits, and the reason's words.
+struct NotPutBackFile {
+    QString waiting;
+    QString why;
+};
 
 struct Swept {
     QStringList putBack; // the real paths of the files given back their names, ascending
@@ -13,6 +21,7 @@ struct Swept {
     // cannot be opened, or the disk gives no locks): left where they are, ascending.
     QStringList unchecked;
     QStringList leftoversUnchecked;
+    QList<NotPutBackFile> notPutBack; // fix-u1: ascending by waiting path
 };
 
 // Looks below each of `folders` (clean paths), never through a link and never into a hidden

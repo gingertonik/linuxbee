@@ -227,6 +227,10 @@ Known and left, each seen by a review and none a loss:
 
 ### O-ACROSS: a move to another file system
 
+(fix-u1, N5 of H1's review: the moves by a second name, on one disk and
+for the spare on another, are killed at every step where the never-replacing rename
+is not known (EINVAL); the file is whole at the source or the target.)
+
 (Found by an outside review of the code, 2026-11-16: the move was
 left to the toolkit's own fallback, which keeps neither the time nor
 any of the checks below.)

@@ -25,7 +25,8 @@ namespace {
 // A decoder that reports errors, not a round trip through QString (as musicfiles.cpp does).
 bool isValidUtf8(const QByteArray &name)
 {
-    QStringDecoder decoder(QStringDecoder::Utf8);
+    // Stateless: a letter cut off at the end is an error, not held back for more bytes (fix-u1).
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
     [[maybe_unused]] const QString decoded = decoder(name); // without this use, no error is seen
     return !decoder.hasError();
 }
@@ -169,10 +170,15 @@ bool lockOf(int fd, bool without)
 
 bool ScratchHold::take(const QString &path, bool without)
 {
+    return takeBytes(QFile::encodeName(path), without);
+}
+
+bool ScratchHold::takeBytes(const QByteArray &path, bool without)
+{
     release();
     m_refused = false;
-    const int fd = scratchIo().open(
-        QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+    const int fd
+        = scratchIo().open(path.constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
     if (fd < 0)
         return false;
     struct stat info { };
@@ -205,11 +211,15 @@ int ScratchHold::make(const QString &path, mode_t mode)
 
 bool ScratchHold::isAt(const QString &path) const
 {
+    return isAtBytes(QFile::encodeName(path));
+}
+
+bool ScratchHold::isAtBytes(const QByteArray &path) const
+{
     struct stat mine { };
     struct stat there { };
-    return m_fd >= 0 && ::fstat(m_fd, &mine) == 0
-        && ::lstat(QFile::encodeName(path).constData(), &there) == 0 && mine.st_dev == there.st_dev
-        && mine.st_ino == there.st_ino;
+    return m_fd >= 0 && ::fstat(m_fd, &mine) == 0 && ::lstat(path.constData(), &there) == 0
+        && mine.st_dev == there.st_dev && mine.st_ino == there.st_ino;
 }
 
 bool removeIfFree(const QString &path, qint64 olderThanNs)
