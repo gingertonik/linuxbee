@@ -26,9 +26,14 @@
 #include <QSet>
 #include <QStatusBar>
 
+#include <QDateTime>
+
 #include <cstdlib>
 #include <memory>
 #include <optional>
+
+#include <fcntl.h>
+#include <stdio.h>
 
 namespace linuxbee::ui {
 
@@ -53,10 +58,26 @@ struct ToolsShell::Private {
         QString path; // empty when no folder could be made
         std::unique_ptr<QLockFile> lock;
 
-        // TS-UNDO: the folders of dead runs go; a held one, and any other name, stay.
-        // A link is removed itself and never followed (isSymLink before isDir).
+        // TS-UNDO, covers kept: the .picture files of a folder's `pictures`. A link is not
+        // looked through, and a link is not a picture.
+        static int picturesIn(const QString &folder)
+        {
+            const QFileInfo pictures(folder + QStringLiteral("/pictures"));
+            if (pictures.isSymLink() || !pictures.isDir())
+                return 0;
+            return int(QDir(pictures.absoluteFilePath())
+                    .entryList({ QStringLiteral("*.picture") },
+                        QDir::Files | QDir::Hidden | QDir::NoSymLinks)
+                    .size());
+        }
+
+        // TS-UNDO: the folders of dead runs go, except one that holds covers, which is kept; a
+        // held one, and any other name, stay. A link is removed itself and never followed
+        // (isSymLink before isDir).
         static void tidy(const QString &root)
         {
+            const QString started
+                = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"));
             const QDir dir(root);
             const QFileInfoList entries = dir.entryInfoList({ QStringLiteral("run-*") },
                 QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System);
@@ -73,8 +94,60 @@ struct ToolsShell::Private {
                 if (!held.tryLock(0))
                     continue;
                 held.unlock();
+                if (picturesIn(entry.absoluteFilePath()) > 0) {
+                    // Renamed, never over a name that is there. When that fails, the folder is
+                    // left as it is and the next start tries again.
+                    const QString target = root + QStringLiteral("/kept-") + started
+                        + QLatin1Char('-') + entry.fileName().mid(4, 6);
+                    renameat2(AT_FDCWD, QFile::encodeName(entry.absoluteFilePath()).constData(),
+                        AT_FDCWD, QFile::encodeName(target).constData(), RENAME_NOREPLACE);
+                    continue;
+                }
                 QDir(entry.absoluteFilePath()).removeRecursively();
             }
+        }
+
+        // TS-UNDO, covers kept: what the `kept-` folders of the root hold, said as TS-MESSAGE has
+        // it; nothing when they hold no picture. The root is not looked through when it is a link,
+        // and a `kept-` entry that is a link is not a folder of ours.
+        static QString keptSaid(const QString &root)
+        {
+            if (QFileInfo(root).isSymLink())
+                return QString();
+            const QFileInfoList entries = QDir(root).entryInfoList({ QStringLiteral("kept-*") },
+                QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks | QDir::Hidden, QDir::Name);
+            int pictures = 0;
+            int folders = 0;
+            QString name;
+            for (const QFileInfo &entry : entries) {
+                const int here = picturesIn(entry.absoluteFilePath());
+                if (here == 0)
+                    continue;
+                pictures += here;
+                ++folders;
+                name = entry.fileName();
+            }
+            if (folders == 0)
+                return QString();
+            const QString where = QCoreApplication::translate(
+                "linuxbee::ui::ToolsShell", ", in linuxbee/undo under the cache folder");
+            if (folders > 1)
+                return QCoreApplication::translate("linuxbee::ui::ToolsShell",
+                           "%1 pictures undos held when linuxBee was stopped are kept in %2 "
+                           "folders kept-\u2026")
+                           .arg(pictures)
+                           .arg(folders)
+                    + where;
+            if (pictures == 1)
+                return QCoreApplication::translate("linuxbee::ui::ToolsShell",
+                           "1 picture an undo held when linuxBee was stopped is kept in %1")
+                           .arg(name)
+                    + where;
+            return QCoreApplication::translate("linuxbee::ui::ToolsShell",
+                       "%1 pictures an undo held when linuxBee was stopped are kept in %2")
+                       .arg(pictures)
+                       .arg(name)
+                + where;
         }
 
         RunFolder()
@@ -121,6 +194,13 @@ struct ToolsShell::Private {
         QString pictures() const
         {
             return path.isEmpty() ? QString() : path + QStringLiteral("/pictures");
+        }
+
+        // Where the undo lists what it keeps (UN-RECORD step 5): beside `pictures`, never in it.
+        // With no folder, an empty text: no list.
+        QString list() const
+        {
+            return path.isEmpty() ? QString() : path + QStringLiteral("/kept.jsonl");
         }
     };
 
@@ -492,6 +572,11 @@ ToolsShell::ToolsShell(MainWindow *window, ActionRegistry *actions, Library *lib
     d->libraryShell = libraryShell;
     d->settings = settings;
     d->undo = std::make_unique<TagUndo>(d->house.pictures());
+    d->undo->setList(d->house.list());
+    // TS-UNDO, covers kept: the first message, after the tidy, says what was kept and is still.
+    const QString kept = Private::RunFolder::keptSaid(d->house.root);
+    if (!kept.isEmpty())
+        d->showMessage(kept);
     // TS-UNDO, UN-MOVED: the undo is told of every move the library reports, so a change is
     // undone in the file where the move has put it. The undo dies with the shell, so the
     // connection ends with it.
