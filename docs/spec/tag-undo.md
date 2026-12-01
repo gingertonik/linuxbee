@@ -63,6 +63,11 @@ is not made behind the user's back.
    the file without its cover and the cover's bytes nowhere.) These
    calls, and the list's, go through `undoIo().fsync`, which a locked
    test watches.
+   A scratch folder the undo makes has the folder it is made in forced
+   too, before the writer, so the folder's name is on the disk (with no
+   list, nothing else forces it). A picture file that is there already
+   with these very bytes, made by somebody else, is used and forced as
+   one the undo made (the review of fix-undo-a5b, items 2 and 3).
    **The list.** With `setList(path)` given (the tools shell gives
    `kept.jsonl` in its run folder, beside the scratch folder; none is the
    default), before the writer is called for a file whose pictures were
@@ -87,6 +92,10 @@ is not made behind the user's back.
    back from a list, by hand or by a later command, looks at the file
    first and gives a cover only to a file that has none (the review of
    fix-undo-a5, N5).
+   A line whose picture is not in the scratch folder names a cover
+   that was never kept: the line was written, the list could not then
+   be forced, and the write was refused. Whoever reads the list passes
+   such a line over (the review of fix-undo-a5b, item 4).
 
 A `write` outside a `begin` and `end` writes and keeps nothing.
 
