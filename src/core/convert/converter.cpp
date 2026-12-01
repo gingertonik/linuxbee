@@ -614,8 +614,10 @@ ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress
         // C-CLEAN: the lock goes, the file stays open, so that a failure below removes the part
         // file only while the name still names it, as on every other failure.
         partHold.unlock();
-        const QString error = convert::copyTags(
-            source.tags, partPath, job.copyPictures, job.tagOptions, &result.warnings);
+        const QString error = job.copyTagsHook
+            ? job.copyTagsHook(partPath)
+            : convert::copyTags(
+                  source.tags, partPath, job.copyPictures, job.tagOptions, &result.warnings);
         if (!error.isEmpty()) {
             dropPart();
             result.status = ConvertResult::Status::Failed;
