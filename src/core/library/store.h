@@ -148,8 +148,10 @@ private:
 // L-OPEN-LEFTOVERS: removes from `folder` (not below it) the `.lbcopy-` spares and `-journal`s
 // that a kill left, by the rules of library.md; the paths removed, ascending. The age is the
 // nanoseconds a file's last change must lie back. With `unchecked`, the old files it could not
-// check (any refusal but EWOULDBLOCK) are added to it (fix-h2a2f); they stay.
-QStringList removeCopyLeftovers(
-    const QString &folder, qint64 olderThanNs, QStringList *unchecked = nullptr);
+// check (any refusal but EWOULDBLOCK) are added to it (fix-h2a2f); they stay. A `-journal` beside
+// such a copy is added with it. With `notRemoved` (fix-u2b), the free old files whose removal
+// was refused, ascending, with the reason's words; they stay.
+QStringList removeCopyLeftovers(const QString &folder, qint64 olderThanNs,
+    QStringList *unchecked = nullptr, QList<NotRemovedFile> *notRemoved = nullptr);
 
 } // namespace linuxbee::library

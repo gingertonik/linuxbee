@@ -9,6 +9,7 @@
 #include <QStringDecoder>
 
 #include <cerrno>
+#include <cstring>
 #include <ctime>
 #include <utility>
 
@@ -244,7 +245,16 @@ bool removeIfFree(const QString &path, qint64 olderThanNs)
     return scratchIo().unlink(QFile::encodeName(path).constData()) == 0;
 }
 
-Freed sweepIfFree(const QString &path, qint64 olderThanNs)
+QString notRemovedWords(int error)
+{
+    if (error == EACCES || error == EPERM)
+        return QStringLiteral("the folder could not be written");
+    if (error == EROFS)
+        return QStringLiteral("the disk is read-only");
+    return QString::fromLocal8Bit(std::strerror(error));
+}
+
+Freed sweepIfFree(const QString &path, qint64 olderThanNs, QString *why)
 {
     const QByteArray bytes = QFile::encodeName(path);
     struct stat seen { };
@@ -274,7 +284,14 @@ Freed sweepIfFree(const QString &path, qint64 olderThanNs)
     struct stat held { };
     if (::fstat(hold.fd(), &held) != 0 || !olderThan(held) || !hold.isAt(path))
         return Freed::Left;
-    return scratchIo().unlink(bytes.constData()) == 0 ? Freed::Removed : Freed::Left;
+    if (scratchIo().unlink(bytes.constData()) == 0)
+        return Freed::Removed;
+    const int refused = errno;
+    if (refused == ENOENT) // gone by then: not said
+        return Freed::Left;
+    if (why)
+        *why = notRemovedWords(refused);
+    return Freed::NotRemoved;
 }
 
 qint64 leftoverAgeNs()

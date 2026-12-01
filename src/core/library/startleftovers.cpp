@@ -17,8 +17,26 @@ StartLeftovers sweepAtStart(const Library &library, PlaylistStore &playlists)
 
 QString startLine(const SchemaStep &step, const StartLeftovers &left)
 {
-    return startLine(step, left.removedBesideLibrary.size() + left.removedAmongPlaylists.size(),
-        left.uncheckedBesideLibrary.size() + left.uncheckedAmongPlaylists.size());
+    const QString counted
+        = startLine(step, left.removedBesideLibrary.size() + left.removedAmongPlaylists.size(),
+            left.uncheckedBesideLibrary.size() + left.uncheckedAmongPlaylists.size());
+    // What the two sweeps could not remove, counted together, comes last (fix-u2b).
+    const qsizetype notRemoved
+        = left.notRemovedBesideLibrary.size() + left.notRemovedAmongPlaylists.size();
+    if (notRemoved == 0)
+        return counted;
+    if (counted.isEmpty()) {
+        return notRemoved == 1
+            ? QStringLiteral("1 half-made file linuxBee had left could not be removed (left "
+                             "where it is)")
+            : QStringLiteral("%1 half-made files linuxBee had left could not be removed (left "
+                             "where they are)")
+                  .arg(notRemoved);
+    }
+    return counted
+        + (notRemoved == 1 ? QStringLiteral("; 1 more could not be removed (left where it is)")
+                           : QStringLiteral("; %1 more could not be removed (left where they are)")
+                                 .arg(notRemoved));
 }
 
 QStringList startLeftoverLines(const StartLeftovers &left, const QString &program)
@@ -52,12 +70,30 @@ QStringList startLeftoverLines(const StartLeftovers &left, const QString &progra
         for (const QString &path : paths)
             lines << QStringLiteral("  ") + path;
     };
+    const auto notRemovedLines = [&](const QList<NotRemovedFile> &files, const QString &where) {
+        if (files.isEmpty())
+            return;
+        lines << (files.size() == 1
+                ? QStringLiteral("%1: could not remove 1 half-made file linuxBee had left %2, so "
+                                 "it is left where it is:")
+                      .arg(program, where)
+                : QStringLiteral("%1: could not remove %2 half-made files linuxBee had left %3, "
+                                 "so they are left where they are:")
+                      .arg(program)
+                      .arg(files.size())
+                      .arg(where));
+        for (const NotRemovedFile &file : files)
+            lines << QStringLiteral("  ") + file.path + QStringLiteral(" (") + file.why
+                    + QLatin1Char(')');
+    };
     const QString beside = QStringLiteral("beside the library");
     const QString among = QStringLiteral("among the playlists");
     removed(left.removedBesideLibrary, beside);
     removed(left.removedAmongPlaylists, among);
     unchecked(left.uncheckedBesideLibrary, beside);
     unchecked(left.uncheckedAmongPlaylists, among);
+    notRemovedLines(left.notRemovedBesideLibrary, beside);
+    notRemovedLines(left.notRemovedAmongPlaylists, among);
     return lines;
 }
 

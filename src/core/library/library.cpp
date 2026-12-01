@@ -174,7 +174,7 @@ std::unique_ptr<Library> Library::open(const QString &databasePath, QString *err
     // library in memory has no folder.
     if (databasePath != QLatin1String(":memory:") && !databasePath.isEmpty()) {
         library->d->leftovers = library::removeCopyLeftovers(QFileInfo(databasePath).absolutePath(),
-            leftoverAgeNs(), &library->d->leftoversUnchecked);
+            leftoverAgeNs(), &library->d->leftoversUnchecked, &library->d->leftoversNotRemoved);
     }
     // L-DELETED: rows deleted thirty days ago or more go, with the clock's time. A failure here
     // is no failure of the opening, and is not said.
@@ -974,10 +974,10 @@ QStringList Library::leftoversUncheckedAtOpening() const
     return d->leftoversUnchecked;
 }
 
-// fix-u2b (the stub: nothing yet).
+// L-OPEN-LEFTOVERS (fix-u2b): see library.h.
 QList<NotRemovedFile> Library::leftoversNotRemovedAtOpening() const
 {
-    return { };
+    return d->leftoversNotRemoved;
 }
 
 }
