@@ -300,6 +300,11 @@ void LibraryShell::deleteSelected()
         text += tr("; removed 1 trash record with no file");
     else if (tidy.removedRecords > 1)
         text += tr("; removed %1 trash records with no file").arg(tidy.removedRecords);
+    if (tidy.removedSpares.size() == 1)
+        text += tr("; removed 1 half-made trash record linuxBee had left");
+    else if (tidy.removedSpares.size() > 1)
+        text += tr("; removed %1 half-made trash records linuxBee had left")
+                    .arg(tidy.removedSpares.size());
     const qsizetype unusable = tidy.noRecord.size() + tidy.emptyRecord.size();
     if (unusable == 1)
         text += tr("; the trash holds 1 file with no usable record");

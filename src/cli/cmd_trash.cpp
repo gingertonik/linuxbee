@@ -61,6 +61,8 @@ int runTrash(const QStringList &arguments)
         QStringLiteral("%1 files in the trash have no record:"));
     say(tidy.emptyRecord, QStringLiteral("1 file in the trash has an empty record:"),
         QStringLiteral("%1 files in the trash have an empty record:"));
+    say(tidy.removedSpares, QStringLiteral("removed 1 half-made trash record linuxBee had left:"),
+        QStringLiteral("removed %1 half-made trash records linuxBee had left:"));
     out.flush();
     return all ? 0 : 3;
 }
