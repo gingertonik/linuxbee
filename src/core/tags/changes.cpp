@@ -69,21 +69,28 @@ QString fieldProblem(const QString &field, const QStringList &values)
     return { };
 }
 
-// W-INVALID for an other key. Returns "" when the key is usable.
-QString otherKeyProblem(const QString &key)
+// W-INVALID for an other key. Returns "" when the key is usable. A key outside printable ASCII,
+// WORK, or a key a field is read from is refused to a plain change, whether the entry gives it
+// values or takes it out; only a put-back (Undo) may do either. An empty key, a key with = and
+// METADATA_BLOCK_PICTURE are refused either way.
+QString otherKeyProblem(const QString &key, bool putBack)
 {
+    const bool refuse = !putBack;
     if (key.isEmpty())
         return QStringLiteral("the key is empty");
-    for (const QChar c : key) {
-        if (c.unicode() < 0x20 || c.unicode() > 0x7E)
-            return QStringLiteral("the key has a character outside printable ASCII");
+    if (refuse) {
+        for (const QChar c : key) {
+            if (c.unicode() < 0x20 || c.unicode() > 0x7E)
+                return QStringLiteral("the key has a character outside printable ASCII");
+        }
     }
     if (key.contains(QLatin1Char('=')))
         return QStringLiteral("the key contains =");
     const QString upper = key.toUpper();
-    // WORK is read as Grouping in ID3v2, so it is refused in every format.
-    if (upper == QLatin1String("METADATA_BLOCK_PICTURE") || upper == QLatin1String("WORK")
-        || linuxbee::tags::isCatalogueKey(upper))
+    if (upper == QLatin1String("METADATA_BLOCK_PICTURE"))
+        return QStringLiteral("this key belongs to a field or to pictures");
+    // WORK is read as Grouping in ID3v2, so it is a field's key in every format.
+    if (refuse && (upper == QLatin1String("WORK") || linuxbee::tags::isCatalogueKey(upper)))
         return QStringLiteral("this key belongs to a field or to pictures");
     return { };
 }
@@ -116,12 +123,13 @@ CheckedChanges checkChanges(const TagChanges &changes)
     }
 
     for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it) {
-        const QString problem = otherKeyProblem(it.key());
+        const QStringList values = cleaned(it.value());
+        const QString problem = otherKeyProblem(it.key(), changes.putBack);
         if (!problem.isEmpty()) {
             out.problems.append(it.key() + QStringLiteral(": ") + problem);
             continue;
         }
-        out.other.insert(it.key().toUpper(), cleaned(it.value()));
+        out.other.insert(it.key().toUpper(), values);
     }
 
     // W-INVALID: a picture needs data. Its type and MIME type may be empty (W-PICTURES).

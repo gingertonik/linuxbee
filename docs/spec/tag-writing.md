@@ -57,7 +57,10 @@ describes, and when it was last edited: "Tagging" (3.0.5962; 2020-10-11);
   dropped from the list. If the list is then empty, the field is removed.
 - A field that is not named is not touched.
 - `changes.other` does the same for tags outside the catalogue. Keys are
-  upper-cased.
+  upper-cased, and matched in the file ignoring case: the tag library
+  upper-cases ASCII letters alone, so a performer whose role is
+  `bodhrán` is the key `PERFORMER:BODHRÁN` the reader shows, and
+  a put-back that names it finds it (fix-undo-a3).
 
 ### W-INVALID
 
@@ -71,12 +74,18 @@ An entry is refused when:
   alone, in upper case);
 - the field is Track#, Track Count, Disc# or Disc Count and the list has
   more than one value or the value contains `/`;
-- an `other` key is empty, has a character outside printable ASCII
-  (U+0020 to U+007E), or contains `=`;
-- an `other` key, upper-cased, is one of the keys the catalogue reads
-  (R-CATALOGUE, for example `TITLE` or `TRACKTOTAL`) or is
-  `METADATA_BLOCK_PICTURE`: such a change belongs to the field or to
-  `pictures`;
+- an `other` key is empty or contains `=`;
+- an `other` key has a character outside printable ASCII (U+0020 to
+  U+007E), or, upper-cased, is one of the keys the catalogue reads
+  (R-CATALOGUE, for example `TITLE` or `TRACKTOTAL`, or `WORK`): such a
+  value belongs to the field. Taking such a key out (an empty list) is
+  refused too, so Remove Tags with "All tags" is refused on a file that
+  holds one, and writes nothing. Only a change marked `putBack`
+  (tag-undo.md, UN-PUTBACK: only Undo makes one) may give such a key its
+  values back or take it out. (fix-81, letting Remove Tags take it out,
+  waits until Undo gives back every value such a removal takes.)
+- an `other` key is `METADATA_BLOCK_PICTURE`, with values or without:
+  that belongs to `pictures`;
 - a picture has no data.
 
 Each line in `problems` starts with the field name or key exactly as the
@@ -123,6 +132,19 @@ When a field is written or removed, every key its R-CATALOGUE row reads
 from is removed first (and WORK, for Grouping in an ID3v2 tag). A field
 never ends up stored under two spellings, with the one exception (W-DISCTOTAL)
 of a Vorbis DISCTOTAL.
+
+### W-SECONDNAME
+
+When a change names a field and also names, in `other`, one of the keys
+that field is read from (in a put-back, to give it its values or to take
+it out), the field is written under the first key of its R-CATALOGUE row
+that the change does not name, so that neither is written over the
+other. A Vorbis Publisher is written as ORGANIZATION (W-TABLE); given
+back beside an ORGANIZATION of its own, it goes to LABEL. The same holds
+for a count: a Vorbis Disc Count given back beside its own TOTALDISCS goes
+to DISCTOTAL, which a put-back may make (W-DISCTOTAL's "never made" is for
+a change of the count). The `other` keys are written after the fields
+(fix-undo-a3).
 
 ### W-NUMBERS
 
@@ -354,8 +376,16 @@ Known, and left:
   read at all: `readTags` shows none of its people (that is the reader's
   to mend). A name saved into such a list is in the file and is not
   shown, and saving it again writes it again.
-- Undo of a field the file held in two frames (a publisher in `TPUB`
-  and in a `TXXX` frame) brings the values back in one frame.
+- Undo of a field the file held under two names brings each value back
+  under a name it is read from: a publisher in `TPUB` and in a `TXXX`
+  frame `PUBLISHER` comes back as both (fix-undo-a3). A name may come
+  back in another spelling (an MPEG-4 freeform `publisher` as
+  `PUBLISHER`; a Vorbis LABEL as ORGANIZATION); the values are kept. A
+  publisher in `TPUB` and in a `TXXX` frame `LABEL` is one field with
+  two values (the tag library joins them), and comes back as one frame
+  with both.
+- Remove Tags leaves an MPEG-4 item whose value is empty: it holds
+  nothing, and the reader does not show it.
 - When a tag has two lists of people of one kind, the first is the one
   changed.
 - Not held by a test: the order of the pairs when one role has several;
