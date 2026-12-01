@@ -158,6 +158,10 @@ struct ScanFindings {
     QStringList setAsideKept;
     // L-LEFTOVERS: as ScanReport::leftoversRemoved; carried by the last part only.
     QStringList leftoversRemoved;
+    // L-SETASIDE, L-LEFTOVERS (fix-h2a2a): as ScanReport::setAsideUnchecked and
+    // leftoversUnchecked; carried by the last part only.
+    QStringList setAsideUnchecked;
+    QStringList leftoversUnchecked;
 };
 
 struct ScanFindOptions {

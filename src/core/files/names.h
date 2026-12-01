@@ -68,6 +68,10 @@ public:
     // Whether the name `path` (not following a link) is the file held: same device and number.
     bool isAt(const QString &path) const;
 
+    // Lets go of the lock but keeps the file open (flock LOCK_UN): the descriptor still tells the
+    // file from another at the same name (`isAt`). C-CLEAN, before the tags are carried.
+    void unlock();
+
     // Lets go of the file.
     void release();
 

@@ -187,7 +187,10 @@ MoveOutcome carryOut(const PlannedMove &move, const OrganiseOptions &options,
     // is trashed, deleted or put back. A file another holds is not replaced. One that cannot be
     // opened for it is moved aside without the hold. The hold ends with this call.
     ScratchHold keeping;
-    const organise::TransferIo io;
+    // O-REPLACED: the set-aside and the put-back make their calls through `options.io` when it is
+    // set (for tests), and are the real calls otherwise.
+    const organise::TransferIo realIo;
+    const organise::TransferIo &io = options.io ? *options.io : realIo;
     if (targetThere) {
         if (!keeping.take(move.target, true) && keeping.refused())
             return failedWith(outcome, QStringLiteral("the file at the target is in use"));

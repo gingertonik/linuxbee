@@ -108,6 +108,33 @@ struct Walk {
     QSet<QString> putBack;
     QSet<QString> kept;
     QSet<QString> removed;
+    QSet<QString> unchecked;
+    QSet<QString> leftoversUnchecked;
+
+    // True when `path` is still there (not following a link): a file that vanished meanwhile
+    // is not one the scan could not check.
+    static bool isThere(const QString &path)
+    {
+        struct stat info { };
+        return ::lstat(QFile::encodeName(path).constData(), &info) == 0;
+    }
+
+    // L-LEFTOVERS: a half-made file older than the age, held, still at its name, and then removed.
+    void leftover(const QString &path)
+    {
+        ScratchHold hold;
+        if (!hold.take(path)) {
+            // Held (EWOULDBLOCK): somebody is at work, not said. Anything else is not checked.
+            if (!hold.refused() && isThere(path))
+                leftoversUnchecked.insert(path);
+            return;
+        }
+        struct stat info { };
+        if (::fstat(hold.fd(), &info) != 0 || !olderThan(info, ageNs) || !hold.isAt(path))
+            return;
+        if (scratchIo().unlink(QFile::encodeName(path).constData()) == 0)
+            removed.insert(path);
+    }
 
     void waiting(const QByteArray &folder)
     {
@@ -119,11 +146,17 @@ struct Walk {
                 continue;
             const QString from = QFile::decodeName(folder + '/' + entry.name);
             const QString to = QFile::decodeName(above + '/' + entry.name);
-            // N2: Organise holds the file it set aside until it is trashed or put back. One that
-            // cannot be held is left where it is and not said; the one put back is held while it
-            // moves.
+            // N2: Organise holds the file it set aside until it is trashed or put back. One
+            // somebody holds is left where it is and not said; one that cannot be checked (it
+            // cannot be opened, or the disk gives no locks) is left and said (fix-h2a2a). The one
+            // put back is held while it moves.
             ScratchHold hold;
-            if (!hold.take(from) || !hold.isAt(from))
+            if (!hold.take(from)) {
+                if (!hold.refused() && isThere(from))
+                    unchecked.insert(from);
+                continue;
+            }
+            if (!hold.isAt(from))
                 continue;
             // Never over a name that is taken: the move of O-SPARE does not replace, and a link
             // that leads nowhere is taken for it.
@@ -145,9 +178,9 @@ struct Walk {
     {
         for (const Entry &entry : entriesOf(folder)) {
             if (S_ISREG(entry.info.st_mode) && isLeftoverName(entry.name)) {
-                const QString leftover = QFile::decodeName(folder + '/' + entry.name);
-                if (removeIfFree(leftover, ageNs))
-                    removed.insert(leftover);
+                // A young one is passed over before anything is asked of it, by the entry's ctime.
+                if (olderThan(entry.info, ageNs))
+                    leftover(QFile::decodeName(folder + '/' + entry.name));
                 continue;
             }
             if (!S_ISDIR(entry.info.st_mode))
@@ -178,9 +211,14 @@ Swept sweepSetAside(const QStringList &folders)
     swept.putBack = QStringList(walk.putBack.cbegin(), walk.putBack.cend());
     swept.kept = QStringList(walk.kept.cbegin(), walk.kept.cend());
     swept.removed = QStringList(walk.removed.cbegin(), walk.removed.cend());
+    swept.unchecked = QStringList(walk.unchecked.cbegin(), walk.unchecked.cend());
+    swept.leftoversUnchecked
+        = QStringList(walk.leftoversUnchecked.cbegin(), walk.leftoversUnchecked.cend());
     swept.putBack.sort();
     swept.kept.sort();
     swept.removed.sort();
+    swept.unchecked.sort();
+    swept.leftoversUnchecked.sort();
     return swept;
 }
 

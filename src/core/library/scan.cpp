@@ -465,6 +465,8 @@ ScanFindings findForScan(
     found.setAsidePutBack = swept.putBack;
     found.setAsideKept = swept.kept;
     found.leftoversRemoved = swept.removed;
+    found.setAsideUnchecked = swept.unchecked;
+    found.leftoversUnchecked = swept.leftoversUnchecked;
     return found;
 }
 
@@ -493,6 +495,10 @@ ScanReport addedUp(const ScanReport &a, const ScanReport &b)
     sum.setAsideKept.sort();
     sum.leftoversRemoved += b.leftoversRemoved;
     sum.leftoversRemoved.sort();
+    sum.setAsideUnchecked += b.setAsideUnchecked;
+    sum.setAsideUnchecked.sort();
+    sum.leftoversUnchecked += b.leftoversUnchecked;
+    sum.leftoversUnchecked.sort();
     sum.cancelled = a.cancelled || b.cancelled;
     sum.startUnread = a.startUnread || b.startUnread;
     return sum;
@@ -561,6 +567,8 @@ ScanReport Library::applyScan(const ScanFindings &findings, const ScanOptions &o
         refused.setAsidePutBack = findings.setAsidePutBack;
         refused.setAsideKept = findings.setAsideKept;
         refused.leftoversRemoved = findings.leftoversRemoved;
+        refused.setAsideUnchecked = findings.setAsideUnchecked;
+        refused.leftoversUnchecked = findings.leftoversUnchecked;
         emit failed(why);
         return refused;
     };
@@ -789,6 +797,8 @@ ScanReport Library::applyScan(const ScanFindings &findings, const ScanOptions &o
     report.setAsidePutBack = findings.setAsidePutBack;
     report.setAsideKept = findings.setAsideKept;
     report.leftoversRemoved = findings.leftoversRemoved;
+    report.setAsideUnchecked = findings.setAsideUnchecked;
+    report.leftoversUnchecked = findings.leftoversUnchecked;
     if (!d->store.commitBatch())
         return refuse(); // nothing was stored, so nothing is announced
     quick.reset(); // back to the write wait before any signal goes out

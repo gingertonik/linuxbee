@@ -254,6 +254,10 @@ void ScanRunner::Private::onFound(quint64 forScan, const ScanFindings &findings)
         result.setAsideKept.sort();
         result.leftoversRemoved += findings.leftoversRemoved;
         result.leftoversRemoved.sort();
+        result.setAsideUnchecked += findings.setAsideUnchecked;
+        result.setAsideUnchecked.sort();
+        result.leftoversUnchecked += findings.leftoversUnchecked;
+        result.leftoversUnchecked.sort();
     }
     // SR-STOP: a stop asked for while the scan ran ends it as stopped. A refusal sets the same
     // stop flag, so the flag cannot tell the two apart: cancel() is remembered by itself.
