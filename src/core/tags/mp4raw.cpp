@@ -104,28 +104,24 @@ class RawKeepingFactory : public TagLib::MP4::ItemFactory {
 public:
     RawKeepingFactory() = default;
 
-    // A freeform item marked as text whose bytes are not plain text is kept as its bytes: a
-    // byte vector list that carries the text data type, which no item the library makes has.
+    // A freeform item marked as text whose bytes are not plain text is kept whole, as the bytes
+    // of the atom's children (name space, name and every data atom with its data type and
+    // locale): a byte vector list of one entry that carries the text data type, which no item
+    // the library makes has. It is written back as those bytes (W-RAW: "as it was").
     std::pair<TagLib::String, TagLib::MP4::Item> parseItem(
         const TagLib::MP4::Atom *atom, const ByteVector &data) const override
     {
         auto made = TagLib::MP4::ItemFactory::parseItem(atom, data);
         if (atom->name() != "----")
             return made;
-        const auto atoms = dataAtomsOf(data);
         bool raw = false;
-        for (const DataAtom &one : atoms) {
+        for (const DataAtom &one : dataAtomsOf(data)) {
             if (one.type == TagLib::MP4::TypeUTF8 && !isPlainText(one.bytes))
                 raw = true;
         }
         if (!raw || made.first.isEmpty())
             return made;
-        ByteVectorList kept;
-        for (const DataAtom &one : atoms) {
-            if (one.type == TagLib::MP4::TypeUTF8)
-                kept.append(one.bytes);
-        }
-        TagLib::MP4::Item item(kept);
+        TagLib::MP4::Item item(ByteVectorList { data });
         item.setAtomDataType(TagLib::MP4::TypeUTF8);
         return { made.first, item };
     }
@@ -133,18 +129,9 @@ public:
     ByteVector renderItem(
         const TagLib::String &itemName, const TagLib::MP4::Item &item) const override
     {
-        if (!itemName.startsWith("----:") || item.type() != TagLib::MP4::Item::Type::ByteVectorList
-            || item.atomDataType() != TagLib::MP4::TypeUTF8)
+        if (!itemName.startsWith("----:") || !isRawFreeformItem(item))
             return TagLib::MP4::ItemFactory::renderItem(itemName, item);
-        const ByteVector full = itemName.data(TagLib::String::UTF8);
-        const int second = full.find(':', 5);
-        if (second < 0)
-            return { };
-        ByteVector out = atom("mean", be32(0) + full.mid(5, static_cast<unsigned>(second) - 5));
-        out.append(atom("name", be32(0) + full.mid(static_cast<unsigned>(second) + 1)));
-        for (const ByteVector &bytes : item.toByteVectorList())
-            out.append(atom("data", be32(TagLib::MP4::TypeUTF8) + be32(0) + bytes));
-        return atom("----", out);
+        return atom("----", item.toByteVectorList().front());
     }
 };
 
@@ -179,6 +166,12 @@ public:
 };
 
 } // namespace
+
+bool isRawFreeformItem(const TagLib::MP4::Item &item)
+{
+    return item.type() == TagLib::MP4::Item::Type::ByteVectorList
+        && item.atomDataType() == TagLib::MP4::TypeUTF8 && item.toByteVectorList().size() == 1;
+}
 
 void keepRawFreeformItems()
 {

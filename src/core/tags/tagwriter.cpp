@@ -538,41 +538,93 @@ TagLib::String itemNameString(const TagLib::ByteVector &name)
                                                      : TagLib::String::Latin1);
 }
 
-// W-ONLY, MPEG-4, named: every item the tag library reads this key from (compared without case)
-// is taken out, and one item is written for the new values, under the name the factory gives;
-// but where an item taken out had that name in other letters, under its own name. When the
-// factory cannot make an item for the values, the key's items stay as they are.
-void writeNamedMp4Key(
+// W-ONLY, MPEG-4, named: what writing one key does. Every item the tag library reads this key
+// from (compared without case) is taken out, and one item is written for the new values, under
+// the name the factory gives; but where an item taken out had that name in other letters, under
+// its own name. When the factory cannot make an item for the values, the key's items stay as
+// they are. W-RAW: an item that is not text is not shown, so it is no key's item.
+struct Mp4KeyPlan {
+    bool skip = false; // the factory made no item: nothing is changed
+    std::vector<TagLib::String> mine; // the items taken out
+    TagLib::String name; // the item written (empty when the values are)
+    TagLib::MP4::Item item;
+};
+
+Mp4KeyPlan planMp4Key(
     TagLib::MP4::Tag *tag, const TagLib::String &key, const TagLib::StringList &values)
 {
     const TagLib::MP4::ItemFactory *factory = TagLib::MP4::ItemFactory::instance();
+    Mp4KeyPlan plan;
 
     std::pair<TagLib::ByteVector, TagLib::MP4::Item> made;
     if (!values.isEmpty()) {
         made = factory->itemFromProperty(key, values);
-        if (made.first.isEmpty() || !made.second.isValid())
-            return;
+        if (made.first.isEmpty() || !made.second.isValid()) {
+            plan.skip = true;
+            return plan;
+        }
     }
 
-    std::vector<TagLib::String> mine;
     for (const auto &entry : tag->itemMap()) {
+        // W-RAW: an item that is not text is not shown, so it is no key's item.
+        if (tags::isRawFreeformItem(entry.second))
+            continue;
         const auto read = factory->itemToProperty(itemNameBytes(entry.first), entry.second);
         if (!read.first.isEmpty() && read.first.upper() == key.upper())
-            mine.push_back(entry.first);
+            plan.mine.push_back(entry.first);
     }
-    for (const TagLib::String &name : mine)
-        tag->removeItem(name);
     if (values.isEmpty())
-        return;
+        return plan;
 
-    TagLib::String name = itemNameString(made.first);
-    for (const TagLib::String &was : mine) {
-        if (was.upper() == name.upper()) {
-            name = was;
+    plan.name = itemNameString(made.first);
+    for (const TagLib::String &was : plan.mine) {
+        if (was.upper() == plan.name.upper()) {
+            plan.name = was;
             break;
         }
     }
-    tag->setItem(name, made.second);
+    plan.item = made.second;
+    return plan;
+}
+
+void writeNamedMp4Key(
+    TagLib::MP4::Tag *tag, const TagLib::String &key, const TagLib::StringList &values)
+{
+    const Mp4KeyPlan plan = planMp4Key(tag, key, values);
+    if (plan.skip)
+        return;
+    for (const TagLib::String &name : plan.mine)
+        tag->removeItem(name);
+    if (values.isEmpty())
+        return;
+    tag->setItem(plan.name, plan.item);
+}
+
+// W-RAW: the names of the raw items (not text, not shown) that the change would replace, because
+// the item it writes has the exact name of one: the tag library holds one item per name. The
+// name is the part after the name space, in the file's letters. Nothing is written here.
+QStringList hiddenNamesReplaced(
+    TagLib::MP4::Tag *tag, const TagLib::PropertyMap &was, const TagLib::PropertyMap &now)
+{
+    QStringList out;
+    for (const TagLib::String &key : namedKeys(was, now)) {
+        const TagLib::StringList values = valuesOf(now, key);
+        if (values.isEmpty())
+            continue; // taking a key out leaves the raw item
+        const Mp4KeyPlan plan = planMp4Key(tag, key, values);
+        if (plan.skip)
+            continue;
+        const auto &items = tag->itemMap();
+        const auto found = items.find(plan.name);
+        if (found == items.end() || !tags::isRawFreeformItem(found->second))
+            continue;
+        const QString full = QString::fromUtf8(plan.name.toCString(true));
+        const qsizetype second = full.indexOf(QLatin1Char(':'), 5);
+        const QString shown = second < 0 ? full : full.mid(second + 1);
+        if (!out.contains(shown))
+            out.append(shown);
+    }
+    return out;
 }
 
 // W-ONLY, for an MPEG-4 file: instead of handing the tag library the whole map to write anew,
@@ -828,7 +880,8 @@ void restoreApeNames(TagLib::File *file, const ApeNames &names)
 // WS-WRITTEN: false too when any write into the copy did not put down all its bytes.
 bool saveChanges(const QString &filePath, const TrackTags &now, const tags::CheckedChanges &checked,
     const TrackTags &after, const WriteOptions &options, bool picturesChanged,
-    const std::optional<QList<RatingFrame>> &ratingFrames, bool &wroteV23)
+    const std::optional<QList<RatingFrame>> &ratingFrames, bool &wroteV23,
+    QStringList &hiddenReplaced)
 {
     wroteV23 = false;
     const KeyFamily family = familyOf(now.format);
@@ -900,6 +953,10 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
         // W-ONLY, MPEG-4: no setProperties; only the items of the keys the change names.
         TagLib::MP4::Tag *tag = mp4->tag();
         if (!tag)
+            return false;
+        // W-RAW: a change that would replace a hidden item is refused before anything is set.
+        hiddenReplaced = hiddenNamesReplaced(tag, was, map);
+        if (!hiddenReplaced.isEmpty())
             return false;
         saveMp4Properties(tag, was, map);
         if (picturesChanged) {
@@ -1269,15 +1326,25 @@ WriteResult writeTags(
     // opened for writing, so until step 6 it is byte for byte what it was.
     bool saved = false;
     bool wroteV23 = false;
+    QStringList hiddenReplaced;
     try {
         saved = saveChanges(copyPath, read.tags, checked, after, options,
-            changes.pictures.has_value(), changes.ratingFrames, wroteV23);
+            changes.pictures.has_value(), changes.ratingFrames, wroteV23, hiddenReplaced);
     } catch (...) {
         // writeTags never throws; a tag library failure is Failed.
         saved = false;
     }
     if (!saved) {
         dropCopy();
+        // W-RAW: the copy was not touched; the original is as it was.
+        if (!hiddenReplaced.isEmpty()) {
+            result.status = WriteResult::Status::InvalidChange;
+            for (const QString &name : std::as_const(hiddenReplaced)) {
+                result.problems.append(
+                    QStringLiteral("a hidden item named %1 would be replaced").arg(name));
+            }
+            return result;
+        }
         result.status = WriteResult::Status::Failed;
         return result;
     }
