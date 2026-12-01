@@ -9,9 +9,14 @@
 #include <QStringDecoder>
 
 #include <cerrno>
+#include <ctime>
+#include <utility>
 
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace linuxbee {
 
@@ -115,6 +120,110 @@ QString notUtf8Words(NotUtf8 where)
         break;
     }
     return QString();
+}
+
+ScratchHold::ScratchHold(ScratchHold &&other) noexcept
+    : m_fd(std::exchange(other.m_fd, -1))
+{
+}
+
+ScratchHold &ScratchHold::operator=(ScratchHold &&other) noexcept
+{
+    if (this != &other) {
+        release();
+        m_fd = std::exchange(other.m_fd, -1);
+    }
+    return *this;
+}
+
+ScratchHold::~ScratchHold()
+{
+    release();
+}
+
+void ScratchHold::release()
+{
+    if (m_fd >= 0)
+        ::close(m_fd);
+    m_fd = -1;
+}
+
+namespace {
+
+// Takes the lock on `fd`. False when another holds it, or (unless `without`) when the lock cannot
+// be asked for at all.
+bool lockOf(int fd, bool without)
+{
+    if (::flock(fd, LOCK_EX | LOCK_NB) == 0)
+        return true;
+    return without && errno != EWOULDBLOCK;
+}
+
+}
+
+bool ScratchHold::take(const QString &path, bool without)
+{
+    release();
+    m_refused = false;
+    const int fd = ::open(
+        QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat info { };
+    if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        ::close(fd);
+        return false;
+    }
+    if (!lockOf(fd, without)) {
+        m_refused = errno == EWOULDBLOCK;
+        ::close(fd);
+        return false;
+    }
+    m_fd = fd;
+    return true;
+}
+
+int ScratchHold::make(const QString &path, mode_t mode)
+{
+    release();
+    const int fd = ::open(QFile::encodeName(path).constData(),
+        O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+    if (fd < 0)
+        return errno;
+    // A file system with no locks is not a refusal; a lock refused on a file made just now
+    // cannot be another's (nobody has its name yet), so any answer is taken as held.
+    (void)lockOf(fd, true);
+    m_fd = fd;
+    return 0;
+}
+
+bool ScratchHold::isAt(const QString &path) const
+{
+    struct stat mine { };
+    struct stat there { };
+    return m_fd >= 0 && ::fstat(m_fd, &mine) == 0
+        && ::lstat(QFile::encodeName(path).constData(), &there) == 0 && mine.st_dev == there.st_dev
+        && mine.st_ino == there.st_ino;
+}
+
+bool removeIfFree(const QString &path, qint64 olderThanNs)
+{
+    ScratchHold hold;
+    if (!hold.take(path))
+        return false;
+    if (olderThanNs >= 0) {
+        struct stat info { };
+        timespec now { };
+        if (::fstat(hold.fd(), &info) != 0 || ::clock_gettime(CLOCK_REALTIME, &now) != 0)
+            return false;
+        const qint64 changed = qint64(info.st_ctim.tv_sec) * 1000000000LL + info.st_ctim.tv_nsec;
+        const qint64 current = qint64(now.tv_sec) * 1000000000LL + now.tv_nsec;
+        if (current - changed <= olderThanNs)
+            return false;
+    }
+    if (!hold.isAt(path))
+        return false;
+    return ::unlink(QFile::encodeName(path).constData()) == 0;
 }
 
 }

@@ -244,6 +244,16 @@ void ScanRunner::Private::onFound(quint64 forScan, const ScanFindings &findings)
         const ScanReport stored = library->applyScan(findings, options);
         result = addedUp(report, stored);
         result.refused = stored.refused;
+    } else {
+        // L-SETASIDE, L-LEFTOVERS (N4): the sweep ran before the last part was looked at, so what
+        // it put back and removed has moved even though an earlier part was refused. Only the last
+        // part carries these lists, so nothing is counted twice.
+        result.setAsidePutBack += findings.setAsidePutBack;
+        result.setAsidePutBack.sort();
+        result.setAsideKept += findings.setAsideKept;
+        result.setAsideKept.sort();
+        result.leftoversRemoved += findings.leftoversRemoved;
+        result.leftoversRemoved.sort();
     }
     // SR-STOP: a stop asked for while the scan ran ends it as stopped. A refusal sets the same
     // stop flag, so the flag cannot tell the two apart: cancel() is remembered by itself.

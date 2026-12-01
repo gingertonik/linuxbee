@@ -1,6 +1,9 @@
 #pragma once
 #include <QString>
 
+#include <sys/stat.h>
+#include <sys/types.h>
+
 // Names that are too long for a scratch name, and names that are not UTF-8.
 // Contract: docs/spec/tag-safe-save.md (NM-SCRATCH) and docs/spec/delete-files.md (NM-UTF8).
 namespace linuxbee {
@@ -20,5 +23,52 @@ NotUtf8 notUtf8Where(const QString &path);
 
 // The words for TheFile and AFolder (an empty string for No).
 QString notUtf8Words(NotUtf8 where);
+
+// NM-SCRATCH-HOLD: a file held with flock(2), exclusive, for as long as the object has it. The
+// hold belongs to the open file description, so closing it (release, or the end of the object)
+// lets go, and a second open of the same file, in this process or another, is refused the lock.
+class ScratchHold {
+public:
+    ScratchHold() = default;
+    ScratchHold(const ScratchHold &) = delete;
+    ScratchHold &operator=(const ScratchHold &) = delete;
+    ScratchHold(ScratchHold &&other) noexcept;
+    ScratchHold &operator=(ScratchHold &&other) noexcept;
+    ~ScratchHold();
+
+    // Opens `path` without following a link or waiting, and takes the lock without waiting.
+    // False when it cannot be opened, is not a regular file, or somebody holds it. With
+    // `without`, a file system that has no such locks (the lock fails for another reason than
+    // being held) is not a refusal: the file stays open and counts as held, so that
+    // `isAt` still tells it from another file. A cleaner passes false: any refusal means held.
+    bool take(const QString &path, bool without = false);
+
+    // Makes a new regular file at `path` (O_CREAT | O_EXCL | O_NOFOLLOW, `mode`) and holds it.
+    // 0 on success, otherwise the errno of the call that failed (EEXIST: the name is taken).
+    int make(const QString &path, mode_t mode);
+
+    bool held() const { return m_fd >= 0; }
+    // After a `take` that returned false: true when another holds the file (the lock was
+    // refused), false when it could not be opened for the hold at all.
+    bool refused() const { return m_refused; }
+    int fd() const { return m_fd; }
+
+    // Whether the name `path` (not following a link) is the file held: same device and number.
+    bool isAt(const QString &path) const;
+
+    // Lets go of the file.
+    void release();
+
+private:
+    int m_fd = -1;
+    bool m_refused = false;
+};
+
+// L-LEFTOVERS and NM-SCRATCH-HOLD: removes the file at `path` when it opens without following a
+// link and is a regular file; it can be held (flock, not waiting); its last change (ctime) is
+// more than `olderThanNs` nanoseconds ago (a negative number: no age is asked); and the name
+// still names the file held. It is removed while held. False, and nothing removed, for any
+// other answer, so a file somebody holds, a link, a folder and a young file all stay.
+bool removeIfFree(const QString &path, qint64 olderThanNs = -1);
 
 }

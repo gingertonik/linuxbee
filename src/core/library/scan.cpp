@@ -464,6 +464,7 @@ ScanFindings findForScan(
     // L-SETASIDE: the last part only; said even for a stopped scan, since the files have moved.
     found.setAsidePutBack = swept.putBack;
     found.setAsideKept = swept.kept;
+    found.leftoversRemoved = swept.removed;
     return found;
 }
 
@@ -490,6 +491,8 @@ ScanReport addedUp(const ScanReport &a, const ScanReport &b)
     sum.setAsidePutBack.sort();
     sum.setAsideKept += b.setAsideKept;
     sum.setAsideKept.sort();
+    sum.leftoversRemoved += b.leftoversRemoved;
+    sum.leftoversRemoved.sort();
     sum.cancelled = a.cancelled || b.cancelled;
     sum.startUnread = a.startUnread || b.startUnread;
     return sum;
@@ -546,7 +549,7 @@ ScanReport Library::applyScan(const ScanFindings &findings, const ScanOptions &o
     if (options.nobodyWaits)
         quick.emplace(d->store, d->quickWait, d->writeWait);
     // L-READFAIL: a look the storing could not make refuses it too; its words are passed in.
-    const auto refuse = [this, &quick](const QString &words = QString()) {
+    const auto refuse = [this, &quick, &findings](const QString &words = QString()) {
         const QString why = !words.isEmpty() ? words
             : d->store.lastError().isEmpty() ? QStringLiteral("the database refused the change")
                                              : d->store.lastError();
@@ -554,6 +557,10 @@ ScanReport Library::applyScan(const ScanFindings &findings, const ScanOptions &o
         quick.reset(); // back to the write wait before the signal goes out
         ScanReport refused;
         refused.refused = why;
+        // N4: the files the sweep moved and removed have moved already; a refused storing says so.
+        refused.setAsidePutBack = findings.setAsidePutBack;
+        refused.setAsideKept = findings.setAsideKept;
+        refused.leftoversRemoved = findings.leftoversRemoved;
         emit failed(why);
         return refused;
     };
@@ -781,6 +788,7 @@ ScanReport Library::applyScan(const ScanFindings &findings, const ScanOptions &o
     report.unplugged = findings.unplugged;
     report.setAsidePutBack = findings.setAsidePutBack;
     report.setAsideKept = findings.setAsideKept;
+    report.leftoversRemoved = findings.leftoversRemoved;
     if (!d->store.commitBatch())
         return refuse(); // nothing was stored, so nothing is announced
     quick.reset(); // back to the write wait before any signal goes out

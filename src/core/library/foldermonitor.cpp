@@ -117,6 +117,9 @@ FolderMonitor::Scanner libraryScanner(
         ScanOptions options;
         options.category = category;
         options.now = now();
+        // FM-LIBRARY, L-WAIT: nobody asked for this scan, so nobody waits for the library, and it
+        // puts nothing back and removes nothing (N6 of H1's review).
+        options.nobodyWaits = true;
         return library->scan(folders, options);
     };
 }

@@ -15,8 +15,10 @@
 #include <utility>
 
 #include "aftermath.h"
+#include "files/names.h"
 #include "files/trash.h"
 #include "transfer.h"
+#include "transfer_io.h"
 #include "trashrecord.h"
 
 namespace linuxbee {
@@ -181,13 +183,21 @@ MoveOutcome carryOut(const PlannedMove &move, const OrganiseOptions &options,
     const bool moving = options.mode == OrganiseOptions::Mode::Move;
     QString waiting;
     QString aside;
+    // O-REPLACED (N2): the file being replaced is opened (no link followed) and held until it
+    // is trashed, deleted or put back. A file another holds is not replaced. One that cannot be
+    // opened for it is moved aside without the hold. The hold ends with this call.
+    ScratchHold keeping;
+    const organise::TransferIo io;
     if (targetThere) {
+        if (!keeping.take(move.target, true) && keeping.refused())
+            return failedWith(outcome, QStringLiteral("the file at the target is in use"));
         waiting = waitingFolder(move.target);
         if (waiting.isEmpty() || !QDir().mkdir(waiting))
             return failedWith(
                 outcome, QStringLiteral("could not put the file being replaced aside"));
         aside = waiting + QLatin1Char('/') + QFileInfo(move.target).fileName();
-        if (!QFile::rename(move.target, aside)) {
+        // Never a copy, never a replace: renameNoReplace, or on EINVAL a second name.
+        if (!organise::setAsideRename(io, move.target, aside).isEmpty()) {
             QDir().rmdir(waiting);
             return failedWith(
                 outcome, QStringLiteral("could not put the file being replaced aside"));
@@ -196,7 +206,7 @@ MoveOutcome carryOut(const PlannedMove &move, const OrganiseOptions &options,
 
     QString error = organise::transferFile(move.source, move.target, moving);
     if (!error.isEmpty()) {
-        if (!aside.isEmpty() && !QFile::rename(aside, move.target))
+        if (!aside.isEmpty() && !organise::setAsideRename(io, aside, move.target).isEmpty())
             error += QStringLiteral("; the old file is at %1").arg(aside);
         else if (!waiting.isEmpty())
             QDir().rmdir(waiting);

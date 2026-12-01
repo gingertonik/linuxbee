@@ -27,7 +27,8 @@ namespace {
 // C-CLEAN: the part file is ".lbpart-" + six characters chosen at random from
 // a-z and 0-9 + "-" + the destination's own file name, in the destination's
 // folder (".lbpart-k3x9qa-song.mp3"). A name that exists is passed over, so a
-// user's file is never the part file.
+// user's file is never the part file; the converter then makes the file itself
+// (O_EXCL), so a name taken since is passed over too.
 QString partPathFor(const QString &destination)
 {
     static constexpr char alphabet[] = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -48,8 +49,9 @@ QString partPathFor(const QString &destination)
 
 // C-CLEAN: removes what an earlier conversion of this destination left when it
 // was killed: files in the folder named exactly like a part file above. Nothing
-// else is removed. The names are compared by hand: a music file's name carries
-// [ ] * ? , which a name filter takes for wildcards.
+// else is removed, and not a file somebody holds (NM-SCRATCH-HOLD: that is a
+// conversion at work), nor a link. The names are compared by hand: a music
+// file's name carries [ ] * ? , which a name filter takes for wildcards.
 void clearLeftovers(const QString &folder, const QString &fileName)
 {
     const QString head = QStringLiteral(".lbpart-");
@@ -65,7 +67,7 @@ void clearLeftovers(const QString &folder, const QString &fileName)
                     || (c.unicode() >= u'0' && c.unicode() <= u'9');
             }))
             continue;
-        QFile::remove(folder + name);
+        removeIfFree(folder + name); // a leftover nobody holds; no age
     }
 }
 
@@ -441,9 +443,30 @@ ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress
             ConvertResult::Status::Failed, QStringLiteral("could not create the folder"));
 
     // Step 7: ffmpeg writes the part file, under a name no file has. Only the
-    // leftovers of a killed run of this destination are removed first.
-    const QString partPath = partPathFor(destination);
+    // leftovers of a killed run of this destination that nobody holds are removed
+    // first. C-CLEAN: the converter makes the part file itself and holds it; ffmpeg's
+    // -y writes into that same file.
     clearLeftovers(folder, QFileInfo(destination).fileName());
+    ScratchHold partHold;
+    QString partPath;
+    for (int attempt = 0; attempt < 100 && !partHold.held(); ++attempt) {
+        partPath = partPathFor(destination);
+        const int why = partHold.make(partPath, 0644);
+        if (why != 0 && why != EEXIST)
+            return withStatus(ConvertResult::Status::Failed,
+                QStringLiteral("could not make the file the conversion is written to"));
+    }
+    if (!partHold.held())
+        return withStatus(ConvertResult::Status::Failed,
+            QStringLiteral("could not make the file the conversion is written to"));
+    // Only a file that is still the one made here is removed; a stranger at the path is not ours.
+    const auto dropPart = [&]() {
+        if (!partHold.held() || partHold.isAt(partPath))
+            QFile::remove(partPath);
+    };
+    const QString replacedWords = QStringLiteral(
+        "the converted file was replaced by another program while it was made; it was not put in "
+        "place");
 
     QProcess ffmpeg;
     ffmpeg.setProgram(job.ffmpegPath);
@@ -452,9 +475,11 @@ ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress
     ffmpeg.setArguments(ffmpegArguments(QFileInfo(job.source).absoluteFilePath(),
         QFileInfo(partPath).absoluteFilePath(), job.settings, source.tags.audio.bitsPerSample));
     ffmpeg.start();
-    if (!ffmpeg.waitForStarted())
+    if (!ffmpeg.waitForStarted()) {
+        dropPart();
         return withStatus(
             ConvertResult::Status::EncoderMissing, QStringLiteral("ffmpeg could not be started"));
+    }
 
     // ffmpeg prints "out_time_us=N" lines on standard output while it works.
     // C-PROGRESS: N over the source's length, never below the last report and
@@ -500,15 +525,18 @@ ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress
     if (cancelled) {
         ffmpeg.kill();
         ffmpeg.waitForFinished(-1);
-        QFile::remove(partPath);
+        dropPart();
         return withStatus(ConvertResult::Status::Cancelled, QStringLiteral("cancelled"));
     }
     ffmpeg.waitForFinished(-1);
     if (ffmpeg.exitStatus() != QProcess::NormalExit || ffmpeg.exitCode() != 0) {
-        QFile::remove(partPath);
+        dropPart();
         return withStatus(
             ConvertResult::Status::Failed, encoderMessage(ffmpeg.readAllStandardError()));
     }
+    // C-CLEAN: immediately after ffmpeg ends, the file at the path must be the one held.
+    if (!partHold.isAt(partPath))
+        return withStatus(ConvertResult::Status::Failed, replacedWords);
 
     // C-WHOLE: the encoder is not taken at its word. The part file is read
     // whether or not tags are copied; one that cannot be read, or that is more
@@ -521,13 +549,13 @@ ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress
         lookOptions.pictures = false;
         const ReadResult made = readTags(partPath, lookOptions);
         if (made.status != ReadResult::Status::Ok) {
-            QFile::remove(partPath);
+            dropPart();
             return withStatus(ConvertResult::Status::Failed,
                 QStringLiteral("the converted file could not be read"));
         }
         if (source.tags.audio.durationMs > 0
             && isShorter(made.tags.audio.durationMs, source.tags.audio.durationMs)) {
-            QFile::remove(partPath);
+            dropPart();
             return withStatus(ConvertResult::Status::Failed,
                 QStringLiteral("the converted file is shorter than the source"));
         }
@@ -545,41 +573,45 @@ ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress
         const qint64 played = playedLengthMs(
             job.ffmpegPath, partPath, job.countSilenceMs, limitSamples, progress, reported, how);
         if (how == Count::Cancelled) {
-            QFile::remove(partPath);
+            dropPart();
             return withStatus(ConvertResult::Status::Cancelled, QStringLiteral("cancelled"));
         }
         if (how == Count::Silent) {
-            QFile::remove(partPath);
+            dropPart();
             return withStatus(ConvertResult::Status::Failed,
                 QStringLiteral("the converted file could not be checked: ffprobe gave no answer"));
         }
         if (how == Count::TooMuch) {
-            QFile::remove(partPath);
+            dropPart();
             return withStatus(ConvertResult::Status::Failed,
                 QStringLiteral("the converted file could not be checked: ffprobe counted far "
                                "more than the file's length"));
         }
         if (played < 0) {
-            QFile::remove(partPath);
+            dropPart();
             return withStatus(ConvertResult::Status::Failed,
                 QStringLiteral("the converted file could not be played through to check it"));
         }
         if (source.tags.audio.durationMs > 0 && isShorter(played, source.tags.audio.durationMs)) {
-            QFile::remove(partPath);
+            dropPart();
             return withStatus(ConvertResult::Status::Failed,
                 QStringLiteral("the converted file is shorter than the source"));
         }
         if (oldLengthMs > 0 && isShorter(played, oldLengthMs)) {
-            QFile::remove(partPath);
+            dropPart();
             return withStatus(ConvertResult::Status::Failed,
                 QStringLiteral("the converted file is shorter than the file it would replace; "
                                "remove that file first if this is meant"));
         }
     }
 
-    // Step 8: the tags go onto the part file, before it is moved.
+    // Step 8: the tags go onto the part file, before it is moved. The copy is a safe save that
+    // puts a new file at the part file's path and holds the file itself while it saves, so the
+    // converter lets go just before it and holds the new file straight after (a gap named in
+    // C-CLEAN, "Known and left").
     ConvertResult result;
     if (job.copyTags) {
+        partHold.release();
         const QString error = convert::copyTags(
             source.tags, partPath, job.copyPictures, job.tagOptions, &result.warnings);
         if (!error.isEmpty()) {
@@ -588,13 +620,19 @@ ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress
             result.message = error;
             return result;
         }
+        if (!partHold.take(partPath, true))
+            return withStatus(ConvertResult::Status::Failed, replacedWords);
     }
+
+    // C-CLEAN: and again immediately before the move into place.
+    if (!partHold.isAt(partPath))
+        return withStatus(ConvertResult::Status::Failed, replacedWords);
 
     // Step 9: the move. The file that was seen is replaced only here, and only
     // while it is still that file (C-PLACE).
     const Placed placed = moveIntoPlace(job, partPath, destination, seen);
     if (placed != Placed::Done) {
-        QFile::remove(partPath);
+        dropPart();
         result.status = ConvertResult::Status::Failed;
         switch (placed) {
         case Placed::Taken:
