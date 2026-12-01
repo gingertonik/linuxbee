@@ -55,6 +55,23 @@ int readError(const QString &words)
     return 3;
 }
 
+// L-CLI (fix-h2a2d): a list the scan prints names at most kListed paths, then `  and N more`; the
+// heading above it keeps the whole count. `beside` adds the file a set-aside one waits beside.
+constexpr qsizetype kListed = 20;
+
+void printCapped(QTextStream &out, const QStringList &paths, bool beside)
+{
+    for (qsizetype i = 0; i < paths.size() && i < kListed; ++i) {
+        out << QStringLiteral("  ") << paths.at(i);
+        if (beside)
+            out << QStringLiteral(" (beside ") << linuxbee::setaside::realPathOf(paths.at(i))
+                << ')';
+        out << '\n';
+    }
+    if (paths.size() > kListed)
+        out << QStringLiteral("  and %1 more").arg(paths.size() - kListed) << '\n';
+}
+
 // L-SCHEMA: one line on standard error when the opening brought the library up to date after a
 // copy of it. Standard output is not touched.
 void sayStep(const linuxbee::Library &library)
@@ -425,8 +442,7 @@ int runLibrary(const QStringList &arguments)
                         : QStringLiteral("put back %1 files that Organise had set aside:")
                               .arg(report.setAsidePutBack.size()))
                     << '\n';
-                for (const QString &path : report.setAsidePutBack)
-                    out << QStringLiteral("  ") << path << '\n';
+                printCapped(out, report.setAsidePutBack, false);
             }
             if (!report.setAsideKept.isEmpty()) {
                 out << (report.setAsideKept.size() == 1
@@ -437,9 +453,7 @@ int runLibrary(const QStringList &arguments)
                                          "have their names now:")
                               .arg(report.setAsideKept.size()))
                     << '\n';
-                for (const QString &path : report.setAsideKept)
-                    out << QStringLiteral("  ") << path << QStringLiteral(" (beside ")
-                        << linuxbee::setaside::realPathOf(path) << ')' << '\n';
+                printCapped(out, report.setAsideKept, true);
             }
             // fix-h2a2a: what the scan could not check is left where it is, and said, every scan.
             if (!report.setAsideUnchecked.isEmpty()) {
@@ -450,9 +464,7 @@ int runLibrary(const QStringList &arguments)
                                          "so they are left where they are:")
                               .arg(report.setAsideUnchecked.size()))
                     << '\n';
-                for (const QString &path : report.setAsideUnchecked)
-                    out << QStringLiteral("  ") << path << QStringLiteral(" (beside ")
-                        << linuxbee::setaside::realPathOf(path) << ')' << '\n';
+                printCapped(out, report.setAsideUnchecked, true);
             }
             if (!report.leftoversRemoved.isEmpty()) {
                 out << (report.leftoversRemoved.size() == 1
@@ -460,8 +472,7 @@ int runLibrary(const QStringList &arguments)
                         : QStringLiteral("removed %1 half-made files linuxBee had left:")
                               .arg(report.leftoversRemoved.size()))
                     << '\n';
-                for (const QString &path : report.leftoversRemoved)
-                    out << QStringLiteral("  ") << path << '\n';
+                printCapped(out, report.leftoversRemoved, false);
             }
             if (!report.leftoversUnchecked.isEmpty()) {
                 out << (report.leftoversUnchecked.size() == 1
@@ -471,8 +482,7 @@ int runLibrary(const QStringList &arguments)
                                          "so they are left where they are:")
                               .arg(report.leftoversUnchecked.size()))
                     << '\n';
-                for (const QString &path : report.leftoversUnchecked)
-                    out << QStringLiteral("  ") << path << '\n';
+                printCapped(out, report.leftoversUnchecked, false);
             }
         };
         // L-CLI, L-FAILED: a scan that could not be stored prints no result line, which would

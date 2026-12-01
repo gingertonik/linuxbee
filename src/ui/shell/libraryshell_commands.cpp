@@ -66,6 +66,8 @@ void LibraryShell::showMessage(const QString &text)
 {
     // SH-MESSAGE: one line in the window's status bar, kept as lastMessage().
     d->message = text;
+    // SH-SCAN-DETAILS: a line of the shell's own takes the scan's tooltip away.
+    d->window->statusBar()->setToolTip(QString());
     d->window->statusBar()->showMessage(text);
 }
 

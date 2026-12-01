@@ -11,6 +11,7 @@
 #include "tracklist/tracklistpage.h"
 
 #include <QAction>
+#include <QCoreApplication>
 #include <QHash>
 #include <QList>
 #include <QSet>
@@ -51,6 +52,36 @@ namespace {
 bool shownInOwnOrder(const QString &nodeId)
 {
     return nodeId.startsWith(kPlaylistPrefix) || nodeId == kPlayingNode;
+}
+
+// SH-SCAN-DETAILS: the paths of a scan's report, a part at a time, each on its own line after two
+// spaces, at most 20 a part and then `  and N more`; a part with none is left out.
+QString scanDetails(const ScanReport &report)
+{
+    constexpr qsizetype listed = 20;
+    const auto say
+        = [](const char *text) { return QCoreApplication::translate("LibraryShell", text); };
+    const auto beside = [](const QString &path) {
+        return path + QStringLiteral(" (beside ") + setaside::realPathOf(path) + QLatin1Char(')');
+    };
+    QStringList lines;
+    const auto part = [&](const QString &heading, const QStringList &paths, bool withBeside) {
+        if (paths.isEmpty())
+            return;
+        lines << heading;
+        for (qsizetype i = 0; i < paths.size() && i < listed; ++i)
+            lines << QStringLiteral("  ") + (withBeside ? beside(paths.at(i)) : paths.at(i));
+        if (paths.size() > listed)
+            lines << QStringLiteral("  ") + say("and %1 more").arg(paths.size() - listed);
+    };
+    part(say("Put back, set aside by Organise:"), report.setAsidePutBack, false);
+    part(say("Kept, set aside by Organise (a file has its name):"), report.setAsideKept, true);
+    part(say("Not checked, set aside by Organise (left where it is):"), report.setAsideUnchecked,
+        true);
+    part(say("Half-made files removed:"), report.leftoversRemoved, false);
+    part(say("Half-made files not checked (left where they are):"), report.leftoversUnchecked,
+        false);
+    return lines.join(QLatin1Char('\n'));
 }
 
 }
@@ -163,40 +194,25 @@ LibraryShell::LibraryShell(MainWindow *window, ActionRegistry *actions, Library 
         else if (report.unplugged.size() > 1)
             text += tr("; %1 folders look unplugged, and their tracks are left as they are")
                         .arg(report.unplugged.size());
-        // L-SETASIDE: what Organise had set aside, before the refusal's words.
-        if (report.setAsidePutBack.size() == 1)
-            text += tr("; put back %1, which Organise had set aside")
-                        .arg(report.setAsidePutBack.first());
-        else if (report.setAsidePutBack.size() > 1)
-            text += tr("; put back %1 files Organise had set aside")
-                        .arg(report.setAsidePutBack.size());
-        if (report.setAsideKept.size() == 1)
-            text += tr("; kept %1, which Organise had set aside, beside %2")
-                        .arg(report.setAsideKept.first(),
-                            setaside::realPathOf(report.setAsideKept.first()));
-        else if (report.setAsideKept.size() > 1)
-            text += tr("; kept %1 files Organise had set aside, beside files of their names")
-                        .arg(report.setAsideKept.size());
-        // L-SETASIDE (fix-h2a2a): the waiting files the scan could not check.
-        if (report.setAsideUnchecked.size() == 1)
-            text += tr("; could not check %1, which Organise had set aside")
-                        .arg(report.setAsideUnchecked.first());
-        else if (report.setAsideUnchecked.size() > 1)
-            text += tr("; could not check %1 files Organise had set aside")
-                        .arg(report.setAsideUnchecked.size());
-        // L-LEFTOVERS: the half-made files removed, after the set-aside parts and before the
-        // refusal's words.
-        if (report.leftoversRemoved.size() == 1)
-            text += tr("; removed 1 half-made file linuxBee had left");
-        else if (report.leftoversRemoved.size() > 1)
-            text += tr("; removed %1 half-made files linuxBee had left")
-                        .arg(report.leftoversRemoved.size());
-        // L-LEFTOVERS (fix-h2a2a): the half-made files the scan could not check.
-        if (report.leftoversUnchecked.size() == 1)
-            text += tr("; could not check 1 half-made file linuxBee had left");
-        else if (report.leftoversUnchecked.size() > 1)
-            text += tr("; could not check %1 half-made files linuxBee had left")
-                        .arg(report.leftoversUnchecked.size());
+        // SH-MESSAGE: before the refusal's words, at most two clauses, counts only, never a path;
+        // a clause only when one of its counts is above 0, and in it only the counts above 0.
+        QStringList setAside;
+        if (!report.setAsidePutBack.isEmpty())
+            setAside << tr("%1 put back").arg(report.setAsidePutBack.size());
+        if (!report.setAsideKept.isEmpty())
+            setAside << tr("%1 kept").arg(report.setAsideKept.size());
+        if (!report.setAsideUnchecked.isEmpty())
+            setAside << tr("%1 not checked").arg(report.setAsideUnchecked.size());
+        if (!setAside.isEmpty())
+            text += tr("; set aside by Organise: %1").arg(setAside.join(QStringLiteral(", ")));
+        QStringList halfMade;
+        if (!report.leftoversRemoved.isEmpty())
+            halfMade << tr("%1 removed").arg(report.leftoversRemoved.size());
+        if (!report.leftoversUnchecked.isEmpty())
+            halfMade << tr("%1 not checked").arg(report.leftoversUnchecked.size());
+        if (!halfMade.isEmpty())
+            text += tr("; half-made files linuxBee had left: %1")
+                        .arg(halfMade.join(QStringLiteral(", ")));
         if (!report.refused.isEmpty())
             text += tr("; the library could not be changed, and what was not stored will be "
                        "found by the next scan");
@@ -205,6 +221,16 @@ LibraryShell::LibraryShell(MainWindow *window, ActionRegistry *actions, Library 
         if (report.startUnread)
             text = tr("Could not scan: the library could not be read");
         showMessage(text);
+        // SH-SCAN-DETAILS: while this line is shown, the bar's tooltip lists the paths. Not when
+        // the library could not be read: that line has no paths to list.
+        if (!report.startUnread)
+            d->window->statusBar()->setToolTip(scanDetails(report));
+    });
+    // SH-SCAN-DETAILS: any other line in the bar (another program's) takes the tooltip away. The
+    // shell's own lines clear it in showMessage(), which sets lastMessage() first.
+    connect(d->window->statusBar(), &QStatusBar::messageChanged, this, [this](const QString &line) {
+        if (line != d->message)
+            d->window->statusBar()->setToolTip(QString());
     });
 
     // SH-REFUSED: the one standing listener to `failed`, for as long as the shell lives.
