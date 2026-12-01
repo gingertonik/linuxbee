@@ -77,6 +77,10 @@ struct ConvertJob {
 
     // C-PLACE: the three calls of step 9. The system's, unless a test gives others.
     convert::PlaceIo placeIo;
+
+    // C-TAGCOPY-HOOK: when set, step 8 calls this with the part file's path instead of the tag
+    // copy, and takes its answer as the copy's (empty: the tags were carried). For tests only.
+    std::function<QString(const QString &partPath)> copyTagsHook;
 };
 
 struct ConvertResult {

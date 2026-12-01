@@ -492,6 +492,16 @@ Known and left:
   rename. Such disks are some FUSE ones (rclone, gvfs, exfat-fuse);
   sshfs 3 is not one.
 
+### C-TAGCOPY-HOOK: a test's stand-in for step 8
+
+`ConvertJob::copyTagsHook`, when set and `copyTags` is true, is called
+in step 8 with the part file's path in place of the tag copy, with the
+part file unlocked exactly as for the copy; its answer is taken as the
+copy's (empty: the tags were carried; otherwise the failure's words, and
+the conversion fails with them). Unset, the tag copy runs. It lets a
+test rename another file onto the part name while "the tags" are
+carried, and so lock C-CLEAN's failed tag copy (fix-h2a2e).
+
 ### C-CLEAN
 
 ffmpeg writes to a part file in the destination's folder. Its name is
