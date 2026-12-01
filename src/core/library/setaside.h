@@ -1,10 +1,22 @@
 #pragma once
+#include <functional>
+
 #include <QList>
 #include <QString>
 #include <QStringList>
 
 // L-SETASIDE: what Organise set aside and a kill left behind. Private to the library and its tests.
 namespace linuxbee::setaside {
+
+// L-SETASIDE (fix-u2a): the three calls that give a waiting file its name back, so a test can
+// answer for them. The real calls by default: renameat2 with RENAME_NOREPLACE, link and unlink.
+struct MoveIo {
+    std::function<int(const char *from, const char *to)> renameNoReplace;
+    std::function<int(const char *from, const char *to)> link;
+    std::function<int(const char *path)> unlink;
+    MoveIo(); // the real calls
+};
+MoveIo &moveIo();
 
 // fix-u1: a waiting file that could not be given its name back for another reason than a taken name
 // (nor gone by then): where it waits, and the reason's words.
