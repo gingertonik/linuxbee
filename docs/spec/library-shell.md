@@ -372,9 +372,11 @@ bar, and the words after it were cut). Before the refusal's words, two
 clauses, each said only when one of its counts is above 0, and in each
 only the counts above 0, in this order, joined by `, `:
 
-- `; set aside by Organise: N put back, N kept, N not checked`
-  (`kept`: a file has its name now, so both stay; `not checked`: the
-  scan could not check it, so it is left where it is);
+- `; set aside by Organise: N put back, N kept, N not put back, N not checked`
+  (`kept`: a file has its name now, so both stay; `not put back`: the
+  move was refused for another reason, said in the tooltip, fix-u1;
+  `not checked`: the scan could not check it, so it is left where it
+  is);
 - `; half-made files linuxBee had left: N removed, N not checked`.
 
 A refused scan says both, since the files have moved already. The
@@ -392,6 +394,8 @@ Put back, set aside by Organise:
   PATH
 Kept, set aside by Organise (a file has its name):
   WAITING-PATH (beside PATH)
+Not put back, set aside by Organise (left where it is):
+  WAITING-PATH (REASON)
 Not checked, set aside by Organise (left where it is):
   WAITING-PATH (beside PATH)
 Half-made files removed:
@@ -401,7 +405,11 @@ Half-made files not checked (left where they are):
 ```
 
 A part with no path is left out. A part names at most 20 paths, then
-`  and N more`. The tooltip goes when any other line takes the status
+`  and N more`. The tooltip has at most 40 lines in all, headings
+included: once 39 are written, one last line `and N more` counts every
+path not named. Each line is elided in the middle to 900 px at the
+tooltip's font, so that none is wrapped (fix-u1: a tooltip cannot
+scroll, and 25 deep paths in one part made it 1451 px high). The tooltip goes when any other line takes the status
 bar, the shell's own or another's, and a scan with nothing for these
 clauses has none.
 

@@ -89,7 +89,8 @@ When that folder holds an entry whose name is not valid UTF-8 and that
 reads as that name, the path is said to be one whose name is not
 valid UTF-8 (`its name is not valid UTF-8`, or for a folder of the path
 `the name of a folder in its path is not valid UTF-8`), and nothing is
-done to it. Nothing is opened to decide this but that folder.
+done to it. Nothing is opened to decide this but that folder. A name whose last letter is cut
+off at its end is not valid UTF-8 (fix-u1).
 
 ## FD-TAKEN: a name in the trash with no record
 

@@ -58,6 +58,13 @@ struct ScanOptions {
     bool emptyMeansGone = false;
 };
 
+// L-SETASIDE (fix-u1): a file Organise had set aside that a scan could not give its name back to,
+// for another reason than a taken name: where it waits, and the reason's words.
+struct NotPutBack {
+    QString waiting;
+    QString why;
+};
+
 struct ScanReport {
     QList<qint64> added;
     QList<qint64> updated; // the file had changed and was read again
@@ -97,6 +104,9 @@ struct ScanReport {
     // check (they cannot be opened, or the disk gives no locks), left where they are; ascending.
     QStringList setAsideUnchecked;
     QStringList leftoversUnchecked;
+    // L-SETASIDE (fix-u1): those not put back for another reason than a taken name, ascending by
+    // waiting path.
+    QList<NotPutBack> setAsideNotPutBack;
 };
 
 // L-SCAN: the reader's number. Raised by one whenever what the reader makes of a file changes
@@ -162,6 +172,9 @@ struct ScanFindings {
     // leftoversUnchecked; carried by the last part only.
     QStringList setAsideUnchecked;
     QStringList leftoversUnchecked;
+    // L-SETASIDE (fix-u1): those not put back for another reason than a taken name, ascending by
+    // waiting path.
+    QList<NotPutBack> setAsideNotPutBack;
 };
 
 struct ScanFindOptions {
