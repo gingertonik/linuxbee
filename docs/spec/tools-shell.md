@@ -159,9 +159,13 @@ shell tidies the root. For every entry whose name begins `run-`:
 | The entry is | Then |
 |---|---|
 | a link, or anything that is not a folder | removed itself; a link is never followed |
-| a folder whose `lock` can be taken at once, and whose `pictures` holds a `.picture` file | its run is dead, and the covers in it may be the only copy (a step not yet undone, or an undo cut off): it is **kept**, renamed `kept-` + the date and time of this start (`yyyyMMdd-HHmmss`) + `-` + the six characters of its run name, in the root, with what is in it. If the rename fails, it is left as it is |
+| a folder whose `lock` can be taken at once, and whose `pictures` holds a `.picture` file | its run is dead, and the covers in it may be the only copy (a step not yet undone, or an undo cut off): it is **kept**, renamed `kept-` + the date and time of this start (`yyyyMMdd-HHmmss`) + `-` + the six characters of its run name, in the root, with what is in it, never over a name that is there (a taken name is a failed rename). If the rename fails, it is left as it is |
 | a folder whose `lock` can be taken at once, and no picture in it | its run is dead: the folder is removed with what is in it |
 | a folder whose `lock` is held | left exactly as it is |
+
+A `pictures` that is a link holds no picture of ours: a dead run whose
+`pictures` is a link has no covers, and goes (the link itself, never
+what it points to).
 
 Whether a lock is held is judged by its holder being alive, never by
 the age of the file (`setStaleLockTime(0)`): a program left open for
@@ -176,7 +180,9 @@ never removed by linuxBee: what to do with the covers is the owner's
 (its `kept.jsonl` names the file
 each came from: tag-undo.md, UN-RECORD step 5). At every start, after
 the tidy, the shell says what the `kept-` folders of the root hold
-(TS-MESSAGE), counting the `.picture` files in their `pictures`:
+(TS-MESSAGE), counting the `.picture` files in their `pictures`. A
+`kept-` entry that is a link is not a folder of ours, and is not
+counted:
 
 - one folder: `1 picture an undo held when linuxBee was stopped is
   kept in NAME, in linuxbee/undo under the cache folder`, or `N

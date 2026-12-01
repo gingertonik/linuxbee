@@ -54,6 +54,15 @@ is not made behind the user's back.
 5. Pictures are kept as files in the scratch folder, one file for each
    different picture (the same cover in twelve tracks is one file), and
    not in memory. The folder is made when first needed.
+   **On the disk first.** Each picture file made for a write is forced
+   to the disk (`fsync`), and so is the scratch folder, before the list
+   line is written and before the writer is called; with no list, before
+   the writer. A picture, or the folder, that cannot be forced is a
+   picture that cannot be kept. (The review of fix-undo-a5, N0: nothing
+   but the list was forced, so a power cut after the save could leave
+   the file without its cover and the cover's bytes nowhere.) These
+   calls, and the list's, go through `undoIo().fsync`, which a locked
+   test watches.
    **The list.** With `setList(path)` given (the tools shell gives
    `kept.jsonl` in its run folder, beside the scratch folder; none is the
    default), before the writer is called for a file whose pictures were
@@ -68,7 +77,16 @@ is not made behind the user's back.
    result is `Failed`, `the earlier pictures could not be kept`, and
    the writer is not called. The list is never in the scratch folder,
    which holds pictures alone; the undo never removes it (the shell that
-   owns the run folder does: tools-shell.md).
+   owns the run folder does: tools-shell.md). The list is opened without
+   following a link and without waiting (a FIFO there is refused, never
+   waited on), must be a plain file, and is only appended to: a list
+   that is a link, a FIFO or anything but a plain file cannot be
+   written.
+   A `restored` line that could not be written leaves the list saying
+   that the file lacks its cover when it has it again. Whoever puts covers
+   back from a list, by hand or by a later command, looks at the file
+   first and gives a cover only to a file that has none (the review of
+   fix-undo-a5, N5).
 
 A `write` outside a `begin` and `end` writes and keeps nothing.
 

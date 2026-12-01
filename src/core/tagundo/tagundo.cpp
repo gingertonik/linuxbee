@@ -509,4 +509,15 @@ void TagUndo::moved(const QHash<QString, QString> &oldToNew)
         emit changed();
 }
 
+UndoIo::UndoIo()
+    : fsync([](int fd) { return ::fsync(fd); })
+{
+}
+
+UndoIo &undoIo()
+{
+    static UndoIo io;
+    return io;
+}
+
 }

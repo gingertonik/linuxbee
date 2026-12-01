@@ -13,6 +13,14 @@
 // Contract: docs/spec/tag-undo.md (UN-x). It shows nothing and asks nothing.
 namespace linuxbee {
 
+// UN-RECORD step 5, on the disk first: the call that forces a kept picture, the scratch folder and
+// the list to the disk. A seam for the locked test; the real fsync(2) by default.
+struct UndoIo {
+    std::function<int(int fd)> fsync;
+    UndoIo(); // the real call
+};
+UndoIo &undoIo();
+
 class TagUndo : public QObject {
     Q_OBJECT
 public:
