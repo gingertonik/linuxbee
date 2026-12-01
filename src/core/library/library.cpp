@@ -222,7 +222,7 @@ QString schemaStepNotice(const SchemaStep &step)
 }
 
 // L-OPEN-LEFTOVERS, L-SCHEMA: the window's start line (fix-h2a2d: written by the builder).
-QString startLine(const SchemaStep &step, qsizetype removed)
+QString startLine(const SchemaStep &step, qsizetype removed, qsizetype)
 {
     QStringList parts;
     if (removed == 1)
@@ -950,6 +950,12 @@ void Library::setQuickWait(std::chrono::milliseconds wait)
 QStringList Library::leftoversAtOpening() const
 {
     return d->leftovers;
+}
+
+// L-OPEN-LEFTOVERS (fix-h2a2f: written by the builder).
+QStringList Library::leftoversUncheckedAtOpening() const
+{
+    return QStringList();
 }
 
 }

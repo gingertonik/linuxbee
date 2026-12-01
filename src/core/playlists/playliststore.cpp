@@ -884,7 +884,7 @@ void sweepSpares(const QByteArray &folder, qint64 ageNs, QStringList *removed)
 }
 
 // Y-LEFTOVERS: see playliststore.h.
-QStringList PlaylistStore::removeLeftovers()
+QStringList PlaylistStore::removeLeftovers(QStringList *)
 {
     QStringList removed;
     sweepSpares(QFile::encodeName(m_folder), leftoverAgeNs(), &removed);

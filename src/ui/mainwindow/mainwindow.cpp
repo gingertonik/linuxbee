@@ -169,4 +169,9 @@ QStringList MainWindow::pages() const
     return d->order;
 }
 
-} // namespace linuxbee::ui
+// L-OPEN-LEFTOVERS (fix-h2a2f: written by the builder).
+void MainWindow::showStartLine(const QString &, const QString &)
+{
+}
+
+}
