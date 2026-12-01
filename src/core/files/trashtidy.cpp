@@ -155,4 +155,13 @@ TrashTidy tidyTrashesFor(const QStringList &paths)
     return result;
 }
 
+
+// TO BE BUILT (fix-h2a2b): tidies nothing yet.
+TrashTidy tidyTrashesAt(const QString &home, const QString &top)
+{
+    Q_UNUSED(home);
+    Q_UNUSED(top);
+    return TrashTidy();
+}
+
 }

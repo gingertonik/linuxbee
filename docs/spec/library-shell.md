@@ -202,6 +202,8 @@ The action's text is set whenever the view changes.
    (delete-files.md, FD-TRASH and FD-NAMES).
    Then what the tidy of the trash did and found (delete-files.md,
    FD-TIDY): `; removed N trash records with no file` (`1 trash record`),
+   then `; removed N half-made trash records linuxBee had left`
+   (`1 half-made trash record`, FD-TIDY-SPARE),
    then `; the trash holds N files with no usable record` (`1 file`),
    which counts files with no record and files with an empty one
    together.

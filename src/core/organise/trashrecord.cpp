@@ -29,4 +29,13 @@ QByteArray recordWithTargetPath(const QByteArray &record, const QByteArray &wait
     return record;
 }
 
+
+// TO BE BUILT (fix-h2a2b): execute.cpp's recordTargetPath, moved here.
+bool rewriteRecordPath(const QString &inTrash, const QString &waitingName)
+{
+    Q_UNUSED(inTrash);
+    Q_UNUSED(waitingName);
+    return false;
+}
+
 }
