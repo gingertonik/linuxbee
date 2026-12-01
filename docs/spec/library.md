@@ -665,6 +665,14 @@ no line to say it on), before it looks at any file:
    age in seconds, for the tests), is given back its name in the folder
    above, by the never-replacing move of O-SPARE (`renameat2` with
    `RENAME_NOREPLACE`, or a second name and then the first taken away).
+   On a disk without the never-replacing rename (EINVAL) the second
+   name is made first, and the first is taken away only after it: when
+   the first cannot be taken away, the second is taken back while it is
+   still the same file, and the file stays where it waits; when the
+   first is gone by then and the second is there, the file is at its
+   name and is put back (fix-u2a). The three
+   calls go through `setaside::moveIo()` (`renameNoReplace`, `link`,
+   `unlink`), so a test can answer for them.
    It never takes the place of anything: when the name is taken, a link
    that leads nowhere included, it stays where it is and is kept. The
    move is by the name's bytes, so a name that is not valid UTF-8 is put
@@ -672,7 +680,9 @@ no line to say it on), before it looks at any file:
    without a word). When the move is refused for another reason the
    file stays and is in `setAsideNotPutBack` (its waiting path, ascending,
    and the reason's words): `the folder could not be written` (EACCES,
-   EPERM), `the disk is read-only` (EROFS), otherwise the system's own
+   EPERM), `the disk is read-only` (EROFS),
+   `the disk cannot give a file a second name` (the second name
+   refused with EPERM; fix-u2a), otherwise the system's own
    words for the error; one that is gone by then is not said (fix-u1; N1
    of H1's review: every refusal had been said as a taken name). A
    waiting folder on another disk than the folder above (a bind mount;
@@ -695,7 +705,10 @@ no line to say it on), before it looks at any file:
 
 The files put back are in `setAsidePutBack` (their names, ascending),
 and found by this same scan; the files kept are in `setAsideKept`
-(where they are, ascending). Both are carried by the last part only. A
+(where they are, ascending). Both are carried by the last part only.
+Every list of this sweep counts files by the bytes of their names:
+two names that read alike as text (neither valid UTF-8) are two files,
+and are said as two (fix-u2a). A
 file that is kept is named again by every scan until the owner moves
 one of the two. Commands that only read (L-READ) never do this. A scan
 whose storing is refused still has both, and what L-LEFTOVERS removed,

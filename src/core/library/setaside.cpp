@@ -280,4 +280,19 @@ QString realPathOf(const QString &waitingPath)
     return QFileInfo(file.absolutePath()).absolutePath() + QLatin1Char('/') + file.fileName();
 }
 
+MoveIo::MoveIo()
+    : renameNoReplace([](const char *from, const char *to) {
+        return ::renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE);
+    })
+    , link([](const char *from, const char *to) { return ::link(from, to); })
+    , unlink([](const char *path) { return ::unlink(path); })
+{
+}
+
+MoveIo &moveIo()
+{
+    static MoveIo io;
+    return io;
+}
+
 }
