@@ -204,6 +204,11 @@ TagUndo::~TagUndo()
     delete d;
 }
 
+// UN-RECORD step 5 (fix-undo-a5: written by the builder).
+void TagUndo::setList(const QString &)
+{
+}
+
 void TagUndo::begin(const QString &name)
 {
     if (d->open)

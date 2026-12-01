@@ -25,6 +25,10 @@ public:
     explicit TagUndo(const QString &scratchFolder, QObject *parent = nullptr);
     ~TagUndo() override; // forgets the step, and its files
 
+    // UN-RECORD step 5, the list: `path` gets a line for every picture kept, on the disk before
+    // the file can lose it, and a line for every file put back. Empty (the default): no list.
+    void setList(const QString &path);
+
     // UN-RECORD. One change of many files is: begin, a write for each file, end.
     void begin(const QString &name);
     WriteResult write(const QString &path, const TagChanges &changes, const Writer &writer = { });
