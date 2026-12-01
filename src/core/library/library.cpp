@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QTimeZone>
 
+#include "files/names.h"
 #include "library_p.h"
 #include "tags/tagreader.h"
 
@@ -168,6 +169,12 @@ std::unique_ptr<Library> Library::open(const QString &databasePath, QString *err
         if (error)
             *error = reason;
         return nullptr;
+    }
+    // L-OPEN-LEFTOVERS: once open, the half-made copies a kill left beside the library go. A
+    // library in memory has no folder.
+    if (databasePath != QLatin1String(":memory:") && !databasePath.isEmpty()) {
+        library->d->leftovers
+            = library::removeCopyLeftovers(QFileInfo(databasePath).absolutePath(), leftoverAgeNs());
     }
     // L-DELETED: rows deleted thirty days ago or more go, with the clock's time. A failure here
     // is no failure of the opening, and is not said.
@@ -916,11 +923,10 @@ void Library::setQuickWait(std::chrono::milliseconds wait)
     d->quickWait = wait;
 }
 
-
-// TO BE BUILT (fix-h2a2c): L-OPEN-LEFTOVERS.
+// L-OPEN-LEFTOVERS: see library.h.
 QStringList Library::leftoversAtOpening() const
 {
-    return QStringList();
+    return d->leftovers;
 }
 
 }

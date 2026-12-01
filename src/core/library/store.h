@@ -145,4 +145,9 @@ private:
     std::unique_ptr<Private> d;
 };
 
+// L-OPEN-LEFTOVERS: removes from `folder` (not below it) the `.lbcopy-` spares and `-journal`s
+// that a kill left, by the rules of library.md; the paths removed, ascending. The age is the
+// nanoseconds a file's last change must lie back.
+QStringList removeCopyLeftovers(const QString &folder, qint64 olderThanNs);
+
 } // namespace linuxbee::library

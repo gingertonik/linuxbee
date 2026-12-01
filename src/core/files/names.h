@@ -26,6 +26,10 @@ NotUtf8 notUtf8Where(const QString &path);
 // The words for TheFile and AFolder (an empty string for No).
 QString notUtf8Words(NotUtf8 where);
 
+// L-OPEN-LEFTOVERS, Y-LEFTOVERS: the age, in nanoseconds, that a leftover must be older than:
+// LINUXBEE_LEFTOVER_AGE seconds, or 600.
+qint64 leftoverAgeNs();
+
 // NM-SCRATCH-IO (tag-safe-save.md): the calls ScratchHold and removeIfFree make, process-wide. For
 // tests only; nothing decides by it. A test that changes a member puts the default back afterwards.
 struct ScratchIo {

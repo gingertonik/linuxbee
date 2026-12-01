@@ -1,5 +1,6 @@
 #include "store.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -8,6 +9,7 @@
 #include <QJsonValue>
 #include <QMap>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -18,13 +20,17 @@
 #include <atomic>
 #include <cerrno>
 #include <cstring>
+#include <ctime>
 
 #include <optional>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
+
+#include "files/names.h"
 
 namespace linuxbee::library {
 namespace {
@@ -381,20 +387,22 @@ bool copyBeforeStep(QSqlDatabase &database, const QString &databasePath, int fou
         = QStringLiteral("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
     // The spare file is made here, new, for its owner alone (0600), before the database writes
     // into it. O_EXCL refuses a name that is there, a folder or a link included.
+    // NM-SCRATCH-HOLD (fix-h2a2c): the spare is held from its making until it has its name, so
+    // that a sweep of another start leaves it. A name whose `-journal` (made by VACUUM INTO while
+    // it runs) is there is passed over like a taken one.
+    ScratchHold hold;
     QString spare;
     for (int attempt = 0; attempt < 100 && spare.isEmpty(); ++attempt) {
         QString name = folder + QStringLiteral("/.lbcopy-");
         for (int index = 0; index < 6; ++index)
             name += alphabet.at(int(QRandomGenerator::system()->bounded(alphabet.size())));
-        if (isTaken(name))
+        if (isTaken(name) || isTaken(name + QStringLiteral("-journal")))
             continue;
-        const int fd = ::open(
-            QFile::encodeName(name).constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-        if (fd >= 0) {
-            ::close(fd);
+        const int made = hold.make(name, 0600);
+        if (made == 0) {
             spare = name;
-        } else if (errno != EEXIST) {
-            *reason = systemWords(errno);
+        } else if (made != EEXIST) {
+            *reason = systemWords(made);
             return false;
         }
     }
@@ -403,8 +411,12 @@ bool copyBeforeStep(QSqlDatabase &database, const QString &databasePath, int fou
         return false;
     }
 
-    // Only the spare file this call chose is ever taken away.
-    const auto giveUp = [&spare] { QFile::remove(spare); };
+    // Only the spare file this call chose is ever taken away, and only while the name still
+    // names it (a file another program put there since is not ours).
+    const auto giveUp = [&spare, &hold] {
+        if (hold.isAt(spare))
+            QFile::remove(spare);
+    };
     if (!vacuumInto(library.absoluteFilePath(), spare, reason)) {
         giveUp(); // VACUUM INTO leaves an empty file when it fails
         return false;
@@ -452,7 +464,8 @@ bool copyBeforeStep(QSqlDatabase &database, const QString &databasePath, int fou
             // takes the copy away: it is the one removing call here, and only for this copy.
             if (!flushFolderToDisk(folder)) {
                 *reason = QStringLiteral("its folder could not be flushed to the disk");
-                QFile::remove(name);
+                if (hold.isAt(name))
+                    QFile::remove(name);
                 return false;
             }
             *copyPath = name;
@@ -1666,6 +1679,85 @@ bool Store::setMissing(qint64 id, bool missing)
         return false;
     }
     return query.numRowsAffected() == 1;
+}
+
+namespace {
+
+// `.lbcopy-` and six ASCII letters or digits; with `journal` the same and `-journal` after.
+bool isCopyName(const QByteArray &name, bool journal)
+{
+    static const QByteArray head(".lbcopy-");
+    static const QByteArray tail("-journal");
+    const int size = head.size() + 6 + (journal ? tail.size() : 0);
+    if (name.size() != size || !name.startsWith(head) || (journal && !name.endsWith(tail)))
+        return false;
+    for (int i = head.size(); i < head.size() + 6; ++i) {
+        const char c = name.at(i);
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')))
+            return false;
+    }
+    return true;
+}
+
+bool olderThanNs(const struct stat &info, qint64 ageNs)
+{
+    timespec now { };
+    ::clock_gettime(CLOCK_REALTIME, &now);
+    const qint64 current = qint64(now.tv_sec) * 1000000000LL + now.tv_nsec;
+    const qint64 changed = qint64(info.st_ctim.tv_sec) * 1000000000LL + info.st_ctim.tv_nsec;
+    return current - changed > ageNs;
+}
+
+}
+
+QStringList removeCopyLeftovers(const QString &folder, qint64 olderThanNsAge)
+{
+    QStringList removed;
+    DIR *dir = ::opendir(QFile::encodeName(folder).constData());
+    if (!dir)
+        return removed;
+    QList<QByteArray> names;
+    while (const dirent *item = ::readdir(dir))
+        names.append(QByteArray(item->d_name));
+    ::closedir(dir);
+    std::sort(names.begin(), names.end());
+    const QSet<QByteArray> present(names.cbegin(), names.cend());
+    const auto pathOf = [&folder](const QByteArray &name) {
+        return QDir(folder).filePath(QFile::decodeName(name));
+    };
+
+    for (const QByteArray &name : std::as_const(names)) {
+        if (isCopyName(name, false)) {
+            const QString copy = pathOf(name);
+            // The age and the kind are asked first, by the entry itself (no link followed).
+            struct stat seen { };
+            if (::lstat(QFile::encodeName(copy).constData(), &seen) != 0 || !S_ISREG(seen.st_mode)
+                || !olderThanNs(seen, olderThanNsAge))
+                continue;
+            ScratchHold hold;
+            if (!hold.take(copy))
+                continue; // any refusal: another program is making its copy
+            struct stat held { };
+            if (::fstat(hold.fd(), &held) != 0 || !olderThanNs(held, olderThanNsAge)
+                || !hold.isAt(copy))
+                continue;
+            // Its journal goes with it, while the copy is held; then the copy, while held.
+            const QString journal = copy + QStringLiteral("-journal");
+            if (present.contains(name + "-journal") && removeIfFree(journal))
+                removed.append(journal);
+            if (hold.isAt(copy) && scratchIo().unlink(QFile::encodeName(copy).constData()) == 0)
+                removed.append(copy);
+        } else if (isCopyName(name, true)) {
+            // A journal whose copy is not there goes by the same rules for itself.
+            if (present.contains(name.left(name.size() - 8)))
+                continue;
+            const QString journal = pathOf(name);
+            if (removeIfFree(journal, olderThanNsAge))
+                removed.append(journal);
+        }
+    }
+    removed.sort();
+    return removed;
 }
 
 } // namespace linuxbee::library

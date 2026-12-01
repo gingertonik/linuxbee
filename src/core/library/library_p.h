@@ -44,6 +44,8 @@ struct Library::Private {
     std::chrono::milliseconds quickWait { 250 };
     // L-SCHEMA: what the opening did to a file of an older schema; all empty when no step ran.
     SchemaStep step;
+    // L-OPEN-LEFTOVERS: the half-made copies a writing open removed, ascending.
+    QStringList leftovers;
     // L-READFAIL 5: the library that says `failed` for the answers. Set once the object is made.
     Library *owner = nullptr;
     // L-READFAIL 5: an answer that could not be read was said, and no reading of the whole

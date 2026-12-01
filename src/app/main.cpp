@@ -164,6 +164,32 @@ int main(int argc, char *argv[])
         QTextStream(stderr) << QStringLiteral("linuxbee: ") << stepNotice << '\n';
     QDir().mkpath(dataDir + QStringLiteral("/playlists"));
     linuxbee::PlaylistStore playlists(dataDir + QStringLiteral("/playlists"));
+    // L-OPEN-LEFTOVERS, Y-LEFTOVERS: the half-made files a kill left are said, after the schema
+    // line, to standard error; the two counts together go to the status bar.
+    const QStringList leftBesideLibrary = library->leftoversAtOpening();
+    const QStringList leftAmongPlaylists = playlists.removeLeftovers();
+    const auto sayLeft = [](const QStringList &left, const QString &where) {
+        if (left.isEmpty())
+            return;
+        QTextStream err(stderr);
+        err << (left.size() == 1
+                ? QStringLiteral("linuxbee: removed 1 half-made file linuxBee had left %1:")
+                      .arg(where)
+                : QStringLiteral("linuxbee: removed %1 half-made files linuxBee had left %2:")
+                      .arg(left.size())
+                      .arg(where))
+            << '\n';
+        for (const QString &path : left)
+            err << QStringLiteral("  ") << path << '\n';
+    };
+    sayLeft(leftBesideLibrary, QStringLiteral("beside the library"));
+    sayLeft(leftAmongPlaylists, QStringLiteral("among the playlists"));
+    const qsizetype leftCount = leftBesideLibrary.size() + leftAmongPlaylists.size();
+    const QString leftNotice = leftCount == 0
+        ? QString()
+        : (leftCount == 1
+                  ? QStringLiteral("Removed 1 half-made file linuxBee had left")
+                  : QStringLiteral("Removed %1 half-made files linuxBee had left").arg(leftCount));
 
     linuxbee::ui::ActionRegistry registry;
     registry.load(settings);
@@ -173,8 +199,12 @@ int main(int argc, char *argv[])
     linuxbee::ui::SkinApplier skinApplier(&application, &settings);
 
     linuxbee::ui::MainWindow window(&registry, &settings);
-    if (!stepNotice.isEmpty())
-        window.statusBar()->showMessage(stepNotice);
+    if (!stepNotice.isEmpty() || !leftNotice.isEmpty()) {
+        const QString line = stepNotice.isEmpty() || leftNotice.isEmpty()
+            ? stepNotice + leftNotice
+            : stepNotice + QStringLiteral("; ") + leftNotice;
+        window.statusBar()->showMessage(line);
+    }
 
     // SC-MAIN (docs/spec/skins.md): View > Skins, over the window, the registry and the applier,
     // with the folder `skins` in the data folder (made when a skin is added, not here).
