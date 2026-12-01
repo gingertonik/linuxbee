@@ -234,6 +234,13 @@ bool removeIfFree(const QString &path, qint64 olderThanNs)
     return scratchIo().unlink(QFile::encodeName(path).constData()) == 0;
 }
 
+qint64 leftoverAgeNs()
+{
+    bool ok = false;
+    const qint64 seconds = qEnvironmentVariable("LINUXBEE_LEFTOVER_AGE").toLongLong(&ok);
+    return (ok && seconds >= 0 ? seconds : 600) * 1000000000LL;
+}
+
 // NM-SCRATCH-IO: the real calls (fix-h2a2a; written with the red, kept).
 ScratchIo::ScratchIo()
     : open([](const char *path, int flags, mode_t mode) { return ::open(path, flags, mode); })

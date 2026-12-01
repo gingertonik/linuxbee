@@ -147,6 +147,8 @@ alike are left alone.
 
 Every file linuxBee makes beside the owner's files while it writes
 (this copy, `.lbsave-`; the converter's part file, `.lbpart-`;
+the copy before a schema step, `.lbcopy-`, library.md, L-SCHEMA; a
+playlist's spare, `.lbsave-`, playlists.md, Y-SAME, fix-h2a2c;
 Organise's spare copy, `.lbmove-`; the file Organise sets aside,
 organise.md, O-REPLACED; and a record rewrite's spare, `.lbrec-`,
 organise.md, O-RECORD, fix-h2a2b) is held with `flock` (`LOCK_EX`) by the

@@ -60,10 +60,22 @@ int readError(const QString &words)
 void sayStep(const linuxbee::Library &library)
 {
     const QString notice = linuxbee::schemaStepNotice(library.stepAtOpening());
-    if (notice.isEmpty())
-        return;
     QTextStream err(stderr);
-    err << QStringLiteral("linuxbeectl: ") << notice << '\n';
+    if (!notice.isEmpty())
+        err << QStringLiteral("linuxbeectl: ") << notice << '\n';
+    // L-OPEN-LEFTOVERS: after anything else of the opening, what a writing open removed.
+    const QStringList left = library.leftoversAtOpening();
+    if (!left.isEmpty()) {
+        err << (left.size() == 1
+                ? QStringLiteral("linuxbeectl: removed 1 half-made file linuxBee had left "
+                                 "beside the library:")
+                : QStringLiteral("linuxbeectl: removed %1 half-made files linuxBee had left "
+                                 "beside the library:")
+                      .arg(left.size()))
+            << '\n';
+        for (const QString &path : left)
+            err << QStringLiteral("  ") << path << '\n';
+    }
     err.flush();
 }
 

@@ -13,13 +13,16 @@
 #include <memory>
 #include <optional>
 
+#include <dirent.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <cstdio>
 
+#include "files/names.h"
 #include "formatdetail.h"
 
 // Y-STORE: nothing is kept in memory. Every call reads the folder, so a file
@@ -343,6 +346,22 @@ Written writeBytesOver(const QString &path, const QByteArray &data,
         }
         if (fd < 0)
             return Written::Failed;
+        // Y-SAME (fix-h2a2c, NM-SCRATCH-HOLD): a second descriptor of the spare holds it with
+        // flock from its making until it is renamed or removed; the first is still closed below,
+        // where its close says a failed write. The lock belongs to the open file description,
+        // which the duplicate shares, so closing the first lets go of nothing. A lock refused on
+        // a file made just now cannot be another's, so the answer is not asked.
+        struct SpareHold {
+            int fd = -1;
+            ~SpareHold()
+            {
+                if (fd >= 0)
+                    ::close(fd);
+            }
+        } spareHold;
+        spareHold.fd = ::fcntl(fd, F_DUPFD_CLOEXEC, 0);
+        if (spareHold.fd >= 0)
+            (void)scratchIo().flock(spareHold.fd, LOCK_EX | LOCK_NB);
         // The spare name was made by this call and is taken away on any failure from here on.
         bool ready = true;
         const char *at = data.constData();
@@ -813,6 +832,64 @@ int PlaylistStore::relink(const QHash<QString, QString> &oldToNew)
         emit tracksChanged(info.id);
     }
     return written;
+}
+
+namespace {
+
+// `.lbsave-` and six of a-z and 0-9, nothing after.
+bool isSpareName(const QByteArray &name)
+{
+    static const QByteArray head(".lbsave-");
+    if (name.size() != head.size() + 6 || !name.startsWith(head))
+        return false;
+    for (int i = head.size(); i < name.size(); ++i) {
+        const char c = name.at(i);
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
+            return false;
+    }
+    return true;
+}
+
+// Y-LEFTOVERS: the spares in `folder` and the folders in it; a link is never gone into, and a
+// folder whose name starts with a dot is no folder of the store (as `walk` has it).
+void sweepSpares(const QByteArray &folder, qint64 ageNs, QStringList *removed)
+{
+    DIR *dir = ::opendir(folder.constData());
+    if (!dir)
+        return;
+    QList<QByteArray> subfolders;
+    QList<QByteArray> spares;
+    while (const dirent *item = ::readdir(dir)) {
+        const QByteArray name(item->d_name);
+        if (name == "." || name == "..")
+            continue;
+        struct stat info { };
+        if (::fstatat(::dirfd(dir), item->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0)
+            continue;
+        if (S_ISREG(info.st_mode) && isSpareName(name))
+            spares.append(name);
+        else if (S_ISDIR(info.st_mode) && !name.startsWith('.'))
+            subfolders.append(name);
+    }
+    ::closedir(dir);
+    for (const QByteArray &name : std::as_const(spares)) {
+        const QString path = QFile::decodeName(folder + '/' + name);
+        if (removeIfFree(path, ageNs))
+            removed->append(path);
+    }
+    for (const QByteArray &name : std::as_const(subfolders))
+        sweepSpares(folder + '/' + name, ageNs, removed);
+}
+
+}
+
+// Y-LEFTOVERS: see playliststore.h.
+QStringList PlaylistStore::removeLeftovers()
+{
+    QStringList removed;
+    sweepSpares(QFile::encodeName(m_folder), leftoverAgeNs(), &removed);
+    removed.sort();
+    return removed;
 }
 
 }
