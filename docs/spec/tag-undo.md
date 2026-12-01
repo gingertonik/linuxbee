@@ -61,8 +61,8 @@ A `write` outside a `begin` and `end` writes and keeps nothing.
 
 Each change `undo()` hands the writer is marked `putBack`
 (tag-writing.md, W-INVALID), so that a second name UN-RECORD kept is
-given its values back, and so is a key outside printable ASCII that
-Remove Tags took out. Nothing else sets it: the tag editor, the tag
+given its values back, or taken out where the file did not have it
+before. Nothing else sets it: the tag editor, the tag
 tools and `linuxbeectl` cannot give such a key a value. The field goes
 under a name the change does not give back (W-SECONDNAME).
 
