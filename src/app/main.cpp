@@ -30,6 +30,7 @@
 #include "shell/artistbrowsing.h"
 #include "shell/autoplaylistnodes.h"
 #include "shell/backgroundshell.h"
+#include "shell/details.h"
 #include "shell/librarypreferences.h"
 #include "shell/libraryshell.h"
 #include "shell/playbackshell.h"
@@ -185,7 +186,7 @@ int main(int argc, char *argv[])
     // L-OPEN-LEFTOVERS, L-SCHEMA: the count first, no path; the whole notice, with the copy's
     // place, is the bar's tooltip when a step ran.
     const QString startLine = linuxbee::startLine(library->stepAtOpening(), left);
-    window.showStartLine(startLine, stepNotice);
+    window.showStartLine(startLine, linuxbee::ui::startDetails(stepNotice, left));
 
     // SC-MAIN (docs/spec/skins.md): View > Skins, over the window, the registry and the applier,
     // with the folder `skins` in the data folder (made when a skin is added, not here).
