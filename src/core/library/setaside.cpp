@@ -4,8 +4,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QList>
+#include <QMap>
 #include <QSet>
 
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <ctime>
 
 #include <dirent.h>
@@ -14,7 +18,6 @@
 #include <unistd.h>
 
 #include "files/names.h"
-#include "organise/transfer.h"
 
 namespace linuxbee::setaside {
 namespace {
@@ -77,6 +80,39 @@ bool isLeftoverName(const QByteArray &name)
     return false;
 }
 
+// L-SETASIDE (fix-u1): gives a waiting file its name back by the bytes of both names: the
+// never-replacing rename, or where the disk does not know it (EINVAL) a second name (link, which
+// never replaces) and then the first taken away. Never a copy. 0 on success, otherwise the errno
+// of the call that refused; on a refusal both names are as they were.
+int moveByBytes(const QByteArray &from, const QByteArray &to)
+{
+    if (::renameat2(AT_FDCWD, from.constData(), AT_FDCWD, to.constData(), RENAME_NOREPLACE) == 0)
+        return 0;
+    if (errno != EINVAL)
+        return errno;
+    if (::link(from.constData(), to.constData()) != 0)
+        return errno;
+    if (::unlink(from.constData()) == 0)
+        return 0;
+    // The first name stays: take the second back, but only while it is still the same file.
+    const int why = errno;
+    struct stat a { }, b { };
+    if (::lstat(from.constData(), &a) == 0 && ::lstat(to.constData(), &b) == 0
+        && a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+        ::unlink(to.constData());
+    return why;
+}
+
+// The words for a refusal that is not a taken name (L-SETASIDE).
+QString whyNotPutBack(int error)
+{
+    if (error == EACCES || error == EPERM)
+        return QStringLiteral("the folder could not be written");
+    if (error == EROFS)
+        return QStringLiteral("the disk is read-only");
+    return QString::fromLocal8Bit(std::strerror(error));
+}
+
 struct Entry {
     QByteArray name;
     struct stat info { };
@@ -110,6 +146,7 @@ struct Walk {
     QSet<QString> removed;
     QSet<QString> unchecked;
     QSet<QString> leftoversUnchecked;
+    QMap<QString, QString> notPutBack; // waiting path, reason
 
     // True when `path` is still there (not following a link): a file that vanished meanwhile
     // is not one the scan could not check.
@@ -117,6 +154,12 @@ struct Walk {
     {
         struct stat info { };
         return ::lstat(QFile::encodeName(path).constData(), &info) == 0;
+    }
+
+    static bool isThereBytes(const QByteArray &path)
+    {
+        struct stat info { };
+        return ::lstat(path.constData(), &info) == 0;
     }
 
     // L-LEFTOVERS: a half-made file older than the age, held, still at its name, and then removed.
@@ -144,27 +187,34 @@ struct Walk {
             // Regular files only: a link, a folder or anything else is not ours.
             if (!S_ISREG(entry.info.st_mode) || !olderThan(entry.info, ageNs))
                 continue;
-            const QString from = QFile::decodeName(folder + '/' + entry.name);
-            const QString to = QFile::decodeName(above + '/' + entry.name);
+            // fix-u1: held and moved by the bytes of the names, so a name that is not valid UTF-8
+            // is put back as any other.
+            const QByteArray fromBytes = folder + '/' + entry.name;
+            const QByteArray toBytes = above + '/' + entry.name;
+            const QString from = QFile::decodeName(fromBytes);
+            const QString to = QFile::decodeName(toBytes);
             // N2: Organise holds the file it set aside until it is trashed or put back. One
             // somebody holds is left where it is and not said; one that cannot be checked (it
             // cannot be opened, or the disk gives no locks) is left and said (fix-h2a2a). The one
             // put back is held while it moves.
             ScratchHold hold;
-            if (!hold.take(from)) {
-                if (!hold.refused() && isThere(from))
+            if (!hold.takeBytes(fromBytes)) {
+                if (!hold.refused() && isThereBytes(fromBytes))
                     unchecked.insert(from);
                 continue;
             }
-            if (!hold.isAt(from))
+            if (!hold.isAtBytes(fromBytes))
                 continue;
             // Never over a name that is taken: the move of O-SPARE does not replace, and a link
             // that leads nowhere is taken for it.
-            if (organise::transferFile(from, to, true).isEmpty()) {
+            const int refused = moveByBytes(fromBytes, toBytes);
+            if (refused == 0) {
                 putBack.insert(to);
                 tookOne = true;
-            } else {
-                kept.insert(from);
+            } else if (refused == EEXIST || refused == ENOTEMPTY) {
+                kept.insert(from); // a file has its name
+            } else if (refused != ENOENT) { // gone by then: not said
+                notPutBack.insert(from, whyNotPutBack(refused));
             }
         }
         struct stat own { };
@@ -214,6 +264,8 @@ Swept sweepSetAside(const QStringList &folders)
     swept.unchecked = QStringList(walk.unchecked.cbegin(), walk.unchecked.cend());
     swept.leftoversUnchecked
         = QStringList(walk.leftoversUnchecked.cbegin(), walk.leftoversUnchecked.cend());
+    for (auto it = walk.notPutBack.cbegin(); it != walk.notPutBack.cend(); ++it) // ascending by key
+        swept.notPutBack.append({ it.key(), it.value() });
     swept.putBack.sort();
     swept.kept.sort();
     swept.removed.sort();

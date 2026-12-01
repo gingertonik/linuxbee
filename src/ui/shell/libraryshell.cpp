@@ -12,12 +12,14 @@
 
 #include <QAction>
 #include <QCoreApplication>
+#include <QFontMetrics>
 #include <QHash>
 #include <QList>
 #include <QSet>
 #include <QSettings>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QToolTip>
 #include <QWidget>
 
 #include <algorithm>
@@ -55,32 +57,84 @@ bool shownInOwnOrder(const QString &nodeId)
 }
 
 // SH-SCAN-DETAILS: the paths of a scan's report, a part at a time, each on its own line after two
-// spaces, at most 20 a part and then `  and N more`; a part with none is left out.
+// spaces, at most 20 a part and then `  and N more`; a part with none is left out. A tooltip cannot
+// scroll (fix-u1): it has at most 40 lines in all, headings included. Once 39 are written, a last
+// line `and N more` counts every path not named and not counted by a part's own `and N more`. A
+// part starts only with room for its heading and one path. Each line is elided in the middle to
+// 900 px at the tooltip's font, so that none wraps.
 QString scanDetails(const ScanReport &report)
 {
-    constexpr qsizetype listed = 20;
-    const auto say
-        = [](const char *text) { return QCoreApplication::translate("LibraryShell", text); };
+    constexpr qsizetype listed = 20; // a part names at most this many paths
+    constexpr qsizetype wholeCap = 40; // lines in all
+    constexpr int widest = 900; // px
+    const auto say = [](const char *text) {
+        return QCoreApplication::translate("linuxbee::ui::LibraryShell", text);
+    };
     const auto beside = [](const QString &path) {
         return path + QStringLiteral(" (beside ") + setaside::realPathOf(path) + QLatin1Char(')');
     };
-    QStringList lines;
-    const auto part = [&](const QString &heading, const QStringList &paths, bool withBeside) {
+    struct Part {
+        QString heading;
+        QStringList paths; // each as it is said after its two spaces
+    };
+    QList<Part> parts;
+    const auto add = [&](const QString &heading, const QStringList &paths, bool withBeside) {
         if (paths.isEmpty())
             return;
-        lines << heading;
-        for (qsizetype i = 0; i < paths.size() && i < listed; ++i)
-            lines << QStringLiteral("  ") + (withBeside ? beside(paths.at(i)) : paths.at(i));
-        if (paths.size() > listed)
-            lines << QStringLiteral("  ") + say("and %1 more").arg(paths.size() - listed);
+        Part one { heading, { } };
+        for (const QString &path : paths)
+            one.paths << (withBeside ? beside(path) : path);
+        parts << one;
     };
-    part(say("Put back, set aside by Organise:"), report.setAsidePutBack, false);
-    part(say("Kept, set aside by Organise (a file has its name):"), report.setAsideKept, true);
-    part(say("Not checked, set aside by Organise (left where it is):"), report.setAsideUnchecked,
+    add(say("Put back, set aside by Organise:"), report.setAsidePutBack, false);
+    add(say("Kept, set aside by Organise (a file has its name):"), report.setAsideKept, true);
+    if (!report.setAsideNotPutBack.isEmpty()) {
+        Part one { say("Not put back, set aside by Organise (left where it is):"), { } };
+        for (const NotPutBack &file : report.setAsideNotPutBack)
+            one.paths << file.waiting + QStringLiteral(" (") + file.why + QLatin1Char(')');
+        parts << one;
+    }
+    add(say("Not checked, set aside by Organise (left where it is):"), report.setAsideUnchecked,
         true);
-    part(say("Half-made files removed:"), report.leftoversRemoved, false);
-    part(say("Half-made files not checked (left where they are):"), report.leftoversUnchecked,
+    add(say("Half-made files removed:"), report.leftoversRemoved, false);
+    add(say("Half-made files not checked (left where they are):"), report.leftoversUnchecked,
         false);
+
+    // The lines of every part that fits in `room` lines; `unnamed` is what no line says.
+    const auto build = [&](qsizetype room, qsizetype *unnamed) {
+        QStringList lines;
+        *unnamed = 0;
+        for (const Part &part : std::as_const(parts)) {
+            const qsizetype left = room - lines.size();
+            if (left < 2) { // no room for its heading and one path
+                *unnamed += part.paths.size();
+                continue;
+            }
+            lines << part.heading;
+            qsizetype named = std::min<qsizetype>(part.paths.size(), listed);
+            // A part over 20 says `and N more` itself, which takes a line of its own.
+            const bool says = part.paths.size() > listed;
+            named = std::min<qsizetype>(named, left - 1 - (says ? 1 : 0));
+            if (says && named < listed) // no room for that line: name what fits, say nothing
+                named = std::min<qsizetype>(listed, left - 1);
+            for (qsizetype i = 0; i < named; ++i)
+                lines << QStringLiteral("  ") + part.paths.at(i);
+            if (says && named == listed && lines.size() < room)
+                lines << QStringLiteral("  ") + say("and %1 more").arg(part.paths.size() - listed);
+            else
+                *unnamed += part.paths.size() - named;
+        }
+        return lines;
+    };
+    qsizetype unnamed = 0;
+    QStringList lines = build(wholeCap, &unnamed);
+    if (unnamed > 0) {
+        lines = build(wholeCap - 1, &unnamed);
+        lines << say("and %1 more").arg(unnamed);
+    }
+    const QFontMetrics metrics(QToolTip::font());
+    for (QString &line : lines)
+        line = metrics.elidedText(line, Qt::ElideMiddle, widest);
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -201,6 +255,8 @@ LibraryShell::LibraryShell(MainWindow *window, ActionRegistry *actions, Library 
             setAside << tr("%1 put back").arg(report.setAsidePutBack.size());
         if (!report.setAsideKept.isEmpty())
             setAside << tr("%1 kept").arg(report.setAsideKept.size());
+        if (!report.setAsideNotPutBack.isEmpty())
+            setAside << tr("%1 not put back").arg(report.setAsideNotPutBack.size());
         if (!report.setAsideUnchecked.isEmpty())
             setAside << tr("%1 not checked").arg(report.setAsideUnchecked.size());
         if (!setAside.isEmpty())

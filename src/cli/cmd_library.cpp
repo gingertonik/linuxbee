@@ -455,6 +455,24 @@ int runLibrary(const QStringList &arguments)
                     << '\n';
                 printCapped(out, report.setAsideKept, true);
             }
+            // fix-u1: a file that could not be given its name back, for another reason than a
+            // taken name, stays where it is and says why.
+            if (!report.setAsideNotPutBack.isEmpty()) {
+                out << (report.setAsideNotPutBack.size() == 1
+                        ? QStringLiteral("could not put back 1 file that Organise had set aside, "
+                                         "so it is left where it is:")
+                        : QStringLiteral("could not put back %1 files that Organise had set "
+                                         "aside, so they are left where they are:")
+                              .arg(report.setAsideNotPutBack.size()))
+                    << '\n';
+                for (qsizetype i = 0; i < report.setAsideNotPutBack.size() && i < kListed; ++i)
+                    out << QStringLiteral("  ") << report.setAsideNotPutBack.at(i).waiting
+                        << QStringLiteral(" (") << report.setAsideNotPutBack.at(i).why << ")\n";
+                if (report.setAsideNotPutBack.size() > kListed)
+                    out << QStringLiteral("  and %1 more")
+                               .arg(report.setAsideNotPutBack.size() - kListed)
+                        << '\n';
+            }
             // fix-h2a2a: what the scan could not check is left where it is, and said, every scan.
             if (!report.setAsideUnchecked.isEmpty()) {
                 out << (report.setAsideUnchecked.size() == 1

@@ -12,8 +12,8 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <map>
 #include <optional>
-#include <set>
 #include <utility>
 
 #include <sys/stat.h>
@@ -299,35 +299,52 @@ QStringList unpluggedFolders(const QStringList &folders, const QStringList &file
             [&folder](const QString &file) { return insideFolder(file, folder); });
     };
     // L-FOLLOW (fix-m1b): the size and time to the second of every music file the library does
-    // not know, looked at once, and only when a gone track is counted.
-    std::set<std::pair<qint64, qint64>> unknownFiles;
+    // not know, looked at once, and only when a gone track is counted. fix-u1 (N-2): how many files
+    // have each size and time, since each excuses one gone track and not every track like it.
+    std::map<std::pair<qint64, qint64>, int> unknownFiles;
     bool unknownRead = false;
-    const auto movedAway = [&](const ScanKnown::Entry &entry) {
-        if (!entry.modified.isValid())
-            return false;
-        if (!unknownRead) {
-            unknownRead = true;
-            for (const QString &file : files) {
-                if (known.byPath.contains(QDir::cleanPath(file)))
-                    continue;
-                const QFileInfo info(file);
-                const QDateTime stamp = fileModified(info);
-                if (stamp.isValid())
-                    unknownFiles.insert({ info.size(), stamp.toSecsSinceEpoch() });
-            }
+    const auto readUnknown = [&] {
+        if (unknownRead)
+            return;
+        unknownRead = true;
+        for (const QString &file : files) {
+            if (known.byPath.contains(QDir::cleanPath(file)))
+                continue;
+            const QFileInfo info(file);
+            const QDateTime stamp = fileModified(info);
+            if (stamp.isValid())
+                ++unknownFiles[{ info.size(), stamp.toSecsSinceEpoch() }];
         }
-        return unknownFiles.count({ entry.sizeBytes, entry.modified.toSecsSinceEpoch() }) > 0;
     };
     // The known tracks, not marked missing, inside `folder`: how many, and how many have no file
-    // that a file found elsewhere would not follow (a moved track is not an unplugged one).
-    const auto countIn = [&known, &gone, &movedAway](const QString &folder, int *all, int *noFile) {
+    // that a file found elsewhere would not follow (a moved track is not an unplugged one). Each
+    // unknown file is claimed by one gone track, one at a time, in the folder's own count.
+    const auto countIn = [&](const QString &folder, int *all, int *noFile) {
         *all = 0;
         *noFile = 0;
+        std::map<std::pair<qint64, qint64>, int> claims;
+        bool claimsMade = false;
         for (auto entry = known.byPath.cbegin(); entry != known.byPath.cend(); ++entry) {
             if (entry->missing || !insideFolder(entry.key(), folder))
                 continue;
             ++*all;
-            if (gone.contains(entry->id) && !movedAway(*entry))
+            if (!gone.contains(entry->id))
+                continue;
+            bool moved = false;
+            if (entry->modified.isValid()) {
+                readUnknown();
+                if (!claimsMade) {
+                    claims = unknownFiles;
+                    claimsMade = true;
+                }
+                const auto left
+                    = claims.find({ entry->sizeBytes, entry->modified.toSecsSinceEpoch() });
+                if (left != claims.end() && left->second > 0) {
+                    --left->second;
+                    moved = true;
+                }
+            }
+            if (!moved)
                 ++*noFile;
         }
     };
@@ -467,6 +484,8 @@ ScanFindings findForScan(
     found.leftoversRemoved = swept.removed;
     found.setAsideUnchecked = swept.unchecked;
     found.leftoversUnchecked = swept.leftoversUnchecked;
+    for (const setaside::NotPutBackFile &one : std::as_const(swept.notPutBack))
+        found.setAsideNotPutBack.append({ one.waiting, one.why });
     return found;
 }
 
@@ -499,6 +518,9 @@ ScanReport addedUp(const ScanReport &a, const ScanReport &b)
     sum.setAsideUnchecked.sort();
     sum.leftoversUnchecked += b.leftoversUnchecked;
     sum.leftoversUnchecked.sort();
+    sum.setAsideNotPutBack += b.setAsideNotPutBack;
+    std::sort(sum.setAsideNotPutBack.begin(), sum.setAsideNotPutBack.end(),
+        [](const NotPutBack &x, const NotPutBack &y) { return x.waiting < y.waiting; });
     sum.cancelled = a.cancelled || b.cancelled;
     sum.startUnread = a.startUnread || b.startUnread;
     return sum;
@@ -569,6 +591,7 @@ ScanReport Library::applyScan(const ScanFindings &findings, const ScanOptions &o
         refused.leftoversRemoved = findings.leftoversRemoved;
         refused.setAsideUnchecked = findings.setAsideUnchecked;
         refused.leftoversUnchecked = findings.leftoversUnchecked;
+        refused.setAsideNotPutBack = findings.setAsideNotPutBack;
         emit failed(why);
         return refused;
     };
@@ -799,6 +822,7 @@ ScanReport Library::applyScan(const ScanFindings &findings, const ScanOptions &o
     report.leftoversRemoved = findings.leftoversRemoved;
     report.setAsideUnchecked = findings.setAsideUnchecked;
     report.leftoversUnchecked = findings.leftoversUnchecked;
+    report.setAsideNotPutBack = findings.setAsideNotPutBack;
     if (!d->store.commitBatch())
         return refuse(); // nothing was stored, so nothing is announced
     quick.reset(); // back to the write wait before any signal goes out

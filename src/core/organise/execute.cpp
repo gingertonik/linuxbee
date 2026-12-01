@@ -187,7 +187,7 @@ MoveOutcome carryOut(const PlannedMove &move, const OrganiseOptions &options,
         } else {
             QString inTrash;
             // FD-NAMES: a name over 245 bytes is not sent; the old file stays where it waits.
-            const qsizetype nameBytes = QFileInfo(aside).fileName().toUtf8().size();
+            const qsizetype nameBytes = QFile::encodeName(QFileInfo(aside).fileName()).size();
             if (nameBytes > 245) {
                 outcome.replacedNow = aside;
                 outcome.message

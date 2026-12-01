@@ -258,6 +258,9 @@ void ScanRunner::Private::onFound(quint64 forScan, const ScanFindings &findings)
         result.setAsideUnchecked.sort();
         result.leftoversUnchecked += findings.leftoversUnchecked;
         result.leftoversUnchecked.sort();
+        result.setAsideNotPutBack += findings.setAsideNotPutBack;
+        std::sort(result.setAsideNotPutBack.begin(), result.setAsideNotPutBack.end(),
+            [](const NotPutBack &a, const NotPutBack &b) { return a.waiting < b.waiting; });
     }
     // SR-STOP: a stop asked for while the scan ran ends it as stopped. A refusal sets the same
     // stop flag, so the flag cannot tell the two apart: cancel() is remembered by itself.
