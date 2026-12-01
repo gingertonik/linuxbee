@@ -852,7 +852,8 @@ bool isSpareName(const QByteArray &name)
 
 // Y-LEFTOVERS: the spares in `folder` and the folders in it; a link is never gone into, and a
 // folder whose name starts with a dot is no folder of the store (as `walk` has it).
-void sweepSpares(const QByteArray &folder, qint64 ageNs, QStringList *removed)
+void sweepSpares(
+    const QByteArray &folder, qint64 ageNs, QStringList *removed, QStringList *unchecked)
 {
     DIR *dir = ::opendir(folder.constData());
     if (!dir)
@@ -874,21 +875,29 @@ void sweepSpares(const QByteArray &folder, qint64 ageNs, QStringList *removed)
     ::closedir(dir);
     for (const QByteArray &name : std::as_const(spares)) {
         const QString path = QFile::decodeName(folder + '/' + name);
-        if (removeIfFree(path, ageNs))
+        const Freed freed = sweepIfFree(path, ageNs);
+        if (freed == Freed::Removed)
             removed->append(path);
+        else if (freed == Freed::NotChecked)
+            unchecked->append(path);
     }
     for (const QByteArray &name : std::as_const(subfolders))
-        sweepSpares(folder + '/' + name, ageNs, removed);
+        sweepSpares(folder + '/' + name, ageNs, removed, unchecked);
 }
 
 }
 
 // Y-LEFTOVERS: see playliststore.h.
-QStringList PlaylistStore::removeLeftovers(QStringList *)
+QStringList PlaylistStore::removeLeftovers(QStringList *unchecked)
 {
     QStringList removed;
-    sweepSpares(QFile::encodeName(m_folder), leftoverAgeNs(), &removed);
+    QStringList notChecked;
+    sweepSpares(QFile::encodeName(m_folder), leftoverAgeNs(), &removed, &notChecked);
     removed.sort();
+    if (unchecked) {
+        notChecked.sort();
+        *unchecked = notChecked;
+    }
     return removed;
 }
 

@@ -1710,7 +1710,8 @@ bool olderThanNs(const struct stat &info, qint64 ageNs)
 
 }
 
-QStringList removeCopyLeftovers(const QString &folder, qint64 olderThanNsAge)
+QStringList removeCopyLeftovers(
+    const QString &folder, qint64 olderThanNsAge, QStringList *unchecked)
 {
     QStringList removed;
     DIR *dir = ::opendir(QFile::encodeName(folder).constData());
@@ -1735,16 +1736,28 @@ QStringList removeCopyLeftovers(const QString &folder, qint64 olderThanNsAge)
                 || !olderThanNs(seen, olderThanNsAge))
                 continue;
             ScratchHold hold;
-            if (!hold.take(copy))
-                continue; // any refusal: another program is making its copy
+            if (!hold.take(copy)) {
+                // Held (EWOULDBLOCK): another program is making its copy, not said. Any other
+                // refusal, with the file still there, is said (fix-h2a2f).
+                struct stat there { };
+                if (unchecked && !hold.refused()
+                    && ::lstat(QFile::encodeName(copy).constData(), &there) == 0)
+                    unchecked->append(copy);
+                continue;
+            }
             struct stat held { };
             if (::fstat(hold.fd(), &held) != 0 || !olderThanNs(held, olderThanNsAge)
                 || !hold.isAt(copy))
                 continue;
             // Its journal goes with it, while the copy is held; then the copy, while held.
             const QString journal = copy + QStringLiteral("-journal");
-            if (present.contains(name + "-journal") && removeIfFree(journal))
-                removed.append(journal);
+            if (present.contains(name + "-journal")) {
+                const Freed freed = sweepIfFree(journal);
+                if (freed == Freed::Removed)
+                    removed.append(journal);
+                else if (freed == Freed::NotChecked && unchecked)
+                    unchecked->append(journal);
+            }
             if (hold.isAt(copy) && scratchIo().unlink(QFile::encodeName(copy).constData()) == 0)
                 removed.append(copy);
         } else if (isCopyName(name, true)) {
@@ -1752,11 +1765,16 @@ QStringList removeCopyLeftovers(const QString &folder, qint64 olderThanNsAge)
             if (present.contains(name.left(name.size() - 8)))
                 continue;
             const QString journal = pathOf(name);
-            if (removeIfFree(journal, olderThanNsAge))
+            const Freed freed = sweepIfFree(journal, olderThanNsAge);
+            if (freed == Freed::Removed)
                 removed.append(journal);
+            else if (freed == Freed::NotChecked && unchecked)
+                unchecked->append(journal);
         }
     }
     removed.sort();
+    if (unchecked)
+        unchecked->sort();
     return removed;
 }
 

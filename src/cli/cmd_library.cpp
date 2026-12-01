@@ -93,6 +93,19 @@ void sayStep(const linuxbee::Library &library)
         for (const QString &path : left)
             err << QStringLiteral("  ") << path << '\n';
     }
+    // fix-h2a2f: what the opening could not check stays and is said, after the removed.
+    const QStringList unchecked = library.leftoversUncheckedAtOpening();
+    if (!unchecked.isEmpty()) {
+        err << (unchecked.size() == 1
+                ? QStringLiteral("linuxbeectl: could not check 1 half-made file linuxBee had left "
+                                 "beside the library, so it is left where it is:")
+                : QStringLiteral("linuxbeectl: could not check %1 half-made files linuxBee had "
+                                 "left beside the library, so they are left where they are:")
+                      .arg(unchecked.size()))
+            << '\n';
+        for (const QString &path : unchecked)
+            err << QStringLiteral("  ") << path << '\n';
+    }
     err.flush();
 }
 

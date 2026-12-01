@@ -167,7 +167,9 @@ int main(int argc, char *argv[])
     // L-OPEN-LEFTOVERS, Y-LEFTOVERS: the half-made files a kill left are said, after the schema
     // line, to standard error; the two counts together go to the status bar.
     const QStringList leftBesideLibrary = library->leftoversAtOpening();
-    const QStringList leftAmongPlaylists = playlists.removeLeftovers();
+    QStringList uncheckedAmongPlaylists;
+    const QStringList leftAmongPlaylists = playlists.removeLeftovers(&uncheckedAmongPlaylists);
+    const QStringList uncheckedBesideLibrary = library->leftoversUncheckedAtOpening();
     const auto sayLeft = [](const QStringList &left, const QString &where) {
         if (left.isEmpty())
             return;
@@ -184,7 +186,27 @@ int main(int argc, char *argv[])
     };
     sayLeft(leftBesideLibrary, QStringLiteral("beside the library"));
     sayLeft(leftAmongPlaylists, QStringLiteral("among the playlists"));
+    // fix-h2a2f: what could not be checked stays and is said, after the removed.
+    const auto sayUnchecked = [](const QStringList &left, const QString &where) {
+        if (left.isEmpty())
+            return;
+        QTextStream err(stderr);
+        err << (left.size() == 1
+                ? QStringLiteral("linuxbee: could not check 1 half-made file linuxBee had left "
+                                 "%1, so it is left where it is:")
+                      .arg(where)
+                : QStringLiteral("linuxbee: could not check %1 half-made files linuxBee had "
+                                 "left %2, so they are left where they are:")
+                      .arg(left.size())
+                      .arg(where))
+            << '\n';
+        for (const QString &path : left)
+            err << QStringLiteral("  ") << path << '\n';
+    };
+    sayUnchecked(uncheckedBesideLibrary, QStringLiteral("beside the library"));
+    sayUnchecked(uncheckedAmongPlaylists, QStringLiteral("among the playlists"));
     const qsizetype leftCount = leftBesideLibrary.size() + leftAmongPlaylists.size();
+    const qsizetype uncheckedCount = uncheckedBesideLibrary.size() + uncheckedAmongPlaylists.size();
 
     linuxbee::ui::ActionRegistry registry;
     registry.load(settings);
@@ -196,12 +218,9 @@ int main(int argc, char *argv[])
     linuxbee::ui::MainWindow window(&registry, &settings);
     // L-OPEN-LEFTOVERS, L-SCHEMA: the count first, no path; the whole notice, with the copy's
     // place, is the bar's tooltip when a step ran.
-    const QString startLine = linuxbee::startLine(library->stepAtOpening(), leftCount);
-    if (!startLine.isEmpty()) {
-        window.statusBar()->showMessage(startLine);
-        if (!stepNotice.isEmpty())
-            window.statusBar()->setToolTip(stepNotice);
-    }
+    const QString startLine
+        = linuxbee::startLine(library->stepAtOpening(), leftCount, uncheckedCount);
+    window.showStartLine(startLine, stepNotice);
 
     // SC-MAIN (docs/spec/skins.md): View > Skins, over the window, the registry and the applier,
     // with the folder `skins` in the data folder (made when a skin is added, not here).

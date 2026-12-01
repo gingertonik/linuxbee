@@ -244,6 +244,39 @@ bool removeIfFree(const QString &path, qint64 olderThanNs)
     return scratchIo().unlink(QFile::encodeName(path).constData()) == 0;
 }
 
+Freed sweepIfFree(const QString &path, qint64 olderThanNs)
+{
+    const QByteArray bytes = QFile::encodeName(path);
+    struct stat seen { };
+    if (::lstat(bytes.constData(), &seen) != 0 || !S_ISREG(seen.st_mode))
+        return Freed::Left;
+    const auto olderThan = [olderThanNs](const struct stat &info) {
+        if (olderThanNs < 0)
+            return true;
+        timespec now { };
+        if (::clock_gettime(CLOCK_REALTIME, &now) != 0)
+            return false;
+        const qint64 changed = qint64(info.st_ctim.tv_sec) * 1000000000LL + info.st_ctim.tv_nsec;
+        const qint64 current = qint64(now.tv_sec) * 1000000000LL + now.tv_nsec;
+        return current - changed > olderThanNs;
+    };
+    if (!olderThan(seen))
+        return Freed::Left;
+    ScratchHold hold;
+    if (!hold.take(path)) {
+        // Held (EWOULDBLOCK): somebody is at work, not said. Anything else, while the file is
+        // still there, could not be checked.
+        struct stat again { };
+        if (!hold.refused() && ::lstat(bytes.constData(), &again) == 0)
+            return Freed::NotChecked;
+        return Freed::Left;
+    }
+    struct stat held { };
+    if (::fstat(hold.fd(), &held) != 0 || !olderThan(held) || !hold.isAt(path))
+        return Freed::Left;
+    return scratchIo().unlink(bytes.constData()) == 0 ? Freed::Removed : Freed::Left;
+}
+
 qint64 leftoverAgeNs()
 {
     bool ok = false;

@@ -173,8 +173,8 @@ std::unique_ptr<Library> Library::open(const QString &databasePath, QString *err
     // L-OPEN-LEFTOVERS: once open, the half-made copies a kill left beside the library go. A
     // library in memory has no folder.
     if (databasePath != QLatin1String(":memory:") && !databasePath.isEmpty()) {
-        library->d->leftovers
-            = library::removeCopyLeftovers(QFileInfo(databasePath).absolutePath(), leftoverAgeNs());
+        library->d->leftovers = library::removeCopyLeftovers(QFileInfo(databasePath).absolutePath(),
+            leftoverAgeNs(), &library->d->leftoversUnchecked);
     }
     // L-DELETED: rows deleted thirty days ago or more go, with the clock's time. A failure here
     // is no failure of the opening, and is not said.
@@ -222,13 +222,29 @@ QString schemaStepNotice(const SchemaStep &step)
 }
 
 // L-OPEN-LEFTOVERS, L-SCHEMA: the window's start line (fix-h2a2d: written by the builder).
-QString startLine(const SchemaStep &step, qsizetype removed, qsizetype)
+QString startLine(const SchemaStep &step, qsizetype removed, qsizetype unchecked)
 {
     QStringList parts;
     if (removed == 1)
         parts << QStringLiteral("Removed 1 half-made file linuxBee had left");
     else if (removed > 1)
         parts << QStringLiteral("Removed %1 half-made files linuxBee had left").arg(removed);
+    // fix-h2a2f: what the sweeps could not check, after the removed.
+    if (unchecked > 0) {
+        if (removed > 0) {
+            parts << (unchecked == 1
+                    ? QStringLiteral("1 more was not checked (left where it is)")
+                    : QStringLiteral("%1 more were not checked (left where they are)")
+                          .arg(unchecked));
+        } else {
+            parts << (unchecked == 1
+                    ? QStringLiteral("1 half-made file linuxBee had left was not checked (left "
+                                     "where it is)")
+                    : QStringLiteral("%1 half-made files linuxBee had left were not checked "
+                                     "(left where they are)")
+                          .arg(unchecked));
+        }
+    }
     if (!(step.from == 0 && step.to == 0 && step.copyPath.isEmpty())) {
         // The copy's place is not said here (schemaStepNotice has it); the count comes first.
         const QString said
@@ -955,7 +971,7 @@ QStringList Library::leftoversAtOpening() const
 // L-OPEN-LEFTOVERS (fix-h2a2f: written by the builder).
 QStringList Library::leftoversUncheckedAtOpening() const
 {
-    return QStringList();
+    return d->leftoversUnchecked;
 }
 
 }

@@ -83,6 +83,17 @@ MainWindow::MainWindow(ActionRegistry *actions, QSettings *settings, QWidget *pa
 
     resize(1200, 760); // W-LAYOUT: the first-run size; restoreLayout may overrule it
     restoreLayout(); // W-LAYOUT: the constructor applies what was saved
+    // L-OPEN-LEFTOVERS (fix-h2a2f): the start line's tooltip goes when any other line takes the
+    // bar, the empty one of clearMessage() included. The line shown by showStartLine is kept as a
+    // property of the bar.
+    QStatusBar *bar = statusBar();
+    connect(bar, &QStatusBar::messageChanged, bar, [bar](const QString &text) {
+        const QString start = bar->property("startLine").toString();
+        if (!start.isEmpty() && text != start) {
+            bar->setToolTip(QString());
+            bar->setProperty("startLine", QVariant());
+        }
+    });
     implementWindowCommands(); // W-COMMANDS
 
     // W-FRAME: the menu bar is the registry's, and the window listens for
@@ -170,8 +181,14 @@ QStringList MainWindow::pages() const
 }
 
 // L-OPEN-LEFTOVERS (fix-h2a2f: written by the builder).
-void MainWindow::showStartLine(const QString &, const QString &)
+void MainWindow::showStartLine(const QString &line, const QString &toolTip)
 {
+    if (line.isEmpty())
+        return; // nothing to say: nothing is shown
+    QStatusBar *bar = statusBar();
+    bar->setProperty("startLine", line);
+    bar->showMessage(line);
+    bar->setToolTip(toolTip);
 }
 
 }

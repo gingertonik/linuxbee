@@ -147,7 +147,9 @@ private:
 
 // L-OPEN-LEFTOVERS: removes from `folder` (not below it) the `.lbcopy-` spares and `-journal`s
 // that a kill left, by the rules of library.md; the paths removed, ascending. The age is the
-// nanoseconds a file's last change must lie back.
-QStringList removeCopyLeftovers(const QString &folder, qint64 olderThanNs);
+// nanoseconds a file's last change must lie back. With `unchecked`, the old files it could not
+// check (any refusal but EWOULDBLOCK) are added to it (fix-h2a2f); they stay.
+QStringList removeCopyLeftovers(
+    const QString &folder, qint64 olderThanNs, QStringList *unchecked = nullptr);
 
 } // namespace linuxbee::library
