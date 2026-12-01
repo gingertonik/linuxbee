@@ -7,6 +7,7 @@
 #include <QMap>
 #include <QSet>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -80,32 +81,42 @@ bool isLeftoverName(const QByteArray &name)
     return false;
 }
 
-// L-SETASIDE (fix-u1): gives a waiting file its name back by the bytes of both names: the
+// fix-u2a: the answer for a second name the disk refuses with EPERM: a disk without them.
+constexpr int kNoSecondNames = 1000000;
+
+// L-SETASIDE (fix-u1, fix-u2a): gives a waiting file its name back by the bytes of both names: the
 // never-replacing rename, or where the disk does not know it (EINVAL) a second name (link, which
-// never replaces) and then the first taken away. Never a copy. 0 on success, otherwise the errno
-// of the call that refused; on a refusal both names are as they were.
+// never replaces) made first and then the first name taken away. Never a copy. 0 on success,
+// otherwise the errno of the call that refused (kNoSecondNames for a second name refused with
+// EPERM); on a refusal both names are as they were. The three calls go through moveIo().
 int moveByBytes(const QByteArray &from, const QByteArray &to)
 {
-    if (::renameat2(AT_FDCWD, from.constData(), AT_FDCWD, to.constData(), RENAME_NOREPLACE) == 0)
+    MoveIo &io = moveIo();
+    if (io.renameNoReplace(from.constData(), to.constData()) == 0)
         return 0;
     if (errno != EINVAL)
         return errno;
-    if (::link(from.constData(), to.constData()) != 0)
-        return errno;
-    if (::unlink(from.constData()) == 0)
+    if (io.link(from.constData(), to.constData()) != 0)
+        return errno == EPERM ? kNoSecondNames : errno;
+    if (io.unlink(from.constData()) == 0)
         return 0;
-    // The first name stays: take the second back, but only while it is still the same file.
     const int why = errno;
     struct stat a { }, b { };
-    if (::lstat(from.constData(), &a) == 0 && ::lstat(to.constData(), &b) == 0
-        && a.st_dev == b.st_dev && a.st_ino == b.st_ino)
-        ::unlink(to.constData());
+    const bool firstThere = ::lstat(from.constData(), &a) == 0;
+    const bool secondThere = ::lstat(to.constData(), &b) == 0;
+    if (!firstThere)
+        return secondThere ? 0 : ENOENT; // the first is gone: the file is at its name
+    // The first name stays: take the second back, but only while it is still the same file.
+    if (secondThere && a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+        io.unlink(to.constData());
     return why;
 }
 
 // The words for a refusal that is not a taken name (L-SETASIDE).
 QString whyNotPutBack(int error)
 {
+    if (error == kNoSecondNames)
+        return QStringLiteral("the disk cannot give a file a second name");
     if (error == EACCES || error == EPERM)
         return QStringLiteral("the folder could not be written");
     if (error == EROFS)
@@ -141,21 +152,17 @@ QList<Entry> entriesOf(const QByteArray &folder)
 
 struct Walk {
     qint64 ageNs = 0;
-    QSet<QString> putBack;
-    QSet<QString> kept;
-    QSet<QString> removed;
-    QSet<QString> unchecked;
-    QSet<QString> leftoversUnchecked;
-    QMap<QString, QString> notPutBack; // waiting path, reason
+    // fix-u2a: every list counts files by the bytes of their names, so two names that read alike
+    // as text (neither valid UTF-8) are two files.
+    QSet<QByteArray> putBack;
+    QSet<QByteArray> kept;
+    QSet<QByteArray> removed;
+    QSet<QByteArray> unchecked;
+    QSet<QByteArray> leftoversUnchecked;
+    QMap<QByteArray, QString> notPutBack; // waiting path, reason
 
     // True when `path` is still there (not following a link): a file that vanished meanwhile
     // is not one the scan could not check.
-    static bool isThere(const QString &path)
-    {
-        struct stat info { };
-        return ::lstat(QFile::encodeName(path).constData(), &info) == 0;
-    }
-
     static bool isThereBytes(const QByteArray &path)
     {
         struct stat info { };
@@ -163,19 +170,19 @@ struct Walk {
     }
 
     // L-LEFTOVERS: a half-made file older than the age, held, still at its name, and then removed.
-    void leftover(const QString &path)
+    void leftover(const QByteArray &path)
     {
         ScratchHold hold;
-        if (!hold.take(path)) {
+        if (!hold.takeBytes(path)) {
             // Held (EWOULDBLOCK): somebody is at work, not said. Anything else is not checked.
-            if (!hold.refused() && isThere(path))
+            if (!hold.refused() && isThereBytes(path))
                 leftoversUnchecked.insert(path);
             return;
         }
         struct stat info { };
-        if (::fstat(hold.fd(), &info) != 0 || !olderThan(info, ageNs) || !hold.isAt(path))
+        if (::fstat(hold.fd(), &info) != 0 || !olderThan(info, ageNs) || !hold.isAtBytes(path))
             return;
-        if (scratchIo().unlink(QFile::encodeName(path).constData()) == 0)
+        if (scratchIo().unlink(path.constData()) == 0)
             removed.insert(path);
     }
 
@@ -191,8 +198,6 @@ struct Walk {
             // is put back as any other.
             const QByteArray fromBytes = folder + '/' + entry.name;
             const QByteArray toBytes = above + '/' + entry.name;
-            const QString from = QFile::decodeName(fromBytes);
-            const QString to = QFile::decodeName(toBytes);
             // N2: Organise holds the file it set aside until it is trashed or put back. One
             // somebody holds is left where it is and not said; one that cannot be checked (it
             // cannot be opened, or the disk gives no locks) is left and said (fix-h2a2a). The one
@@ -200,7 +205,7 @@ struct Walk {
             ScratchHold hold;
             if (!hold.takeBytes(fromBytes)) {
                 if (!hold.refused() && isThereBytes(fromBytes))
-                    unchecked.insert(from);
+                    unchecked.insert(fromBytes);
                 continue;
             }
             if (!hold.isAtBytes(fromBytes))
@@ -209,12 +214,12 @@ struct Walk {
             // that leads nowhere is taken for it.
             const int refused = moveByBytes(fromBytes, toBytes);
             if (refused == 0) {
-                putBack.insert(to);
+                putBack.insert(toBytes);
                 tookOne = true;
             } else if (refused == EEXIST || refused == ENOTEMPTY) {
-                kept.insert(from); // a file has its name
+                kept.insert(fromBytes); // a file has its name
             } else if (refused != ENOENT) { // gone by then: not said
-                notPutBack.insert(from, whyNotPutBack(refused));
+                notPutBack.insert(fromBytes, whyNotPutBack(refused));
             }
         }
         struct stat own { };
@@ -230,7 +235,7 @@ struct Walk {
             if (S_ISREG(entry.info.st_mode) && isLeftoverName(entry.name)) {
                 // A young one is passed over before anything is asked of it, by the entry's ctime.
                 if (olderThan(entry.info, ageNs))
-                    leftover(QFile::decodeName(folder + '/' + entry.name));
+                    leftover(folder + '/' + entry.name);
                 continue;
             }
             if (!S_ISDIR(entry.info.st_mode))
@@ -257,20 +262,23 @@ Swept sweepSetAside(const QStringList &folders)
         seen.insert(folder);
         walk.below(QFile::encodeName(folder));
     }
+    // Ascending by the bytes of the names; converted to text only after the order is set.
+    const auto ascending = [](const QSet<QByteArray> &names) {
+        QList<QByteArray> sorted(names.cbegin(), names.cend());
+        std::sort(sorted.begin(), sorted.end());
+        QStringList out;
+        for (const QByteArray &name : std::as_const(sorted))
+            out.append(QFile::decodeName(name));
+        return out;
+    };
     Swept swept;
-    swept.putBack = QStringList(walk.putBack.cbegin(), walk.putBack.cend());
-    swept.kept = QStringList(walk.kept.cbegin(), walk.kept.cend());
-    swept.removed = QStringList(walk.removed.cbegin(), walk.removed.cend());
-    swept.unchecked = QStringList(walk.unchecked.cbegin(), walk.unchecked.cend());
-    swept.leftoversUnchecked
-        = QStringList(walk.leftoversUnchecked.cbegin(), walk.leftoversUnchecked.cend());
+    swept.putBack = ascending(walk.putBack);
+    swept.kept = ascending(walk.kept);
+    swept.removed = ascending(walk.removed);
+    swept.unchecked = ascending(walk.unchecked);
+    swept.leftoversUnchecked = ascending(walk.leftoversUnchecked);
     for (auto it = walk.notPutBack.cbegin(); it != walk.notPutBack.cend(); ++it) // ascending by key
-        swept.notPutBack.append({ it.key(), it.value() });
-    swept.putBack.sort();
-    swept.kept.sort();
-    swept.removed.sort();
-    swept.unchecked.sort();
-    swept.leftoversUnchecked.sort();
+        swept.notPutBack.append({ QFile::decodeName(it.key()), it.value() });
     return swept;
 }
 
