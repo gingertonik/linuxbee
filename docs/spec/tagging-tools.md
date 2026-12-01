@@ -115,6 +115,9 @@ Artist. An unknown field name gives no changes at all.
   value is removed. Any other name is taken as an `other` key, matched
   exactly, and removed if the track has it.
 - `allTags`: every catalogue field that has a value and every `other` key.
+  The `other` keys include the second names of a field (R-OTHER) and keys
+  outside printable ASCII; they are taken out like the rest (tag-writing.md,
+  W-INVALID). Before fix-81 the whole file was refused.
   Where the track has an ID3v2 tag (`tagTypes` names one), the change
   also carries an empty list of rating frames (tag-writing.md,
   W-RATING, "the frames whole"), so every rating frame goes: with its

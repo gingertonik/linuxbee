@@ -39,6 +39,9 @@ struct TagChanges {
     // exactly this list, in order, whatever the Rating entry says. Meaningless for a file with
     // no ID3v2 tag family.
     std::optional<QList<RatingFrame>> ratingFrames;
+    // UN-PUTBACK (tag-undo.md): set only by TagUndo::undo. Such a change may give a key a field is
+    // read from, or a key outside printable ASCII, its values back (W-INVALID).
+    bool putBack = false;
 
     bool isEmpty() const
     {

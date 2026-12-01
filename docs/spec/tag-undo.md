@@ -33,6 +33,13 @@ writer)` for each file, and `end()`. `name` says what the change was
    it was not there), and, when `changes.pictures` is set, the earlier
    pictures. Entries the change does not name are not kept: undo will
    not touch them.
+   The second names go with their field: for every field the change
+   names (Track# and Track Count as one, Disc# and Disc Count as one:
+   tag-writing.md, W-NUMBERS), every `other` key the file had that the
+   field is read from (R-CATALOGUE; R-OTHER shows it as `other`: a
+   publisher's `TXXX` frame `PUBLISHER` beside its `TPUB`) is kept
+   too, with its values, since the save takes it out (W-ONEHOME). (The
+   undo audit's A3, 2026-11-18: it was lost.)
 
 Nothing is kept for a result that is not `Ok` (`Unchanged` too: nothing
 changed). A file that cannot be read before the write is not written:
@@ -49,6 +56,15 @@ is not made behind the user's back.
    not in memory. The folder is made when first needed.
 
 A `write` outside a `begin` and `end` writes and keeps nothing.
+
+## UN-PUTBACK: what Undo writes
+
+Each change `undo()` hands the writer is marked `putBack`
+(tag-writing.md, W-INVALID), so that a second name UN-RECORD kept is
+given its values back, and so is a key outside printable ASCII that
+Remove Tags took out. Nothing else sets it: the tag editor, the tag
+tools and `linuxbeectl` cannot give such a key a value. The field goes
+under a name the change does not give back (W-SECONDNAME).
 
 ## UN-STEP: one step
 
