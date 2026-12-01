@@ -11,6 +11,13 @@
 // Contract: docs/spec/tag-safe-save.md (NM-SCRATCH) and docs/spec/delete-files.md (NM-UTF8).
 namespace linuxbee {
 
+// L-OPEN-LEFTOVERS, Y-LEFTOVERS (fix-u2b): a half-made file the sweep checked and found free and
+// old, whose removal was refused: where it is, and the reason's words.
+struct NotRemovedFile {
+    QString path;
+    QString why;
+};
+
 // NM-SCRATCH: the file's name as it goes into a scratch name that has `headBytes` bytes before it
 // (".lbpart-" + six letters + "-" is 15). A name that fits in 255 bytes with them is returned as
 // it is. A longer one becomes: its start, cut between two characters, then "~" and the first

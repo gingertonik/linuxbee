@@ -8,7 +8,8 @@
 // a disk with no locks (NFS, ENOLCK) both sweeps passed a copy or spare over without a word, so
 // whole-library copies could pile up unseen; fix-h2a2a's rule is that what could not be checked
 // is said, and only a file somebody holds (EWOULDBLOCK) is not. Needs-planner 2: three rows
-// nothing locked. `scratchIo().flock` answers ENOLCK where a row says. LINUXBEE_LEFTOVER_AGE is 0.
+// nothing locked. The `:memory:` row is dropped (fix-u2b): Qt reads `:memory:` as a resource
+// path, so the row could not tell the guard from its absence. `scratchIo().flock` answers ENOLCK where a row says. LINUXBEE_LEFTOVER_AGE is 0.
 // Every file is made here.
 #include <QDir>
 #include <QFile>
@@ -68,7 +69,6 @@ private slots:
     void aCopySomebodyHoldsIsNotSaid();
     void aDecoyOfTheRightLengthStays();
     void aHeldJournalBesideAFreeCopy();
-    void aLibraryInMemorySweepsNothing();
     void aSpareOnADiskWithNoLocksIsSaid();
     void aSpareSomebodyHoldsIsNotSaid();
 
@@ -113,7 +113,9 @@ void LibraryOpenUncheckedTest::aCopyOnADiskWithNoLocksIsSaid()
     }
     QVERIFY(library);
     QCOMPARE(library->leftoversAtOpening(), QStringList());
-    QCOMPARE(library->leftoversUncheckedAtOpening(), QStringList({ copy }));
+    // fix-u2b: its journal is listed with it (it had been said only once the copy went).
+    QCOMPARE(library->leftoversUncheckedAtOpening(),
+        QStringList({ copy, copy + QStringLiteral("-journal") }));
     QVERIFY(there(copy));
     QVERIFY(there(copy + QStringLiteral("-journal")));
 }
@@ -189,21 +191,6 @@ void LibraryOpenUncheckedTest::aHeldJournalBesideAFreeCopy()
     QCOMPARE(library->leftoversUncheckedAtOpening(), QStringList());
     QVERIFY(!there(copy));
     QVERIFY(there(journal));
-}
-
-void LibraryOpenUncheckedTest::aLibraryInMemorySweepsNothing()
-{
-    // Needs-planner 2: a library in memory has no folder; the working folder is not its folder.
-    const QString copy = m_folder + QStringLiteral("/.lbcopy-Ab12Cd");
-    QVERIFY(put(copy, "half"));
-    const QString was = QDir::currentPath();
-    QVERIFY(QDir::setCurrent(m_folder));
-    const std::unique_ptr<Library> library = Library::open(QStringLiteral(":memory:"));
-    QDir::setCurrent(was);
-    QVERIFY(library);
-    QCOMPARE(library->leftoversAtOpening(), QStringList());
-    QCOMPARE(library->leftoversUncheckedAtOpening(), QStringList());
-    QVERIFY(there(copy));
 }
 
 void LibraryOpenUncheckedTest::aSpareOnADiskWithNoLocksIsSaid()

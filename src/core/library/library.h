@@ -13,6 +13,7 @@
 #include <optional>
 
 #include "fields/trackfields.h"
+#include "files/names.h"
 #include "library/libraryread.h"
 #include "tags/tagreader.h"
 
@@ -252,6 +253,8 @@ public:
     // L-OPEN-LEFTOVERS (fix-h2a2f): those it could not check (any refusal but EWOULDBLOCK),
     // left where they are; ascending.
     QStringList leftoversUncheckedAtOpening() const;
+    // fix-u2b: the half-made files beside the library whose removal was refused, ascending.
+    QList<NotRemovedFile> leftoversNotRemovedAtOpening() const;
 
     // L-SCAN
     ScanReport scan(const QStringList &folders, const ScanOptions &options);

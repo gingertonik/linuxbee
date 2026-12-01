@@ -9,6 +9,8 @@
 #include <functional>
 #include <memory>
 
+#include "files/names.h"
+
 // The user's own playlists: one .m3u8 file each, in a folder, with
 // sub-folders as playlist folders. Contract: docs/spec/playlists.md (Y-STORE).
 namespace linuxbee {
@@ -32,7 +34,9 @@ public:
     bool exists(const QString &id) const;
     // Y-LEFTOVERS (fix-h2a2c): removes the half-made spares a kill left; the paths, ascending.
     // fix-h2a2f: `unchecked`, when given, gets the spares it could not check, ascending.
-    QStringList removeLeftovers(QStringList *unchecked = nullptr);
+    // fix-u2b: `notRemoved`, when given, gets the spares whose removal was refused, ascending.
+    QStringList removeLeftovers(
+        QStringList *unchecked = nullptr, QList<NotRemovedFile> *notRemoved = nullptr);
 
     // Each returns the new id, or an empty text with *error set.
     QString create(const QString &name, const QString &inFolder = { }, QString *error = nullptr);

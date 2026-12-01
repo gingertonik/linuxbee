@@ -888,8 +888,11 @@ void sweepSpares(
 }
 
 // Y-LEFTOVERS: see playliststore.h.
-QStringList PlaylistStore::removeLeftovers(QStringList *unchecked)
+QStringList PlaylistStore::removeLeftovers(
+    QStringList *unchecked, QList<NotRemovedFile> *notRemoved)
 {
+    if (notRemoved)
+        notRemoved->clear(); // fix-u2b (the stub: nothing yet)
     QStringList removed;
     QStringList notChecked;
     sweepSpares(QFile::encodeName(m_folder), leftoverAgeNs(), &removed, &notChecked);

@@ -974,4 +974,10 @@ QStringList Library::leftoversUncheckedAtOpening() const
     return d->leftoversUnchecked;
 }
 
+// fix-u2b (the stub: nothing yet).
+QList<NotRemovedFile> Library::leftoversNotRemovedAtOpening() const
+{
+    return { };
+}
+
 }
