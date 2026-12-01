@@ -1,6 +1,7 @@
 #include "tagreader.h"
 
 #include "catalogue.h"
+#include "mp4raw.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -309,6 +310,7 @@ ReadResult readTags(const QString &filePath, const ReadOptions &options)
         // R-STATUS: no audio stream with a sample rate and channels is NotAudio.
         result.status = ReadResult::Status::NotAudio;
         const QByteArray name = QFile::encodeName(filePath);
+        tags::keepRawFreeformItems();
         TagLib::FileRef ref(name.constData(), true, TagLib::AudioProperties::Accurate);
         if (ref.isNull())
             return result;

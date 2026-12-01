@@ -313,6 +313,28 @@ items itself and asks the tag library nothing.
   item of the key that is its name in capitals: an item named
   `replaygain_track_gain` is an item of REPLAYGAIN_TRACK_GAIN, and so
   is one named `REPLAYGAIN_TRACK_GAIN` beside it.
+- **Not text (W-RAW):** a freeform item marked as text whose bytes are
+  not UTF-8, or whose UTF-8 holds a zero byte (tag-reading.md, R-RAW), is,
+  after any save, in the file as it was: its name space, its name, its
+  data type and its bytes, once: every data atom of it, with its own
+  data type and locale, whatever the save named. It is not shown, so a
+  change of a key never takes it out, and Remove Tags with "All tags"
+  leaves it; nor does a key whose name differs from it only in letters
+  (big or small) reach it. A change whose written item would have its
+  exact name (the name space and the name, letter for letter, as the tag
+  library names the item, after W-ONLY's own spelling: `latin=` is
+  written as `LATIN`, but beside a shown `rawonly` a change of `RAWONLY`
+  goes to `rawonly` and reaches no hidden item) is
+  refused for that file and nothing of it is written: `InvalidChange`
+  (W-INVALID) with the line
+  `a hidden item named NAME would be replaced`, NAME being the name after
+  the name space. Taking such a key out leaves the item (`--clear-other
+  LATIN` says unchanged). Undo is refused by this rule too while it writes
+  a key in other letters than the file's (fix-m4a-raw, the review's
+  needs-planner 1 and 2; the planner's ruling).
+  `tests/locked/tst_tagwrite_mp4_rawfree.cpp`,
+  `tst_tagwrite_mp4_rawfree_whole.cpp` and
+  `tst_tagwrite_mp4_rawfree_names.cpp` hold it.
 - **Named:** every item of the key is taken out, and one item is
   written for the new values. It is written under the name the tag
   library gives that key; but where the file already had the key under
@@ -515,12 +537,8 @@ linuxbeectl tags write [--set NAME=VALUE]... [--clear NAME]...
   the artist roles; album rating and the other MusicBee-only tags. (Love
   is written: see W-TABLE.)
 - Undo here: tag-undo.md has one step of it, for the window.
-- Keeping an MPEG-4 freeform item the tag library cannot hold. An item
-  marked as text is read as text, and text ends at a zero byte: the
-  item `Encoding Params`, which iTunes fills with bytes that are not
-  text, is cut to its first four bytes at the first save of such a
-  file, whatever is saved. Any tagger built on this tag library does
-  the same.
+- (fix-m4a-raw) is no longer here: an MPEG-4 freeform item that is not
+  text is kept (W-RAW).
 
 ## Open parity questions
 

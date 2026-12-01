@@ -276,6 +276,16 @@ includes the losing key when two keys feed one field. When DISCTOTAL and TOTALDI
 values they are one tag, and neither goes to `other` (tag-writing.md, W-DISCTOTAL: linuxBee keeps them
 equal); when they differ, TOTALDISCS goes to `other` as the losing key.
 
+### R-RAW
+
+An MPEG-4 freeform item (`----`) marked as text (data type 1) whose bytes
+are not UTF-8 is not text, and is not shown: not in `other`, not in a
+field. iTunes fills the item `Encoding Params` so; a converter may leave
+Latin-1 there. Such an item is kept as bytes (tag-writing.md, W-RAW).
+(fix-m4a-raw: the tag library emptied it, and every save wrote that back.)
+An item whose UTF-8 holds a zero byte is not shown either; the tag library
+keeps its bytes as they are.
+
 ### R-UNSUPPORTED
 
 `unsupported` lists what TagLib reports as unsupported data, by name,
