@@ -95,11 +95,43 @@ QString composeNumber(const QString &number, const QString &total)
     return number + QLatin1Char('/') + total;
 }
 
+// W-SECONDNAME: the key a field is written under. Its own (`own`) unless the change also names,
+// in `other`, one of the keys the field is read from: then the first key of the field's row that
+// the change does not name, so that neither is written over the other. Where the change names
+// every key of the row, the field keeps its own key.
+QString homeOf(
+    const QString &field, KeyFamily family, const tags::CheckedChanges &checked, const QString &own)
+{
+    const QStringList row = tags::readKeys(field, family);
+    bool named = false;
+    for (const QString &key : row)
+        named = named || checked.other.contains(key);
+    if (!named)
+        return own;
+    for (const QString &key : row) {
+        if (!checked.other.contains(key))
+            return key;
+    }
+    return own;
+}
+
+// W-FIELDS: every key of the map that is `upperKey` once upper-cased. The tag library upper-cases
+// ASCII letters alone, so the key as the file holds it may differ from the one the reader shows.
+std::vector<TagLib::String> keysMatching(const TagLib::PropertyMap &map, const QString &upperKey)
+{
+    std::vector<TagLib::String> found;
+    for (const auto &entry : map) {
+        if (QString::fromStdString(entry.first.to8Bit(true)).toUpper() == upperKey)
+            found.push_back(entry.first);
+    }
+    return found;
+}
+
 // W-NUMBERS: a number and its count are rewritten together, from the values the
 // file will have afterwards. Vorbis comments keep them apart; the other families
 // hold one "n/total" text under the number's key.
 void rewriteNumbers(TagLib::PropertyMap &map, const QString &numberField, const QString &totalField,
-    const TrackTags &after, KeyFamily family)
+    const TrackTags &after, KeyFamily family, const tags::CheckedChanges &checked)
 {
     // W-DISCTOTAL: a Vorbis DISCTOTAL the file has is kept, with the count's value.
     const bool hadDiscTotal = family == KeyFamily::Vorbis
@@ -116,8 +148,12 @@ void rewriteNumbers(TagLib::PropertyMap &map, const QString &numberField, const 
         if (!number.isEmpty())
             map.insert(tagString(tags::writeKey(numberField, family)), tagList({ number }));
         if (!total.isEmpty()) {
-            map.insert(tagString(tags::writeKey(totalField, family)), tagList({ total }));
-            if (hadDiscTotal)
+            // W-SECONDNAME: a count is not written over a second name the change names.
+            const QString totalKey
+                = homeOf(totalField, family, checked, tags::writeKey(totalField, family));
+            map.insert(tagString(totalKey), tagList({ total }));
+            // The count is given to DISCTOTAL once: not again when it is the key it went under.
+            if (hadDiscTotal && totalKey != QLatin1String("DISCTOTAL"))
                 map.insert(tagString(QStringLiteral("DISCTOTAL")), tagList({ total }));
         }
         return;
@@ -852,11 +888,13 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
 
     if (checked.fields.contains(QStringLiteral("Track#"))
         || checked.fields.contains(QStringLiteral("Track Count"))) {
-        rewriteNumbers(map, QStringLiteral("Track#"), QStringLiteral("Track Count"), after, family);
+        rewriteNumbers(
+            map, QStringLiteral("Track#"), QStringLiteral("Track Count"), after, family, checked);
     }
     if (checked.fields.contains(QStringLiteral("Disc#"))
         || checked.fields.contains(QStringLiteral("Disc Count"))) {
-        rewriteNumbers(map, QStringLiteral("Disc#"), QStringLiteral("Disc Count"), after, family);
+        rewriteNumbers(
+            map, QStringLiteral("Disc#"), QStringLiteral("Disc Count"), after, family, checked);
     }
 
     for (auto it = checked.fields.cbegin(); it != checked.fields.cend(); ++it) {
@@ -873,15 +911,20 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
         for (const QString &key : tags::readKeys(it.key(), family))
             map.erase(tagString(key));
         const QStringList values = after.fields.value(field);
-        if (!values.isEmpty())
-            map.insert(tagString(tags::writeKey(field, family)), tagList(values));
+        if (!values.isEmpty()) {
+            // W-SECONDNAME: not over a second name the change names.
+            const QString home = homeOf(field, family, checked, tags::writeKey(field, family));
+            map.insert(tagString(home), tagList(values));
+        }
     }
 
+    // W-FIELDS: an other key is matched in the file ignoring case; a new key is written as given.
+    // The other keys come after the fields (W-SECONDNAME).
     for (auto it = checked.other.cbegin(); it != checked.other.cend(); ++it) {
-        const TagLib::String key = tagString(it.key());
-        map.erase(key);
+        for (const TagLib::String &held : keysMatching(map, it.key()))
+            map.erase(held);
         if (!it.value().isEmpty())
-            map.insert(key, tagList(it.value()));
+            map.insert(tagString(it.key()), tagList(it.value()));
     }
 
     if (id3) {

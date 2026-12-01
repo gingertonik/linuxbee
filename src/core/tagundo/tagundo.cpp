@@ -11,7 +11,10 @@
 
 #include <sys/stat.h>
 
-// Contract: docs/spec/tag-undo.md (UN-RECORD, UN-STEP, UN-SAME, UN-MOVED, UN-RATING).
+#include "tags/catalogue.h"
+
+// Contract: docs/spec/tag-undo.md (UN-RECORD, UN-PUTBACK, UN-STEP, UN-SAME, UN-MOVED,
+// UN-RATING).
 namespace linuxbee {
 
 namespace {
@@ -81,6 +84,28 @@ struct Step {
         return nullptr;
     }
 };
+
+// UN-RECORD, the second names: the key family of a file, as the writer takes it (W-TABLE).
+tags::KeyFamily familyOf(const QString &format)
+{
+    if (format == QLatin1String("mp3") || format == QLatin1String("wav"))
+        return tags::KeyFamily::Id3v2;
+    if (format == QLatin1String("flac") || format == QLatin1String("ogg")
+        || format == QLatin1String("opus") || format == QLatin1String("spx"))
+        return tags::KeyFamily::Vorbis;
+    return tags::KeyFamily::Mp4Ape;
+}
+
+// UN-RECORD, the second names: the fields whose keys a change of `field` takes out. A number and
+// its count go together (W-NUMBERS).
+QStringList fieldsWithPartner(const QString &field)
+{
+    if (field == QLatin1String("Track#") || field == QLatin1String("Track Count"))
+        return { QStringLiteral("Track#"), QStringLiteral("Track Count") };
+    if (field == QLatin1String("Disc#") || field == QLatin1String("Disc Count"))
+        return { QStringLiteral("Disc#"), QStringLiteral("Disc Count") };
+    return { field };
+}
 
 WriteResult refused(const QString &problem)
 {
@@ -234,6 +259,17 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
         kept.fields.insert(it.key(), before.tags.fields.value(it.key()));
     for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it)
         kept.other.insert(it.key(), before.tags.other.value(it.key()));
+    // UN-RECORD, the second names: the save of a field takes out every other key the field is
+    // read from (W-ONEHOME), so each the file had is kept, with its values, beside the field.
+    const tags::KeyFamily family = familyOf(before.tags.format);
+    for (auto it = changes.fields.cbegin(); it != changes.fields.cend(); ++it) {
+        for (const QString &field : fieldsWithPartner(it.key())) {
+            for (const QString &key : tags::readKeys(field, family)) {
+                if (before.tags.other.contains(key) && !kept.other.contains(key))
+                    kept.other.insert(key, before.tags.other.value(key));
+            }
+        }
+    }
     // UN-RATING: the frames themselves, not the stars they read as.
     if (changes.fields.contains(QStringLiteral("Rating")) || changes.ratingFrames)
         kept.ratingFrames = readRatingFrames(path);
@@ -342,6 +378,7 @@ TagUndo::Outcome TagUndo::undo(const Writer &writer)
         change.fields = file.fields;
         change.other = file.other;
         change.ratingFrames = file.ratingFrames;
+        change.putBack = true; // UN-PUTBACK
         bool ready = true;
         if (file.pictures) {
             QList<Picture> pictures;
