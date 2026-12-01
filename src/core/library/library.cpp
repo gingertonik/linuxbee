@@ -221,6 +221,12 @@ QString schemaStepNotice(const SchemaStep &step)
         .arg(step.copyPath);
 }
 
+// L-OPEN-LEFTOVERS, L-SCHEMA: the window's start line (fix-h2a2d: written by the builder).
+QString startLine(const SchemaStep &, qsizetype)
+{
+    return QString();
+}
+
 // L-SCHEMA: the number this version writes, and the highest it accepts.
 int Library::currentSchemaVersion()
 {

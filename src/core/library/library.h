@@ -212,6 +212,10 @@ struct SchemaStep {
 // L-SCHEMA: the one line a program says after a step; empty when none ran.
 QString schemaStepNotice(const SchemaStep &step);
 
+// L-OPEN-LEFTOVERS, L-SCHEMA (fix-h2a2d): the window's start line, the count of half-made files
+// removed first, then the step without the copy's place; empty when there is neither.
+QString startLine(const SchemaStep &step, qsizetype removed);
+
 class Library : public QObject {
     Q_OBJECT
 public:

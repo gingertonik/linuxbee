@@ -124,8 +124,8 @@ void LibraryShellScanLeftoversTest::oneRemovedIsSaid()
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
     QTRY_VERIFY(!r.shell->scanner()->isRunning());
     QCOMPARE(r.shell->lastMessage(),
-        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; removed 1 half-made "
-                       "file linuxBee had left"));
+        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; half-made files "
+                       "linuxBee had left: 1 removed")); // fix-h2a2d
     QVERIFY(!QFileInfo::exists(leftover));
 }
 
@@ -139,8 +139,8 @@ void LibraryShellScanLeftoversTest::twoRemovedAreCounted()
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
     QTRY_VERIFY(!r.shell->scanner()->isRunning());
     QCOMPARE(r.shell->lastMessage(),
-        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; removed 2 half-made "
-                       "files linuxBee had left"));
+        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; half-made files "
+                       "linuxBee had left: 2 removed")); // fix-h2a2d
 }
 
 void LibraryShellScanLeftoversTest::aRefusedStoringStillSaysWhatMoved()
@@ -159,11 +159,10 @@ void LibraryShellScanLeftoversTest::aRefusedStoringStillSaysWhatMoved()
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
     QTRY_VERIFY(!r.shell->scanner()->isRunning());
     QCOMPARE(r.shell->lastMessage(),
-        QStringLiteral("Scan: 0 added, 0 updated, 0 missing, 0 not audio; put back ")
-            + r.folders.first()
-            + QStringLiteral("/old.mp3, which Organise had set aside; removed 1 half-made file "
-                             "linuxBee had left; the library could not be changed, and what was "
-                             "not stored will be found by the next scan"));
+        QStringLiteral("Scan: 0 added, 0 updated, 0 missing, 0 not audio; set aside by "
+                       "Organise: 1 put back; half-made files linuxBee had left: 1 removed; the "
+                       "library could not be changed, and what was not stored will be found by "
+                       "the next scan")); // fix-h2a2d
     QVERIFY(QFileInfo::exists(r.folders.first() + QStringLiteral("/old.mp3")));
 }
 

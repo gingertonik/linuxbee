@@ -135,8 +135,8 @@ void LibraryShellScanUncheckedTest::aSetAsideNotCheckedIsSaid()
     QTRY_VERIFY(!r.shell->scanner()->isRunning());
     QFile::setPermissions(old, QFile::ReadOwner | QFile::WriteOwner);
     QCOMPARE(r.shell->lastMessage(),
-        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; could not check ") + old
-            + QStringLiteral(", which Organise had set aside"));
+        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; set aside by "
+                       "Organise: 1 not checked")); // fix-h2a2d: counts only (SH-MESSAGE)
 }
 
 void LibraryShellScanUncheckedTest::halfMadeFilesNotCheckedAreCounted()
@@ -156,8 +156,8 @@ void LibraryShellScanUncheckedTest::halfMadeFilesNotCheckedAreCounted()
     QTRY_VERIFY(!r.shell->scanner()->isRunning());
     scratchIo().flock = saved;
     QCOMPARE(r.shell->lastMessage(),
-        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; could not check 2 "
-                       "half-made files linuxBee had left"));
+        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; half-made files "
+                       "linuxBee had left: 2 not checked")); // fix-h2a2d
     QVERIFY(QFileInfo::exists(r.folders.first() + QStringLiteral("/.lbpart-abc123-x.mp3")));
 }
 

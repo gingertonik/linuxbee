@@ -98,8 +98,8 @@ void LibraryShellScanSetAsideTest::putBackIsSaid()
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
     QTRY_VERIFY(!r.shell->scanner()->isRunning());
     QCOMPARE(r.shell->lastMessage(),
-        QStringLiteral("Scan: 2 added, 0 updated, 0 missing, 0 not audio; put back ")
-            + r.folders.first() + QStringLiteral("/old.mp3, which Organise had set aside"));
+        QStringLiteral("Scan: 2 added, 0 updated, 0 missing, 0 not audio; set aside by "
+                       "Organise: 1 put back")); // fix-h2a2d: counts only (SH-MESSAGE)
     QVERIFY(QFileInfo::exists(r.folders.first() + QStringLiteral("/old.mp3")));
 }
 
@@ -115,9 +115,8 @@ void LibraryShellScanSetAsideTest::keptIsSaid()
     QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 10000);
     QTRY_VERIFY(!r.shell->scanner()->isRunning());
     QCOMPARE(r.shell->lastMessage(),
-        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; kept ") + waiting
-            + QStringLiteral("/a.flac, which Organise had set aside, beside ") + r.folders.first()
-            + QStringLiteral("/a.flac"));
+        QStringLiteral("Scan: 1 added, 0 updated, 0 missing, 0 not audio; set aside by "
+                       "Organise: 1 kept")); // fix-h2a2d: counts only (SH-MESSAGE)
     QVERIFY(QFileInfo::exists(waiting + QStringLiteral("/a.flac")));
 }
 

@@ -456,7 +456,10 @@ told that a file was replaced.
   bring back the old record. A record with no `Path` line, or whose
   `Path` has no waiting folder just before the name, is left as it is,
   and `message` is `replaced; the trash record does not name the target
-  folder` (note 6a), as for any rewrite that fails.
+  folder` (note 6a), as for any rewrite that fails. Only the first
+  `Path` line is rewritten; a record has one. A flush of `info` that
+  fails after the rename is not said: the record is already right, and
+  only its durability over a power cut is unknown (fix-h2a2d).
 - A name too long for the trash, more than 245 bytes (delete-files.md, FD-NAMES), is not sent:
   the old file stays where it waits, `replacedNow` is that path, and `message` is `replaced; the
   old file is still at PATH: the name is too long for the trash: N bytes, and the trash takes
