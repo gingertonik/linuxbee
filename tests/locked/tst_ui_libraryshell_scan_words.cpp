@@ -28,6 +28,7 @@
 #include "library/library.h"
 #include "mainwindow/mainwindow.h"
 #include "playlists/playliststore.h"
+#include "shell/details.h"
 #include "shell/libraryshell.h"
 #include "shell/scanrunner.h"
 
@@ -36,13 +37,36 @@ using namespace linuxbee::ui;
 
 namespace {
 
-// SH-SCAN-DETAILS (fix-u1): each line of the tooltip elided in the middle to 900 px at its font.
+// SH-SCAN-DETAILS (fix-u2c): a path line fitted to ui::detailsWidth(): the path shortened in its
+// middle, `tail` (a reason in brackets) kept whole.
+QString fitted(const QString &path, const QString &tail = QString())
+{
+    const QFontMetrics m(QToolTip::font());
+    const int room = ui::detailsWidth() - m.horizontalAdvance(QStringLiteral("  "))
+        - m.horizontalAdvance(tail);
+    return QStringLiteral("  ") + m.elidedText(path, Qt::ElideMiddle, room) + tail;
+}
+
+// A line with a second path: the first shortened to half the room, the second to what is left.
+QString fittedBeside(const QString &waiting, const QString &real)
+{
+    const QFontMetrics m(QToolTip::font());
+    const int room = ui::detailsWidth() - m.horizontalAdvance(QStringLiteral("  "))
+        - m.horizontalAdvance(QStringLiteral(" (beside ")) - m.horizontalAdvance(QStringLiteral(")"));
+    const QString first = m.elidedText(waiting, Qt::ElideMiddle, room / 2);
+    const QString second = m.elidedText(real, Qt::ElideMiddle, room - m.horizontalAdvance(first));
+    return QStringLiteral("  ") + first + QStringLiteral(" (beside ") + second + QLatin1Char(')');
+}
+
+// SH-SCAN-DETAILS (fix-u2c): a tooltip of headings and plain path lines, each fitted.
 QString elided(const QString &tip)
 {
     const QFontMetrics metrics(QToolTip::font());
     QStringList lines = tip.split(QLatin1Char('\n'));
     for (QString &line : lines)
-        line = metrics.elidedText(line, Qt::ElideMiddle, 900);
+        line = line.startsWith(QStringLiteral("  /")) ? fitted(line.mid(2))
+                                                    : metrics.elidedText(line, Qt::ElideMiddle,
+                                                          ui::detailsWidth());
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -182,17 +206,19 @@ void LibraryShellScanWordsTest::everyPartIsCountedAndFitsTheBar()
         qPrintable(QStringLiteral("needs %1, the bar is %2")
                 .arg(needs)
                 .arg(r.window.statusBar()->width())));
-    QCOMPARE(r.tip(), // fix-u1: elided as SH-SCAN-DETAILS says
-        elided(QStringLiteral("Put back, set aside by Organise:\n  ") + r.music
-            + QStringLiteral("/old.mp3\nKept, set aside by Organise (a file has its name):\n  ")
-            + waiting + QStringLiteral("/a.flac (beside ") + r.music
-            + QStringLiteral("/a.flac)\nNot checked, set aside by Organise (left where it is):\n  ")
-            + waiting + QStringLiteral("/z.mp3 (beside ") + r.music
-            + QStringLiteral("/z.mp3)\nHalf-made files removed:\n  ") + r.music
-            + QStringLiteral("/.lbpart-aaa111-x.mp3\nHalf-made files not checked (left where they "
-                             "are):\n  ")
-            + r.music + QStringLiteral("/.lbmove-ccc333\n  ") + r.music
-            + QStringLiteral("/.lbpart-bbb222-y.mp3")));
+    QCOMPARE(r.tip(), // fix-u2c: warnings first, each line fitted as SH-SCAN-DETAILS says
+        QStringList({ QStringLiteral("Not checked, set aside by Organise (left where it is):"),
+            fittedBeside(waiting + QStringLiteral("/z.mp3"), r.music + QStringLiteral("/z.mp3")),
+            QStringLiteral("Half-made files not checked (left where they are):"),
+            fitted(r.music + QStringLiteral("/.lbmove-ccc333")),
+            fitted(r.music + QStringLiteral("/.lbpart-bbb222-y.mp3")),
+            QStringLiteral("Kept, set aside by Organise (a file has its name):"),
+            fittedBeside(waiting + QStringLiteral("/a.flac"), r.music + QStringLiteral("/a.flac")),
+            QStringLiteral("Put back, set aside by Organise:"),
+            fitted(r.music + QStringLiteral("/old.mp3")),
+            QStringLiteral("Half-made files removed:"),
+            fitted(r.music + QStringLiteral("/.lbpart-aaa111-x.mp3")) })
+            .join(QLatin1Char('\n')));
 }
 
 void LibraryShellScanWordsTest::theReviewsLineFitsTheBar()

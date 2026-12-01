@@ -29,6 +29,7 @@
 #include "library/library.h"
 #include "mainwindow/mainwindow.h"
 #include "playlists/playliststore.h"
+#include "shell/details.h"
 #include "shell/libraryshell.h"
 #include "shell/scanrunner.h"
 
@@ -102,6 +103,16 @@ struct Rig {
     }
 };
 
+// SH-SCAN-DETAILS (fix-u2c): a path line fitted to ui::detailsWidth(): the path shortened in its
+// middle, `tail` (a reason in brackets) kept whole.
+QString fitted(const QString &path, const QString &tail = QString())
+{
+    const QFontMetrics m(QToolTip::font());
+    const int room = ui::detailsWidth() - m.horizontalAdvance(QStringLiteral("  "))
+        - m.horizontalAdvance(tail);
+    return QStringLiteral("  ") + m.elidedText(path, Qt::ElideMiddle, room) + tail;
+}
+
 }
 
 class LibraryShellScanPutBackTest : public QObject {
@@ -127,19 +138,16 @@ void LibraryShellScanPutBackTest::notPutBackIsCountedAndItsReasonShown()
     QCOMPARE(r.shell->lastMessage(),
         QStringLiteral("Scan: 0 added, 0 updated, 0 missing, 0 not audio; set aside by Organise: "
                        "1 not put back"));
-    // Each line elided in the middle to 900 px at the tooltip's font (SH-SCAN-DETAILS).
-    const QFontMetrics metrics(QToolTip::font());
+    // fix-u2c: the path shortened in its middle, the reason kept whole (SH-SCAN-DETAILS).
     QCOMPARE(r.tip(),
         QStringList({ QStringLiteral("Not put back, set aside by Organise (left where it is):"),
-            metrics.elidedText(QStringLiteral("  ") + waiting
-                    + QStringLiteral(" (the folder could not be written)"),
-                Qt::ElideMiddle, 900) }));
+            fitted(waiting, QStringLiteral(" (the folder could not be written)")) }));
 }
 
 void LibraryShellScanPutBackTest::theTooltipFitsAScreenAndNeverWraps()
 {
     // SH-SCAN-DETAILS: at most 40 lines in all, the last `and N more` for every path not named;
-    // each line elided in the middle to 900 px at the tooltip's font, so none wraps.
+    // each line fitted to ui::detailsWidth(), so none wraps (fix-u2c).
     Rig r;
     const QString deep = r.music + QLatin1Char('/')
         + QStringList(8, QStringLiteral("A Folder With A Rather Long Name For A Test"))
@@ -180,7 +188,7 @@ void LibraryShellScanPutBackTest::theTooltipFitsAScreenAndNeverWraps()
     const QFontMetrics metrics(QToolTip::font());
     qsizetype named = 0, counted = 0;
     for (const QString &line : lines) {
-        QVERIFY2(metrics.horizontalAdvance(line) <= 900, qPrintable(line));
+        QVERIFY2(metrics.horizontalAdvance(line) <= ui::detailsWidth(), qPrintable(line));
         if (line.startsWith(QStringLiteral("  /")) || line.startsWith(QStringLiteral("  \u2026")))
             ++named;
         const QString more = line.trimmed();

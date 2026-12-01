@@ -174,8 +174,16 @@ not be removed (left where it is)`), or alone `N half-made files
 linuxBee had left could not be removed (left where they are)` (`1
 half-made file linuxBee had left could not be removed (left where it
 is)`) (fix-u2b). The bar's
-tooltip is then the step's whole line, with the copy's place (L-SCHEMA),
-when a step ran. `MainWindow::showStartLine` shows the line and its
+tooltip is `ui::startDetails(stepNotice, left)` (`shell/details.h`;
+fix-u2c, the review of fix-h2a2f, item 2: the paths went only to
+standard error, which a desktop start never shows): the step's whole
+line, with the copy's place (L-SCHEMA), when a step ran, kept whole; then
+the parts `Half-made files not removed (left where they are):` (each
+`  PATH (REASON)`), `Half-made files not checked (left where they
+are):` and `Half-made files removed:` (each `  PATH`), the library's
+paths before the playlists' in each, by the rules of SH-SCAN-DETAILS (20
+a part, 40 lines in all with the step's line, each fitted to W). Nothing
+to say and no step: no tooltip. `MainWindow::showStartLine` shows the line and its
 tooltip; the tooltip goes when any other line takes the bar, the empty
 one of `clearMessage()` included (fix-h2a2f; the review of fix-h2a2d,
 item 3). So a caller that sets the bar's tooltip before its own
