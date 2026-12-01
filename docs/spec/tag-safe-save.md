@@ -181,6 +181,10 @@ L-LEFTOVERS) it is said. **Free**: the cleaner's own rule decides
 
 ### NM-SCRATCH-IO: the seam
 
+(The locks, fix-h2a2e: Both cleaners' unlinks, that of `removeIfFree`
+and that of the scan's sweep, are the seam's `unlink`; one the seam
+refuses leaves the file and is not said as removed.)
+
 `ScratchHold` and `removeIfFree` make their `open`, `flock` and `unlink`
 calls through the process-wide `scratchIo()` (`files/names.h`), whose
 default is the real calls. It is for tests only: nothing decides by it,

@@ -240,6 +240,12 @@ judged. A send of nothing (no regular file given) tidies nothing.
 
 ### FD-TIDY-ROOT: which trash at a disk's top is tidied
 
+(fix-h2a2e: the owner checks are locked by a test that runs itself
+under `unshare --map-auto --map-root-user`, where it may give a folder
+to another uid; where that cannot map ids the rows are skipped and say
+so. A trash with no `files` folder is not judged: no record in it is
+said to have no file.)
+
 The tidy goes into a trash at the top of a disk only where the
 freedesktop trash spec lets a program use it (H2b's review, note 3; the
 orchestrator's probes of 12-01 00:09). Each step is opened from the one
