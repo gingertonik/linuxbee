@@ -79,6 +79,37 @@ the code, 2026-11-16, and measured before this was written.)
   write lock, and the other looks again once it has the lock and
   finds them made.
 
+### L-OPEN-LEFTOVERS: the half-made copies a kill left
+
+`Library::open` (a writing open: L-READ), once the library is open,
+removes from the library's own folder (not the folders in it) what a
+kill during L-SCHEMA's copy left (fix-h2a2c):
+
+- a `.lbcopy-` and six ASCII letters or digits that is a regular file,
+  not a link, whose last change (ctime) is older than the age
+  (`LINUXBEE_LEFTOVER_AGE`, 600 seconds when not named; asked first),
+  that can be held (any refusal: another program is making its copy,
+  and it stays) and whose name still names the file held. Its
+  `-journal`, a regular file, is removed with it, while it is held.
+  It is removed last, while held;
+- a `-journal` of that shape whose copy is not there, by the same
+  rules for itself.
+
+Nothing else is removed, and nothing is said for what stays.
+`Library::openToRead` removes nothing. `Library::leftoversAtOpening()`
+gives the paths removed, ascending. `linuxbeectl library` writes, to
+standard error after anything else of the opening,
+
+```
+linuxbeectl: removed N half-made files linuxBee had left beside the library:
+  PATH
+```
+
+(`removed 1 half-made file` for one). The application writes the
+same after `linuxbee: ` and puts `Removed N half-made files linuxBee
+had left` in the status bar, after the schema line when there is one
+(SH-MAIN).
+
 ### L-READ
 
 (The owner's ruling of 2026-11-20: a command that only reads refuses an
@@ -184,7 +215,10 @@ older program then refuses it. So the library as it was is kept.
   characters, in that folder) and gets its name only when the
   database said it was made, it opens as a database, its version is
   N and it holds as many tracks as the library. It is flushed to the
-  disk before it gets its name.
+  disk before it gets its name. The spare is held from its making
+  until it has its name (tag-safe-save.md, NM-SCRATCH-HOLD; fix-h2a2c),
+  and a name whose `-journal` (made by `VACUUM INTO` while it runs) is
+  there is passed over like a taken one.
 - **Whose.** (Found by the review of the first building: a library
   kept for its owner alone got a copy everyone could read.) The spare
   file is made by this program, new, for its owner alone (0600), and
@@ -225,8 +259,8 @@ Known and left:
 - A run that is killed between the naming of the copy and the end of
   the step leaves the copy beside a library of the old version; the
   next opening makes another, under the next name. A run killed
-  while the copy is made leaves a `.lbcopy-` file, which is not
-  swept.
+  while the copy is made leaves a `.lbcopy-` file, and perhaps its
+  `-journal`; they are removed by a writing open (L-OPEN-LEFTOVERS).
 - The line in the status bar is replaced by the next thing the
   window says. Where the media keys cannot be had the window says so
   at once, and the line is not seen. It is on standard error always.

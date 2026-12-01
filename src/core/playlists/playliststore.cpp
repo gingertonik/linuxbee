@@ -815,4 +815,11 @@ int PlaylistStore::relink(const QHash<QString, QString> &oldToNew)
     return written;
 }
 
+
+// TO BE BUILT (fix-h2a2c): Y-LEFTOVERS.
+QStringList PlaylistStore::removeLeftovers()
+{
+    return QStringList();
+}
+
 }

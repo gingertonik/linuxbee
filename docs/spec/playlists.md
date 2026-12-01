@@ -244,7 +244,10 @@ playlist, go this way:
    hands the six characters out in place of chance, for the test of
    this; the program sets none.) Nothing is
    written to that file after this step, and it gets no other name
-   but the playlist's.
+   but the playlist's. It is held from its making until it is renamed
+   or removed (tag-safe-save.md, NM-SCRATCH-HOLD; fix-h2a2c): a second
+   descriptor of it is kept open, so that step 3's close, which says a
+   write that failed, can still be made.
    **No step needs a second name for a file.** The file is made
    under its spare name, only if nothing has that name, readable and
    writable by its owner alone; it is given the playlist's mode
@@ -274,8 +277,27 @@ playlist, go this way:
 A refusal at step 5, and a replacing that fails, take the spare name
 away. A run that is killed in step 3, or between it and step 6, can
 leave it, with part of the new bytes or all of them:
-it is hidden, it is no playlist (Y-STORE lists `.m3u8` files), it is
-not in the way of a later call, and nothing removes or uses it.
+it is hidden, it is no playlist (Y-STORE lists `.m3u8` files), and it
+is not in the way of a later call. Y-LEFTOVERS removes it.
+
+### Y-LEFTOVERS: the spares a kill left
+
+`PlaylistStore::removeLeftovers()` removes, in the store's folder and
+the folders in it (a folder reached by a link is not gone into), a
+`.lbsave-` and six of `a` to `z` and `0` to `9` that is a regular file,
+not a link, older than the age (ctime; `LINUXBEE_LEFTOVER_AGE`, 600
+seconds when not named; asked first), that can be held, and whose name
+still names the file held; removed while held (fix-h2a2c). It returns
+the paths removed, ascending. A spare written through a link beside a
+playlist outside the store is not looked for.
+
+The application calls it once, at its start, after the library is
+open: it writes `linuxbee: removed N half-made files linuxBee had left
+among the playlists:` and the paths to standard error (`removed 1
+half-made file` for one), and counts them in the status bar line of
+L-OPEN-LEFTOVERS. Nothing on the command line calls it: no command
+writes through the store (`playlist show` and `playlist convert` do
+not).
 
 A call with nothing to write (Y-STORE) ends before step 3: it writes
 nothing beside the file, calls no hook and takes no second look.

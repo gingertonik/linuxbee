@@ -30,6 +30,8 @@ public:
     QList<PlaylistInfo> playlists() const; // ascending by id, case ignored
     QStringList folders() const; // every sub-folder, ascending, case ignored
     bool exists(const QString &id) const;
+    // Y-LEFTOVERS (fix-h2a2c): removes the half-made spares a kill left; the paths, ascending.
+    QStringList removeLeftovers();
 
     // Each returns the new id, or an empty text with *error set.
     QString create(const QString &name, const QString &inFolder = { }, QString *error = nullptr);

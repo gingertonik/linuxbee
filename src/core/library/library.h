@@ -230,6 +230,8 @@ public:
     static QStringList categories(); // L-CATEGORY
     static int currentSchemaVersion();
     SchemaStep stepAtOpening() const; // L-SCHEMA
+    // L-OPEN-LEFTOVERS (fix-h2a2c): the half-made copies a writing open removed, ascending.
+    QStringList leftoversAtOpening() const;
 
     // L-SCAN
     ScanReport scan(const QStringList &folders, const ScanOptions &options);

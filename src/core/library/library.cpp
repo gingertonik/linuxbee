@@ -916,4 +916,11 @@ void Library::setQuickWait(std::chrono::milliseconds wait)
     d->quickWait = wait;
 }
 
-} // namespace linuxbee
+
+// TO BE BUILT (fix-h2a2c): L-OPEN-LEFTOVERS.
+QStringList Library::leftoversAtOpening() const
+{
+    return QStringList();
+}
+
+}
