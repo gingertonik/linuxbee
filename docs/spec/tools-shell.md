@@ -159,13 +159,38 @@ shell tidies the root. For every entry whose name begins `run-`:
 | The entry is | Then |
 |---|---|
 | a link, or anything that is not a folder | removed itself; a link is never followed |
-| a folder whose `lock` can be taken at once | its run is dead: the folder is removed with what is in it |
+| a folder whose `lock` can be taken at once, and whose `pictures` holds a `.picture` file | its run is dead, and the covers in it may be the only copy (a step not yet undone, or an undo cut off): it is **kept**, renamed `kept-` + the date and time of this start (`yyyyMMdd-HHmmss`) + `-` + the six characters of its run name, in the root, with what is in it. If the rename fails, it is left as it is |
+| a folder whose `lock` can be taken at once, and no picture in it | its run is dead: the folder is removed with what is in it |
 | a folder whose `lock` is held | left exactly as it is |
 
 Whether a lock is held is judged by its holder being alive, never by
 the age of the file (`setStaleLockTime(0)`): a program left open for
 a week still holds its folder. Entries with other names are not
 touched. Nothing outside the root is removed.
+
+### Covers kept from a run that was stopped
+
+The shell gives its undo the list `kept.jsonl` in the run folder,
+beside `pictures` (tag-undo.md, UN-RECORD step 5). A `kept-` folder is
+never removed by linuxBee: what to do with the covers is the owner's
+(its `kept.jsonl` names the file
+each came from: tag-undo.md, UN-RECORD step 5). At every start, after
+the tidy, the shell says what the `kept-` folders of the root hold
+(TS-MESSAGE), counting the `.picture` files in their `pictures`:
+
+- one folder: `1 picture an undo held when linuxBee was stopped is
+  kept in NAME, in linuxbee/undo under the cache folder`, or `N
+  pictures an undo held when linuxBee was stopped are kept in NAME, in
+  linuxbee/undo under the cache folder`;
+- several: `N pictures undos held when linuxBee was stopped are kept in
+  K folders kept-…, in linuxbee/undo under the cache folder`.
+
+NAME is the folder's name, not its path, so that the line fits the
+status bar. With no `kept-` folder nothing is said. The line is the
+shell's first message, so it takes the place of the start line in the
+bar (the start line's half-made files are said on standard error too).
+(The undo audit's A5, 2026-11-18: the next start deleted 200 MB of
+covers that 8,647 files had lost.)
 
 **The root is a real folder.** `undo` itself, the last name of the
 root, must be a folder and not a link. When it is a link it is not
@@ -196,7 +221,9 @@ is taken for live and stays until the user removes it. It holds
 nothing but kept covers.
 
 A program ended by a signal does not tidy up after itself; the next
-start does. (Ending cleanly on SIGTERM is the application's matter
+start does, and keeps what may be the only copy of a cover.
+Putting kept covers back into their files is not in this version: the
+owner does it, with the list; a command for it may follow. (Ending cleanly on SIGTERM is the application's matter
 and not part of this rule.)
 
 ## TS-ORGANISE

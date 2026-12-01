@@ -47,6 +47,21 @@ is not made behind the user's back.
 5. Pictures are kept as files in the scratch folder, one file for each
    different picture (the same cover in twelve tracks is one file), and
    not in memory. The folder is made when first needed.
+   **The list.** With `setList(path)` given (the tools shell gives
+   `kept.jsonl` in its run folder, beside the scratch folder; none is the
+   default), before the writer is called for a file whose pictures were
+   kept, the list gets one line for each of them, and is flushed to the
+   disk (`fsync`): a JSON object with `path` (the file), `picture` (the
+   name of the kept file in the scratch folder), `type`, `mime` and
+   `description`. A file Undo puts back whose
+   pictures were kept then gets a line `{"restored": path}`. So a run
+   that is killed leaves, beside the covers, which file each came from
+   (the undo audit's A5, 2026-11-18: 200 MB of covers, and no record).
+   A list that cannot be written is a picture that cannot be kept: the
+   result is `Failed`, `the earlier pictures could not be kept`, and
+   the writer is not called. The list is never in the scratch folder,
+   which holds pictures alone; the undo never removes it (the shell that
+   owns the run folder does: tools-shell.md).
 
 A `write` outside a `begin` and `end` writes and keeps nothing.
 

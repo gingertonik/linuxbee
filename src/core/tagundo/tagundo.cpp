@@ -4,12 +4,16 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMap>
 #include <QSet>
 
 #include <optional>
 
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 // Contract: docs/spec/tag-undo.md (UN-RECORD, UN-STEP, UN-SAME, UN-MOVED, UN-RATING).
 namespace linuxbee {
@@ -90,10 +94,45 @@ WriteResult refused(const QString &problem)
     return result;
 }
 
+// UN-RECORD step 5: appends `lines` (each a complete JSON object and a line break) to the list
+// and forces them to the disk. The list is opened without following a link, and must be a plain
+// file. A list that is new gets its folder's entry forced too. False when any step failed.
+bool appendToList(const QString &list, const QByteArray &lines)
+{
+    const QByteArray name = QFile::encodeName(list);
+    struct stat before { };
+    const bool existed = ::lstat(name.constData(), &before) == 0;
+    const int fd
+        = ::open(name.constData(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return false;
+    struct stat info { };
+    bool ok = ::fstat(fd, &info) == 0 && S_ISREG(info.st_mode);
+    for (qsizetype done = 0; ok && done < lines.size();) {
+        const ssize_t put = ::write(fd, lines.constData() + done, size_t(lines.size() - done));
+        if (put < 0)
+            ok = false;
+        else
+            done += qsizetype(put);
+    }
+    ok = ok && ::fsync(fd) == 0;
+    ok = (::close(fd) == 0) && ok;
+    if (ok && !existed) {
+        const QByteArray folder = QFile::encodeName(QFileInfo(list).absolutePath());
+        const int dir = ::open(folder.constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dir < 0)
+            return false;
+        ok = ::fsync(dir) == 0;
+        ::close(dir);
+    }
+    return ok;
+}
+
 }
 
 struct TagUndo::Private {
     QString scratch;
+    QString list; // UN-RECORD step 5: the list of kept pictures; empty means none
     bool open = false;
     Step pending; // the step being made between begin and end
     Step committed; // the step undo would take back
@@ -204,6 +243,12 @@ TagUndo::~TagUndo()
     delete d;
 }
 
+// UN-RECORD step 5.
+void TagUndo::setList(const QString &path)
+{
+    d->list = path;
+}
+
 void TagUndo::begin(const QString &name)
 {
     if (d->open)
@@ -246,6 +291,26 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
                 return refused(QStringLiteral("the earlier pictures could not be kept"));
             }
             pictures.append({ picture.type, picture.mimeType, picture.description, *fileName });
+        }
+        // UN-RECORD step 5: a file whose pictures a step already holds gets no new line; what
+        // this write kept for it is not what the step keeps.
+        const KeptFile *held = d->pending.find(path);
+        if (!d->list.isEmpty() && !pictures.isEmpty() && !(held && held->pictures)) {
+            QByteArray text;
+            for (const KeptPicture &picture : pictures) {
+                QJsonObject line;
+                line.insert(QStringLiteral("path"), path);
+                line.insert(QStringLiteral("picture"), picture.fileName);
+                line.insert(QStringLiteral("type"), picture.type);
+                line.insert(QStringLiteral("mime"), picture.mimeType);
+                line.insert(QStringLiteral("description"), picture.description);
+                text += QJsonDocument(line).toJson(QJsonDocument::Compact) + '\n';
+            }
+            // A list that cannot be written is a picture that cannot be kept.
+            if (!appendToList(d->list, text)) {
+                d->sweep();
+                return refused(QStringLiteral("the earlier pictures could not be kept"));
+            }
         }
         kept.pictures = pictures;
     }
@@ -362,6 +427,13 @@ TagUndo::Outcome TagUndo::undo(const Writer &writer)
             : (writer ? writer(file.path, change) : writeTags(file.path, change));
         if (result.ok()) {
             outcome.restored.append(file.path);
+            // UN-RECORD step 5: told after the file has its pictures back. A list that cannot be
+            // written now changes nothing: the file is put back, and the line is only a record.
+            if (!d->list.isEmpty() && file.pictures && !file.pictures->isEmpty()) {
+                QJsonObject line;
+                line.insert(QStringLiteral("restored"), file.path);
+                appendToList(d->list, QJsonDocument(line).toJson(QJsonDocument::Compact) + '\n');
+            }
         } else {
             outcome.failed.append(file.path);
             left.files.append(file);
