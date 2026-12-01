@@ -47,6 +47,7 @@
 
 #include "catalogue.h"
 #include "changes.h"
+#include "mp4raw.h"
 #include "tagreader.h"
 
 namespace linuxbee {
@@ -831,6 +832,8 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
 {
     wroteV23 = false;
     const KeyFamily family = familyOf(now.format);
+    // W-RAW: an MPEG-4 file opened through the stream gets the factory that keeps raw items.
+    tags::keepRawFreeformItems();
     // The stream is declared first: it outlives the FileRef that writes through it.
     CheckedStream stream(filePath);
     if (!stream.isOpen())
