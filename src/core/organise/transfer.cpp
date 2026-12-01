@@ -403,4 +403,10 @@ TransferIo::TransferIo()
 {
 }
 
+// TO BE BUILT (fix-h2a1): O-REPLACED's set-aside move. The builder replaces this body.
+QString setAsideRename(const TransferIo &, const QString &, const QString &)
+{
+    return QStringLiteral("not built yet");
+}
+
 }

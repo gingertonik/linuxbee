@@ -508,7 +508,31 @@ called `song.part.mp3`, `song.part` or anything else is the user's and is
 left alone. The one exception is what an earlier conversion of this very
 destination left behind when it was killed: files in the destination's
 folder named exactly `.lbpart-`, six such characters, `-` and the
-destination's file name are removed before ffmpeg starts.
+destination's file name are removed before ffmpeg starts, unless
+somebody holds one (tag-safe-save.md, NM-SCRATCH-HOLD): that is a
+conversion at work, and it stays.
+
+The converter makes the part file itself (new, never through a link,
+mode 0644) and holds it before ffmpeg starts; ffmpeg's `-y` writes into
+that same file. The hold lasts until the result is in place or the part
+file is removed. Carrying the tags is a safe save (tag-safe-save.md),
+which puts a new file at the part file's path; the converter holds that
+one at once. Immediately after ffmpeg ends, and again immediately
+before the move into place, the file at the part file's path must be
+the one the converter holds (the same disk and number). When it is not,
+nothing is put in place, the file at that path is not removed (it is
+not the converter's), and the result is Failed with `the converted file
+was replaced by another program while it was made; it was not put in
+place`.
+
+Known and left: between the converter letting go and the save taking
+the file, and between the save's rename and the converter's new hold,
+nobody holds the part file. In that gap the sweep cannot take the part file
+(library.md, L-LEFTOVERS): ffmpeg has just written it, so its last
+change is fresh and the age check alone keeps it. A second conversion
+of the same destination, started in the same moments, could take it;
+the cost is that run failing, never the owner's file (orchestrator,
+12-01 00:22).
 
 Whatever the outcome, no part file is left behind (but for the second name of C-PLACE
 that could not be taken away), and on any outcome other

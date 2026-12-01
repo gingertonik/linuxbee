@@ -590,7 +590,10 @@ no line to say it on), before it looks at any file:
    above, by the never-replacing move of O-SPARE (`renameat2` with
    `RENAME_NOREPLACE`, or a second name and then the first taken away).
    It never takes the place of anything: when the name is taken, a link
-   that leads nowhere included, it stays where it is and is kept.
+   that leads nowhere included, it stays where it is and is kept. A file
+   somebody holds (Organise, until it has trashed or put back what it set
+   aside; tag-safe-save.md, NM-SCRATCH-HOLD) is left where it is, whatever
+   its age, and not said (fix-h2a1; N2 of H1's review).
 3. A waiting folder left empty is taken away; one that is not empty
    stays.
 
@@ -598,7 +601,37 @@ The files put back are in `setAsidePutBack` (their names, ascending),
 and found by this same scan; the files kept are in `setAsideKept`
 (where they are, ascending). Both are carried by the last part only. A
 file that is kept is named again by every scan until the owner moves
-one of the two. Commands that only read (L-READ) never do this.
+one of the two. Commands that only read (L-READ) never do this. A scan
+whose storing is refused still has both, and what L-LEFTOVERS removed,
+in its report, since the files have moved already (N4 of H1's review).
+The folder monitor's scanner (folder-monitor.md, FM-LIBRARY) is a scan
+nobody asked for, so it does none of this.
+
+### L-LEFTOVERS
+
+A killed conversion, tag save or Organise copy leaves a hidden scratch
+file beside the owner's files that nothing looks at again (fix-h2a1).
+In the same walk as L-SETASIDE (below the folders given, never through
+a link, never into a hidden folder), a scan somebody asked for removes
+each entry of these exact shapes, in every folder it goes into:
+
+- `.lbpart-` or `.lbsave-`, then six characters of `a` to `z` and `0`
+  to `9`, then `-` and at least one more byte (the file's name, perhaps
+  shortened as NM-SCRATCH says);
+- `.lbmove-` and six such characters, and nothing after.
+
+It is removed only when all of these hold, in this order: it is opened
+without following a link, without waiting, and is a regular file; the
+open file can be held with `flock(LOCK_EX | LOCK_NB)` (a refusal of any
+kind means somebody holds it: tag-safe-save.md, NM-SCRATCH-HOLD); its
+last change (`ctime`, not the modification time a copy is given) is more
+than 10 minutes ago (`LINUXBEE_LEFTOVER_AGE`, as L-SETASIDE); and the
+name still names the file held. It is removed while held. Nothing else
+is ever removed: not a link, not a folder, not a name of another shape.
+
+The paths removed are in `leftoversRemoved` (ascending), carried by the
+last part only. Commands that only read never do this; nor does the
+folder monitor's scanner.
 
 ### L-NAMES
 
@@ -1197,13 +1230,23 @@ linuxbeectl library --db FILE list [--category C] [--format TEMPLATE]
 
   with `put back 1 file that Organise had set aside:` and `kept 1 file
   that Organise had set aside, because a file has its name now:` for
-  one. Then, when it passed something over (L-PARTS):
+  one. Then, when it removed half-made files (L-LEFTOVERS):
+
+  ```
+  removed N half-made files linuxBee had left:
+    PATH
+  ```
+
+  with `removed 1 half-made file linuxBee had left:` for one. Then,
+  when it passed something over (L-PARTS):
   `passed over N files the library had changed meanwhile; the next
   scan looks again` (`1 file` for one). The exit status does not
   change.
 - A scan that could not be stored (L-FAILED) prints no result line. On
   standard error: `linuxbeectl: the scan was not stored: ` and the
-  database's words. Exit 3.
+  database's words. Exit 3. When it put back, kept or removed files
+  (L-SETASIDE, L-LEFTOVERS), it first prints, on standard output, the lines
+  for those as above, since the files have moved (fix-h2a1).
 - A library that opens but whose tracks cannot be read (L-READFAIL 3):
   `count`, `list` and `import` print nothing on standard output. On
   standard error: `linuxbeectl: the library could not be read: ` and

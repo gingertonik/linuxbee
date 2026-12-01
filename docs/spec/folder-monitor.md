@@ -98,7 +98,9 @@ calls.
 
 `libraryScanner(library, category, now)` is the scanner that goes with a
 library: `Library::scan(folders, options)` with new files going to
-`category` and `now()` as the time.
+`category` and `now()` as the time. It is a scan nobody asked for
+(library.md, L-WAIT: `nobodyWaits`), so it puts nothing back and removes
+nothing (L-SETASIDE, L-LEFTOVERS; fix-h2a1, N6 of H1's review).
 
 ## Not in this version
 
