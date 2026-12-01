@@ -227,7 +227,7 @@ QString schemaStepNotice(const SchemaStep &step);
 
 // L-OPEN-LEFTOVERS, L-SCHEMA (fix-h2a2d): the window's start line, the count of half-made files
 // removed first, then the step without the copy's place; empty when there is neither.
-QString startLine(const SchemaStep &step, qsizetype removed);
+QString startLine(const SchemaStep &step, qsizetype removed, qsizetype unchecked = 0);
 
 class Library : public QObject {
     Q_OBJECT
@@ -249,6 +249,9 @@ public:
     SchemaStep stepAtOpening() const; // L-SCHEMA
     // L-OPEN-LEFTOVERS (fix-h2a2c): the half-made copies a writing open removed, ascending.
     QStringList leftoversAtOpening() const;
+    // L-OPEN-LEFTOVERS (fix-h2a2f): those it could not check (any refusal but EWOULDBLOCK),
+    // left where they are; ascending.
+    QStringList leftoversUncheckedAtOpening() const;
 
     // L-SCAN
     ScanReport scan(const QStringList &folders, const ScanOptions &options);

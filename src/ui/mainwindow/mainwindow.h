@@ -27,6 +27,9 @@ public:
     // W-PANELS: puts a widget into a panel, replacing what was there (the old
     // widget is deleted). The window owns the widget from then on.
     void setPanelWidget(Panel panel, QWidget *widget);
+    // L-OPEN-LEFTOVERS (fix-h2a2f): the start line in the status bar, with `toolTip` while it
+    // is shown; nothing for an empty line.
+    void showStartLine(const QString &line, const QString &toolTip);
     QWidget *panelWidget(Panel panel) const;
 
     // W-PAGES: the middle of the window shows one page at a time.

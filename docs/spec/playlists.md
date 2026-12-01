@@ -288,7 +288,10 @@ the folders in it (a folder reached by a link is not gone into), a
 not a link, older than the age (ctime; `LINUXBEE_LEFTOVER_AGE`, 600
 seconds when not named; asked first), that can be held, and whose name
 still names the file held; removed while held (fix-h2a2c). It returns
-the paths removed, ascending. A spare written through a link beside a
+the paths removed, ascending; with `removeLeftovers(&unchecked)` it
+also gives the spares it could not check (any refusal but EWOULDBLOCK:
+they cannot be opened, or the disk gives no locks), ascending. They stay
+(fix-h2a2f). A spare written through a link beside a
 playlist outside the store is not looked for. Known and left: a
 playlist in a folder reached by a link is listed and written (Y-STORE),
 so a kill while it is written leaves its spare there; that folder is not

@@ -95,9 +95,19 @@ kill during L-SCHEMA's copy left (fix-h2a2c):
 - a `-journal` of that shape whose copy is not there, by the same
   rules for itself.
 
-Nothing else is removed, and nothing is said for what stays.
+Nothing else is removed (a name of the right length and another shape,
+`.lbcopy-AbC123-backup1`, is not one). A copy or a lone `-journal` that
+somebody holds (EWOULDBLOCK) stays and is not said. One that could not
+be checked for any other reason (it cannot be opened, or the disk gives
+no locks: ENOLCK on NFS) stays and is said, by the rule of
+fix-h2a2a: a whole library's copy left unseen on every start would pile
+up (fix-h2a2f; the review of fix-h2a2c, needs-planner 1). A held
+`-journal` beside a free old copy stays and is not said; the copy goes.
+A library in memory (`:memory:`) has no folder, and the working folder
+is not one: nothing is looked at.
 `Library::openToRead` removes nothing. `Library::leftoversAtOpening()`
-gives the paths removed, ascending. `linuxbeectl library` writes, to
+gives the paths removed, ascending; `leftoversUncheckedAtOpening()`
+those it could not check, ascending. `linuxbeectl library` writes, to
 standard error after anything else of the opening,
 
 ```
@@ -105,8 +115,18 @@ linuxbeectl: removed N half-made files linuxBee had left beside the library:
   PATH
 ```
 
-(`removed 1 half-made file` for one). The application writes the
-same after `linuxbee: `. The status bar's start line is
+(`removed 1 half-made file` for one), then, for what it could not check,
+
+```
+linuxbeectl: could not check N half-made files linuxBee had left beside the library, so they are left where they are:
+  PATH
+```
+
+(`could not check 1 half-made file linuxBee had left beside the library,
+so it is left where it is:` for one). The application writes the same
+after `linuxbee: `, and the playlists' (Y-LEFTOVERS) after it, in this
+order: removed beside the library, removed among the playlists, not
+checked beside the library, not checked among the playlists. The status bar's start line is
 `startLine()`: the count first, then the step without the copy's place,
 joined by `; ` (fix-h2a2d: the copy's full place made the line long
 enough that a data folder's long path cut the count off at 1280 px):
@@ -116,9 +136,17 @@ Removed N half-made files linuxBee had left; the library was brought up to date 
 ```
 
 (`Removed 1 half-made file` for one; either part alone, the step's then
-with a capital `The`; nothing when there is neither). The bar's tooltip
-is then the step's whole line, with the copy's place (L-SCHEMA), when a
-step ran (SH-MAIN).
+with a capital `The`; nothing when there is neither). What the two
+sweeps could not check, counted together, comes after the removed:
+`; N more were not checked (left where they are)` (`; 1 more was not
+checked (left where it is)`), or alone `N half-made files linuxBee had
+left were not checked (left where they are)` (`1 half-made file linuxBee
+had left was not checked (left where it is)`) (fix-h2a2f). The bar's
+tooltip is then the step's whole line, with the copy's place (L-SCHEMA),
+when a step ran. `MainWindow::showStartLine` shows the line and its
+tooltip; the tooltip goes when any other line takes the bar, the empty
+one of `clearMessage()` included (fix-h2a2f; the review of fix-h2a2d,
+item 3). Nothing to say: nothing is shown (SH-MAIN).
 
 ### L-READ
 

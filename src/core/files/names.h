@@ -97,4 +97,15 @@ private:
 // other answer, so a file somebody holds, a link, a folder and a young file all stay.
 bool removeIfFree(const QString &path, qint64 olderThanNs = -1);
 
+// L-OPEN-LEFTOVERS, Y-LEFTOVERS (fix-h2a2f): what a sweep made of one half-made file. `Removed`: it
+// was removed, held. `Left`: it stays and is not said (somebody holds it, EWOULDBLOCK; or it is a
+// link, not regular, too young, gone, or not the file held). `NotChecked`: it is an old regular
+// file that stays because it could not be checked for any other reason (it cannot be opened, or
+// the disk gives no locks), which is said.
+enum class Freed { Removed, Left, NotChecked };
+
+// As removeIfFree, but says which way a file that stays stays. The age, when asked, is asked first
+// of the entry itself (lstat, no link followed).
+Freed sweepIfFree(const QString &path, qint64 olderThanNs = -1);
+
 }
