@@ -437,14 +437,26 @@ told that a file was replaced.
   it had at the target; the trash adds a number if that name is taken
   there), and its trash record names the target path as the place it came
   from, so that restoring it puts it back where it was. No name the
-  organiser used while putting it aside shows in either. Only its `Path` line is changed, and the
-  waiting folder is taken out of it wherever it is, at the start (a
-  trash at the top of a disk writes the path from there) or inside. The
+  organiser used while putting it aside shows in either. Only its `Path` line is changed, and
+  only the waiting folder that holds the file is taken out of it: the
+  last folder before the name, at the start (a trash at the top of a
+  disk writes the path from there) or inside. A folder of the same name
+  higher up is the target's own and stays (H2b's review, note 1;
+  fix-h2a2b). The
   new record is written beside the old under a name no trash tool reads,
   checked, forced to the disk and renamed over it, so that a kill or a
   full disk leaves the old record and never an empty one (fix-h2b). `replacedNow` is
   its path in the trash.
 - Deleted, `replacedNow` is empty.
+- **O-RECORD** (fix-h2a2b): the rewrite's spare, `.lbrec-` and six
+  letters or digits in the trash's `info`, is held from its making until
+  it is renamed over the record (tag-safe-save.md, NM-SCRATCH-HOLD;
+  swept by delete-files.md, FD-TIDY-SPARE). After the rename `info` is
+  flushed to the disk (H2b's review, note 5), so a power cut does not
+  bring back the old record. A record with no `Path` line, or whose
+  `Path` has no waiting folder just before the name, is left as it is,
+  and `message` is `replaced; the trash record does not name the target
+  folder` (note 6a), as for any rewrite that fails.
 - A name too long for the trash, more than 245 bytes (delete-files.md, FD-NAMES), is not sent:
   the old file stays where it waits, `replacedNow` is that path, and `message` is `replaced; the
   old file is still at PATH: the name is too long for the trash: N bytes, and the trash takes

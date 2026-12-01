@@ -147,8 +147,9 @@ alike are left alone.
 
 Every file linuxBee makes beside the owner's files while it writes
 (this copy, `.lbsave-`; the converter's part file, `.lbpart-`;
-Organise's spare copy, `.lbmove-`; and the file Organise sets aside,
-organise.md, O-REPLACED) is held with `flock` (`LOCK_EX`) by the
+Organise's spare copy, `.lbmove-`; the file Organise sets aside,
+organise.md, O-REPLACED; and a record rewrite's spare, `.lbrec-`,
+organise.md, O-RECORD, fix-h2a2b) is held with `flock` (`LOCK_EX`) by the
 writer, from when it is made until it is renamed or removed (fix-h2a1).
 A cleaner never removes a file somebody holds: it opens the file
 without following a link, and when `flock(LOCK_EX | LOCK_NB)` is

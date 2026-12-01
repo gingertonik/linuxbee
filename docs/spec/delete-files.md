@@ -238,6 +238,35 @@ gone into through a link. Only regular files in `info` whose names end
 `.trashinfo` (and are more than that) are records; nothing else there is
 judged. A send of nothing (no regular file given) tidies nothing.
 
+### FD-TIDY-ROOT: which trash at a disk's top is tidied
+
+The tidy goes into a trash at the top of a disk only where the
+freedesktop trash spec lets a program use it (H2b's review, note 3; the
+orchestrator's probes of 12-01 00:09). Each step is opened from the one
+before, never following a link:
+
+- `$top/.Trash` must be a folder, not a link, with the sticky bit; then
+  `$top/.Trash/$uid` must be a folder, not a link, owned by the user.
+- `$top/.Trash-$uid` must be a folder, not a link, owned by the user.
+
+A trash that fails is not tidied at all, and nothing in it or in the
+folder a link leads to is touched or said. The data folder's own trash
+is opened as before.
+
+### FD-TIDY-SPARE: the half-made records linuxBee left
+
+A record rewrite (organise.md, O-RECORD) writes its spare in `info`
+under `.lbrec-` and six letters or digits, held while it is written
+(tag-safe-save.md, NM-SCRATCH-HOLD). A kill leaves it there. The tidy
+removes such a file in the `info` of a trash it tidies, and nowhere
+else (not in `files`), when all of these hold: the name is exactly that
+shape; it is a regular file, not a link; its last change (ctime) is
+older than the age (`LINUXBEE_LEFTOVER_AGE`), asked before anything
+else; the lock is not refused (a refusal or any failure: it stays, and
+is not said, since it holds a copy of a record and never a file); and
+the name still names the file held. It is removed while held. Each one
+removed is said (fix-h2a2b).
+
 What was done and found is said once, after the outcomes: on the CLI
 (FD-CLI) as
 
@@ -247,11 +276,14 @@ N files in the trash have no record:
   PATH
 N files in the trash have an empty record:
   PATH
+removed N half-made trash records linuxBee had left:
+  PATH
 ```
 
 (`removed 1 trash record with no file`, `1 file in the trash has no
-record:`, `1 file in the trash has an empty record:` for one; a part
-with nothing in it is not said). The exit status does not change. The
+record:`, `1 file in the trash has an empty record:`, `removed 1
+half-made trash record linuxBee had left:` for one; a part with
+nothing in it is not said). The exit status does not change. The
 window says it in the Delete Files line (library-shell.md, SH-DELETE).
 
 ## FD-CLI

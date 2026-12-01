@@ -5,7 +5,6 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QSet>
-#include <QTemporaryFile>
 
 #include <cstdio>
 
@@ -49,7 +48,7 @@ QString skipMessage(PlannedMove::Status status, const QStringList &missingFields
 
 // A folder beside the target that no folder has yet, where the file being
 // replaced waits while the newcomer goes in. It is named so that nothing shows
-// it to the user: see recordTargetPath.
+// it to the user: see organise::rewriteRecordPath.
 QString waitingFolder(const QString &target)
 {
     const QFileInfo info(target);
@@ -60,48 +59,6 @@ QString waitingFolder(const QString &target)
             return candidate;
     }
     return { };
-}
-
-// O-REPLACED: the trash record of a file sent from the waiting folder names
-// that folder as the place it came from. Rewrites its Path to the target's
-// folder, which is the waiting folder without its name. The new text goes under a short spare
-// name in `info` (it does not end in .trashinfo, so no trash tool reads it), is written, checked,
-// flushed and fsync'd, and then renamed over the record: a kill or a full disk leaves the old
-// record, never an empty one. Not QSaveFile: its spare is the record's own name and an ending,
-// and a record of a 245-byte name is 255 bytes already. False, with the old record standing and
-// the spare removed, when anything fails.
-bool recordTargetPath(const QString &inTrash, const QString &waitingName)
-{
-    const QFileInfo trashed(inTrash);
-    const QString infoFolder = trashed.dir().filePath(QStringLiteral("../info"));
-    const QString record = infoFolder + QStringLiteral("/%1.trashinfo").arg(trashed.fileName());
-    QFile file(record);
-    if (!file.open(QIODevice::ReadOnly))
-        return false;
-    const QByteArray text = file.readAll();
-    const bool readWhole = file.error() == QFileDevice::NoError;
-    file.close();
-    if (!readWhole)
-        return false;
-    const QByteArray changed = organise::recordWithTargetPath(text, waitingName.toUtf8());
-    if (changed == text)
-        return true;
-    QTemporaryFile spare(infoFolder + QStringLiteral("/.lbrec-XXXXXX"));
-    if (!spare.open())
-        return false;
-    // The record's own permissions, not the spare's 0600.
-    spare.setPermissions(QFile::permissions(record));
-    if (spare.write(changed) != changed.size() || !spare.flush() || ::fsync(spare.handle()) != 0)
-        return false; // the spare is removed with the object
-    const QString spareName = spare.fileName();
-    spare.close();
-    spare.setAutoRemove(false);
-    if (::rename(QFile::encodeName(spareName).constData(), QFile::encodeName(record).constData())
-        != 0) {
-        QFile::remove(spareName); // the spare this call made
-        return false;
-    }
-    return true;
 }
 
 using FileId = std::pair<quint64, quint64>;
@@ -242,7 +199,7 @@ MoveOutcome carryOut(const PlannedMove &move, const OrganiseOptions &options,
             } else if (sendToTrash(aside, &inTrash)) {
                 outcome.replacedNow = inTrash;
                 QDir().rmdir(waiting);
-                if (!recordTargetPath(inTrash, QFileInfo(waiting).fileName())) {
+                if (!organise::rewriteRecordPath(inTrash, QFileInfo(waiting).fileName())) {
                     outcome.message = QStringLiteral(
                         "replaced; the trash record does not name the target folder");
                 }
