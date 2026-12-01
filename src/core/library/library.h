@@ -93,6 +93,10 @@ struct ScanReport {
     // L-LEFTOVERS: the paths of the half-made scratch files (`.lbpart-`, `.lbsave-`, `.lbmove-`)
     // the scan removed, ascending.
     QStringList leftoversRemoved;
+    // L-SETASIDE, L-LEFTOVERS (fix-h2a2a): waiting files and half-made files the scan could not
+    // check (they cannot be opened, or the disk gives no locks), left where they are; ascending.
+    QStringList setAsideUnchecked;
+    QStringList leftoversUnchecked;
 };
 
 // L-SCAN: the reader's number. Raised by one whenever what the reader makes of a file changes

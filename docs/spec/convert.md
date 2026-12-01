@@ -532,7 +532,10 @@ nobody holds the part file. In that gap the sweep cannot take the part file
 change is fresh and the age check alone keeps it. A second conversion
 of the same destination, started in the same moments, could take it;
 the cost is that run failing, never the owner's file (orchestrator,
-12-01 00:22).
+12-01 00:22). Before the tags are carried the converter lets go of the
+lock but keeps the part file open, not locked (fix-h2a2a). When carrying
+the tags fails, the part file is removed only while the name still names
+that file, as on every other failure; another file at the name is left.
 
 Whatever the outcome, no part file is left behind (but for the second name of C-PLACE
 that could not be taken away), and on any outcome other

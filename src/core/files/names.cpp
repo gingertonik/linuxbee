@@ -226,4 +226,18 @@ bool removeIfFree(const QString &path, qint64 olderThanNs)
     return ::unlink(QFile::encodeName(path).constData()) == 0;
 }
 
+// NM-SCRATCH-IO: the real calls (fix-h2a2a; written with the red, kept).
+ScratchIo::ScratchIo()
+    : open([](const char *path, int flags, mode_t mode) { return ::open(path, flags, mode); })
+    , flock([](int fd, int operation) { return ::flock(fd, operation); })
+    , unlink([](const char *path) { return ::unlink(path); })
+{
+}
+
+ScratchIo &scratchIo()
+{
+    static ScratchIo calls;
+    return calls;
+}
+
 }

@@ -375,6 +375,13 @@ before the refusal's words.
 had left` for more), before the refusal's words. A refused scan says
 both of these too, since the files have moved already.
 
+**Files it could not check** (fix-h2a2a; library.md, L-SETASIDE,
+L-LEFTOVERS): then `; could not check WAITING-PATH, which Organise had
+set aside` (`; could not check N files Organise had set aside` for
+more), then `; could not check 1 half-made file linuxBee had left`
+(`; could not check N half-made files linuxBee had left`), before the
+refusal's words.
+
 **A scan the library refused.** When the scan's own report says it was
 refused (its report's `refused` is not empty; fix-75d: not any `failed`
 heard while it ran, which may be a play or a command), the scan's line is followed by

@@ -471,7 +471,13 @@ told that a file was replaced.
   It never falls back to a copy, nor to a rename that could replace.
   The put-back after a failed transfer is the same move. There is no
   set-aside to another disk; one added later must hold the new file
-  before the old is taken away.
+  before the old is taken away. `OrganiseOptions::io`, when set, gives
+  the set-aside and the put-back their calls (for tests only, as O-IO).
+- **The hold is advisory** (fix-h2a2a, the review of fix-h2a1 5d): a
+  program that writes to the replaced file without asking for the lock
+  is not stopped. With Trash chosen what it writes afterwards is in the
+  trash with the file; with Delete chosen it is lost with the file, as
+  before fix-h2a1.
 - If the organiser is killed while the old file waits, a scan puts it back (library.md, L-SETASIDE)
   under its name when nothing has taken it, or keeps it and names both
   files. It is never removed.

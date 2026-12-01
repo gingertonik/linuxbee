@@ -593,7 +593,11 @@ no line to say it on), before it looks at any file:
    that leads nowhere included, it stays where it is and is kept. A file
    somebody holds (Organise, until it has trashed or put back what it set
    aside; tag-safe-save.md, NM-SCRATCH-HOLD) is left where it is, whatever
-   its age, and not said (fix-h2a1; N2 of H1's review).
+   its age, and not said (fix-h2a1; N2 of H1's review). One the scan
+   could not check (it cannot be opened, or the disk gives no locks:
+   tag-safe-save.md, NM-SCRATCH-HOLD) is left where it is and is in
+   `setAsideUnchecked` (the waiting paths, ascending), said by every scan
+   until it can be checked: it may be the only copy (fix-h2a2a).
 3. A waiting folder left empty is taken away; one that is not empty
    stays.
 
@@ -628,6 +632,10 @@ last change (`ctime`, not the modification time a copy is given) is more
 than 10 minutes ago (`LINUXBEE_LEFTOVER_AGE`, as L-SETASIDE); and the
 name still names the file held. It is removed while held. Nothing else
 is ever removed: not a link, not a folder, not a name of another shape.
+A young one is passed over before anything is asked of it, and not said.
+An old one the scan could not check (it cannot be opened, or the disk
+gives no locks) is left and is in `leftoversUnchecked` (ascending), said
+by every scan (fix-h2a2a).
 
 The paths removed are in `leftoversRemoved` (ascending), carried by the
 last part only. Commands that only read never do this; nor does the
@@ -1238,7 +1246,19 @@ linuxbeectl library --db FILE list [--category C] [--format TEMPLATE]
   ```
 
   with `removed 1 half-made file linuxBee had left:` for one. Then,
-  when it passed something over (L-PARTS):
+  when it could not check files (fix-h2a2a):
+
+  ```
+  could not check N files that Organise had set aside, so they are left where they are:
+    WAITING-PATH (beside PATH)
+  could not check N half-made files linuxBee had left, so they are left where they are:
+    PATH
+  ```
+
+  with `could not check 1 file that Organise had set aside, so it is
+  left where it is:` and `could not check 1 half-made file linuxBee had
+  left, so it is left where it is:` for one. A refused storing prints
+  these too. Then, when it passed something over (L-PARTS):
   `passed over N files the library had changed meanwhile; the next
   scan looks again` (`1 file` for one). The exit status does not
   change.

@@ -1,6 +1,8 @@
 #pragma once
 #include <QString>
 
+#include <functional>
+
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -23,6 +25,16 @@ NotUtf8 notUtf8Where(const QString &path);
 
 // The words for TheFile and AFolder (an empty string for No).
 QString notUtf8Words(NotUtf8 where);
+
+// NM-SCRATCH-IO (tag-safe-save.md): the calls ScratchHold and removeIfFree make, process-wide. For
+// tests only; nothing decides by it. A test that changes a member puts the default back afterwards.
+struct ScratchIo {
+    std::function<int(const char *path, int flags, mode_t mode)> open;
+    std::function<int(int fd, int operation)> flock;
+    std::function<int(const char *path)> unlink;
+    ScratchIo(); // the real calls
+};
+ScratchIo &scratchIo();
 
 // NM-SCRATCH-HOLD: a file held with flock(2), exclusive, for as long as the object has it. The
 // hold belongs to the open file description, so closing it (release, or the end of the object)

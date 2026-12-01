@@ -161,6 +161,30 @@ same moments, can hit it; the cost is that run failing, never the
 owner's file. Closing it needs a file made with no name (`O_TMPFILE`),
 which some disks lack.
 
+Known and left, too (the review of fix-h2a1, 5a): a cleaner checks
+that the name still names the file it holds, and then removes the
+name. Linux removes a file by name only, so a file another program
+renames onto that name in the time between (measured 0.1 to 7
+microseconds) is removed in its place. Only a program that renames a
+file onto linuxBee's random hidden scratch name can do that; linuxBee
+itself never does (every scratch name is made new).
+
+A cleaner tells three answers apart. **Held** (the lock is refused as
+held, `EWOULDBLOCK`): somebody is at work; the file stays and nothing is
+said. **Could not check**: the file cannot be opened (`EACCES`, mode
+000), or the lock fails for any other reason (`ENOLCK`, or `EBADF`, which
+NFS gives for an exclusive lock on a file opened to read): the file
+stays, and where a cleaner reports (library.md, L-SETASIDE,
+L-LEFTOVERS) it is said. **Free**: the cleaner's own rule decides
+(fix-h2a2a).
+
+### NM-SCRATCH-IO: the seam
+
+`ScratchHold` and `removeIfFree` make their `open`, `flock` and `unlink`
+calls through the process-wide `scratchIo()` (`files/names.h`), whose
+default is the real calls. It is for tests only: nothing decides by it,
+and a test that changes a member puts the default back afterwards.
+
 ## WS-KEEP
 
 The new version has the original's permission bits and extended
@@ -285,6 +309,12 @@ Every other command that saves tags gives the line where it gives its
 reason for a failure.
 
 ## Not in this version
+
+- A read-write open on NFS, which would get an exclusive lock where a
+  read-only open gets `EBADF`, so that a set-aside there could be put
+  back: not taken (orchestrator, 12-01 01:30). It would open the owner's
+  files for writing, and Organise's hold and the sweep would have to
+  change together. Such files are said instead (L-SETASIDE).
 
 - (Done in fix-h2a1: a scan somebody asks for removes them, library.md,
   L-LEFTOVERS.) Clearing up leftovers of files that are never saved again (a scan
