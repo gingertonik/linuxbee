@@ -251,7 +251,9 @@ The rules, in the owner's real trash:
   touched (FD-TAKEN still keeps its name while we send).
 - A record with no file is removed only when its last change is more
   than 10 minutes old: the freedesktop trash writes the record first,
-  so a younger one may be another program's, mid-trash.
+  so a younger one may be another program's, mid-trash. A record with
+  another name too (its link count is above 1) is not removed, since
+  that name would go; it is not said (2g).
   `LINUXBEE_LEFTOVER_AGE` names another age in seconds, for the tests.
 
 Only the trash's own `files` and `info` are looked in, and neither is
@@ -294,7 +296,9 @@ shape; it is a regular file, not a link; its last change (ctime) is
 older than the age (`LINUXBEE_LEFTOVER_AGE`), looked at before the lock is asked for
 (the file is opened, not following a link, to look); the lock is not refused (a refusal or any failure: it stays, and
 is not said, since it holds a copy of a record and never a file); and
-the name still names the file held. It is removed while held. Each one
+the name still names the file held; and the file held has no other
+name (its link count is 1: 2g, a spare with a second name stays and is
+not said). It is removed while held. Each one
 removed is said (fix-h2a2b).
 
 What was done and found is said once, after the outcomes: on the CLI
