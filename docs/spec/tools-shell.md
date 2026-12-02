@@ -149,6 +149,11 @@ The undo keeps removed pictures in files (tag-undo.md). Where:
   six characters, open to the user alone (mode 0700). It holds
   `lock`, a `QLockFile` the shell holds for as long as it lives, and
   `pictures`, the folder the `TagUndo` is given.
+- Once the run folder is made, the root is forced to the disk
+  (`fsync`, through `undoIo().fsync`), so the run folder's name is
+  there before a cover is kept in it. A root that cannot be forced is
+  a run folder that cannot be made: it is removed, and the shell has
+  none (the review of fix-undo-a5b, item 2).
 - When the shell goes, the lock is let go and the run folder is
   removed with what is in it.
 
