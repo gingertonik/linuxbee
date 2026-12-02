@@ -361,6 +361,28 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
                 = tags::readStorageEntries(path, keys))
                 kept.entries = *entries;
         }
+        // UN-RAW 1: a field is kept by entries whole, or by values. When any key of a field (with
+        // its pair's), or an `other` key, is missing from the entries, it could not be kept by
+        // name, so every key of that group is kept by values alone.
+        const auto keepWholeOrNot = [&](const QStringList &group) {
+            bool whole = true;
+            for (const QString &key : group)
+                whole = whole && kept.entries.contains(key);
+            if (whole)
+                return;
+            for (const QString &key : group)
+                kept.entries.remove(key);
+        };
+        for (auto it = changes.fields.cbegin(); it != changes.fields.cend(); ++it) {
+            QStringList group;
+            for (const QString &field : fieldsWithPartner(it.key()))
+                group.append(tags::readKeys(field, family));
+            if (it.key() == QLatin1String("Rating") && family != tags::KeyFamily::Id3v2)
+                group.append(QStringLiteral("RATING"));
+            keepWholeOrNot(group);
+        }
+        for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it)
+            keepWholeOrNot({ it.key().toUpper() });
     }
     // UN-RATING: the frames themselves, not the stars they read as.
     if (changes.fields.contains(QStringLiteral("Rating")) || changes.ratingFrames)
