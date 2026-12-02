@@ -16,9 +16,10 @@
 #include <unistd.h>
 
 #include "tags/catalogue.h"
+#include "tags/storageentries.h"
 
 // Contract: docs/spec/tag-undo.md (UN-RECORD, UN-PUTBACK, UN-STEP, UN-SAME, UN-MOVED,
-// UN-RATING).
+// UN-RATING, UN-RAW).
 namespace linuxbee {
 
 namespace {
@@ -73,6 +74,12 @@ struct KeptFile {
     std::optional<QList<KeptPicture>> pictures;
     // UN-RATING: every POPM frame as it was, when the change named Rating on an ID3v2 file.
     std::optional<QList<RatingFrame>> ratingFrames;
+    // UN-RAW: for each key that could be kept by name, the entries of the file that read into it,
+    // as the file had them before the first write that named the key.
+    tags::StorageEntries entries;
+    // Every key a write asked for entries of, kept or not: a later write of the step keeps nothing
+    // for them, whatever the file holds by then.
+    QSet<QString> asked;
 };
 
 struct Step {
@@ -331,6 +338,30 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
             }
         }
     }
+    // UN-RAW: the entries that read into each key the change names (those of a field's keys, and of
+    // its pair), as the file has them, by their names. A key whose entries cannot be kept by name,
+    // or a file this does not cover, is kept by values alone, as before.
+    {
+        QStringList keys;
+        for (auto it = changes.fields.cbegin(); it != changes.fields.cend(); ++it) {
+            for (const QString &field : fieldsWithPartner(it.key()))
+                keys.append(tags::readKeys(field, family));
+            // A rating outside ID3v2 is the text of a RATING entry (UN-RATING keeps ID3v2's
+            // frames).
+            if (it.key() == QLatin1String("Rating") && family != tags::KeyFamily::Id3v2)
+                keys.append(QStringLiteral("RATING"));
+        }
+        for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it)
+            keys.append(it.key().toUpper());
+        keys.removeDuplicates();
+        for (const QString &key : std::as_const(keys))
+            kept.asked.insert(key);
+        if (!keys.isEmpty()) {
+            if (const std::optional<tags::StorageEntries> entries
+                = tags::readStorageEntries(path, keys))
+                kept.entries = *entries;
+        }
+    }
     // UN-RATING: the frames themselves, not the stars they read as.
     if (changes.fields.contains(QStringLiteral("Rating")) || changes.ratingFrames)
         kept.ratingFrames = readRatingFrames(path);
@@ -390,6 +421,12 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
             there->pictures = kept.pictures;
         if (kept.ratingFrames && !there->ratingFrames)
             there->ratingFrames = kept.ratingFrames;
+        // UN-RAW: a key is kept by the first write that asks for it, kept or not.
+        for (auto it = kept.entries.cbegin(); it != kept.entries.cend(); ++it) {
+            if (!there->asked.contains(it.key()))
+                there->entries.insert(it.key(), it.value());
+        }
+        there->asked.unite(kept.asked);
         there->identity = kept.identity; // as the last write left it
         d->sweep();
         return result;
@@ -459,6 +496,7 @@ TagUndo::Outcome TagUndo::undo(const Writer &writer)
         change.fields = file.fields;
         change.other = file.other;
         change.ratingFrames = file.ratingFrames;
+        change.entries = file.entries; // UN-RAW
         change.putBack = true; // UN-PUTBACK
         bool ready = true;
         if (file.pictures) {
