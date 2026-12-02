@@ -6,6 +6,8 @@ settings and the library file may still change.
 
 ## Unreleased
 
+- **A file name that is not valid UTF-8 is now said by its bytes, and the sweeps of leftover files no longer remove a file that has a second name.** Where linuxBee says such a path (the scan's lists, the lists at the start, the trash tidy's), each byte that is not part of a valid letter is written `\x` and two capital hex digits, so `caf\xE9.mp3` and `caf\xE8.mp3` are two lines, not the same line twice, and the lists are in the order of the texts said. The sweeps now find, hold and remove half-made files by the bytes of their names: a spare in a playlist folder whose name is not valid UTF-8 is no longer passed over without a word. A half-made file, a playlist spare or a library copy that has another name too (a hard link) is no longer removed, since that name would go; it stays and is said as not checked. When the scan puts a set-aside file back through a second name, that name counts only while it is the same file, and a refused take-back says `; it is at its own name as well`.
+
 ## 0.8.1 (2026-12-02)
 
 - **Before the first start of 0.8.1, copy `~/.local/share/linuxbee` somewhere safe.** The library file gets a new layout at the first start (it keeps a deleted track's row for thirty days), and **linuxBee 0.8.0 and older cannot open it afterwards.** linuxBee also keeps the file as it was, beside it, as `library.db.schema-2`, and never removes that copy; if it cannot make the copy (no room), the library is not changed and does not open, and says why.

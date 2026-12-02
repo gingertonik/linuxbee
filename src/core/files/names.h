@@ -121,6 +121,12 @@ enum class Freed { Removed, Left, NotChecked, NotRemoved };
 // notRemovedWords of the refusal.
 Freed sweepIfFree(const QString &path, qint64 olderThanNs = -1, QString *why = nullptr);
 
+// 2g: the same for a path given as its bytes (the file is looked at, held and removed by them, so a
+// name that is not valid UTF-8 is swept as any other). A file whose link count, read from the file
+// held, is above 1 has another name too: it is not removed, and is `NotChecked`. `sweepIfFree`
+// calls this with the path's bytes.
+Freed sweepIfFreeBytes(const QByteArray &path, qint64 olderThanNs = -1, QString *why = nullptr);
+
 // L-OPEN-LEFTOVERS (fix-u2b): the reason's words for a refused removal, as L-SETASIDE has them:
 // `the folder could not be written` for EACCES and EPERM, `the disk is read-only` for EROFS,
 // otherwise the system's own.
