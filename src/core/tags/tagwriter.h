@@ -27,6 +27,21 @@ struct RatingFrame {
     }
 };
 
+// UN-RAW, W-PUTBACK-ENTRIES: one entry of a file as it is stored. `name` is the entry's name as
+// the format has it: an ID3v2 frame's ID, with `TXXX:` and its description, or `COMM:` or `USLT:`
+// and its language, a colon and its description; an MPEG-4 item's name (an atom, or
+// `----:mean:name`); a Vorbis field's name; an APEv2 item's key in its own letters. `values` are
+// its text values in order (a Vorbis entry has one value).
+struct StorageEntry {
+    QString name;
+    QStringList values;
+
+    bool operator==(const StorageEntry &other) const
+    {
+        return name == other.name && values == other.values;
+    }
+};
+
 struct TagChanges {
     // Catalogue field name -> its new values. An empty list removes the
     // field. A field that is not named here is left exactly as it is.
@@ -42,11 +57,16 @@ struct TagChanges {
     // UN-PUTBACK (tag-undo.md): set only by TagUndo::undo. Such a change may give a key a field is
     // read from, or a key outside printable ASCII, its values back (W-INVALID).
     bool putBack = false;
+    // W-PUTBACK-ENTRIES, only with putBack: for a key (upper-case, as the reader names it) the
+    // entries of the file that read into it, by name. For such a key the writer takes out every
+    // entry that reads into it (but an MPEG-4 raw item) and writes these in place of the key's
+    // values; an empty list takes them all out. A key with no row here is written by its values.
+    QMap<QString, QList<StorageEntry>> entries;
 
     bool isEmpty() const
     {
         return fields.isEmpty() && other.isEmpty() && !pictures.has_value()
-            && !ratingFrames.has_value();
+            && !ratingFrames.has_value() && entries.isEmpty();
     }
 };
 

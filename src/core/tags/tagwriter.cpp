@@ -48,13 +48,17 @@
 #include "catalogue.h"
 #include "changes.h"
 #include "mp4raw.h"
+#include "storageentries_p.h"
 #include "tagreader.h"
 
 namespace linuxbee {
 
 namespace {
 
+using tags::FrameProperties;
 using tags::KeyFamily;
+using tags::listOfPeopleFor;
+using tags::rewriteListOfPeople;
 
 // W-TABLE: the family decides the keys. MP3 and WAV carry ID3v2; FLAC, Ogg, Opus
 // and Speex carry Vorbis comments; MPEG-4 and WavPack carry atoms and APEv2 items.
@@ -315,16 +319,6 @@ template <class Target> bool writePictures(Target *target, const QList<Picture> 
     return target->setComplexProperties(TagLib::String("PICTURE"), list);
 }
 
-// W-ONLY: Frame::asProperties is protected in the tag library. Naming it through a derived
-// struct lets a pointer to member reach it on any frame, and the call still goes to the
-// frame's own override: these are the keys the tag library reads that frame as.
-struct FrameProperties : TagLib::ID3v2::Frame {
-    static TagLib::PropertyMap of(const TagLib::ID3v2::Frame *frame)
-    {
-        return (frame->*(&FrameProperties::asProperties))();
-    }
-};
-
 TagLib::StringList valuesOf(const TagLib::PropertyMap &map, const TagLib::String &key)
 {
     const auto found = map.find(key);
@@ -345,72 +339,6 @@ TagLib::StringList namedKeys(const TagLib::PropertyMap &was, const TagLib::Prope
     for (const auto &entry : now)
         consider(entry.first);
     return named;
-}
-
-// The tag library's String has an upper() and no lower(). Roles are written in small letters,
-// as the files that are read hold them.
-TagLib::String lowerOf(const TagLib::String &text)
-{
-    return tagString(QString::fromStdString(text.to8Bit(true)).toLower());
-}
-
-// W-ONLY, lists of people: TIPL holds the keys of involvedPeopleMap(), TMCL the keys that begin
-// PERFORMER:, each as a pair of a role and a name. False for any other key.
-bool listOfPeopleFor(const TagLib::String &key, TagLib::ByteVector &frameId, TagLib::String &role)
-{
-    const auto &people = TagLib::ID3v2::TextIdentificationFrame::involvedPeopleMap();
-    const auto found = people.find(key);
-    if (found != people.end()) {
-        frameId = TagLib::ByteVector("TIPL");
-        role = lowerOf(found->second);
-        return true;
-    }
-    if (key.startsWith(TagLib::String("PERFORMER:"))) {
-        frameId = TagLib::ByteVector("TMCL");
-        role = lowerOf(key.substr(10));
-        return true;
-    }
-    return false;
-}
-
-// W-ONLY, lists of people: the pairs of the named role (compared ignoring case) are taken out
-// of the list's frame and the new ones appended; every other pair stays, in its order. A list
-// left with no pair is removed, and a missing list is made.
-void rewriteListOfPeople(TagLib::ID3v2::Tag *tag, const TagLib::ByteVector &frameId,
-    const TagLib::String &role, const TagLib::StringList &values)
-{
-    TagLib::ID3v2::TextIdentificationFrame *frame = nullptr;
-    const TagLib::ID3v2::FrameList held = tag->frameList(frameId);
-    if (!held.isEmpty())
-        frame = dynamic_cast<TagLib::ID3v2::TextIdentificationFrame *>(held.front());
-
-    TagLib::StringList kept;
-    if (frame) {
-        const TagLib::StringList fields = frame->fieldList();
-        for (unsigned int i = 0; i < fields.size(); i += 2) {
-            // An odd last text has no name beside it: it is nobody's pair, and stays.
-            if (i + 1 < fields.size() && fields[i].upper() == role.upper())
-                continue;
-            kept.append(fields[i]);
-            if (i + 1 < fields.size())
-                kept.append(fields[i + 1]);
-        }
-    }
-    for (const TagLib::String &value : values) {
-        kept.append(role);
-        kept.append(value);
-    }
-
-    if (kept.isEmpty()) {
-        if (frame)
-            tag->removeFrame(frame, true);
-        return;
-    }
-    if (!frame) {
-        frame = new TagLib::ID3v2::TextIdentificationFrame(frameId, TagLib::String::UTF8);
-        tag->addFrame(frame);
-    }
-    frame->setText(kept);
 }
 
 enum class TextKind { Other, Comment, Lyrics };
@@ -529,8 +457,10 @@ void writeNamedKey(
 // write anew, only the frames of the keys the change names are rewritten. `was` is the map as
 // it was read, `now` the map the change makes. The ID3v1 tag, which the library's
 // setProperties used to set in the same call, is set from `now` (W-ID3V1).
+//
+// W-PUTBACK-ENTRIES: a key in `byName` is not written here; its entries are put by name after.
 void saveId3Properties(TagLib::File *file, TagLib::ID3v2::Tag *tag, const TagLib::PropertyMap &was,
-    const TagLib::PropertyMap &now)
+    const TagLib::PropertyMap &now, const QSet<QString> &byName)
 {
     TagLib::StringList named = namedKeys(was, now);
 
@@ -551,8 +481,10 @@ void saveId3Properties(TagLib::File *file, TagLib::ID3v2::Tag *tag, const TagLib
         }
     }
 
-    for (const TagLib::String &key : named)
-        writeNamedKey(tag, key, valuesOf(now, key));
+    for (const TagLib::String &key : named) {
+        if (!byName.contains(QString::fromUtf8(key.toCString(true)).toUpper()))
+            writeNamedKey(tag, key, valuesOf(now, key));
+    }
 
     if (mpeg)
         mpeg->ID3v1Tag(true)->setProperties(now);
@@ -581,6 +513,7 @@ TagLib::String itemNameString(const TagLib::ByteVector &name)
 // they are. W-RAW: an item that is not text is not shown, so it is no key's item.
 struct Mp4KeyPlan {
     bool skip = false; // the factory made no item: nothing is changed
+    bool failed = false; // W-FREEFORM-ANY: not even a freeform item can hold the key
     std::vector<TagLib::String> mine; // the items taken out
     TagLib::String name; // the item written (empty when the values are)
     TagLib::MP4::Item item;
@@ -596,8 +529,25 @@ Mp4KeyPlan planMp4Key(
     if (!values.isEmpty()) {
         made = factory->itemFromProperty(key, values);
         if (made.first.isEmpty() || !made.second.isValid()) {
-            plan.skip = true;
-            return plan;
+            const QString text = QString::fromUtf8(key.toCString(true));
+            if (tags::isCatalogueKey(text.toUpper())) {
+                plan.skip = true;
+                return plan;
+            }
+            // W-FREEFORM-ANY: a key the tag library has no item for is a freeform item of Apple's
+            // name space, as UTF-8 text. A name with a colon in it, or with a control character, or
+            // an empty one, cannot be one: the save fails, and says so.
+            bool usable = !text.isEmpty();
+            for (const QChar c : text)
+                usable = usable && c.unicode() >= 0x20 && c != QLatin1Char(':');
+            if (!usable) {
+                plan.failed = true;
+                return plan;
+            }
+            made.first = tagString(QStringLiteral("----:com.apple.iTunes:") + text)
+                             .data(TagLib::String::UTF8);
+            made.second = TagLib::MP4::Item(values);
+            made.second.setAtomDataType(TagLib::MP4::TypeUTF8);
         }
     }
 
@@ -639,16 +589,18 @@ void writeNamedMp4Key(
 // W-RAW: the names of the raw items (not text, not shown) that the change would replace, because
 // the item it writes has the exact name of one: the tag library holds one item per name. The
 // name is the part after the name space, in the file's letters. Nothing is written here.
-QStringList hiddenNamesReplaced(
-    TagLib::MP4::Tag *tag, const TagLib::PropertyMap &was, const TagLib::PropertyMap &now)
+QStringList hiddenNamesReplaced(TagLib::MP4::Tag *tag, const TagLib::PropertyMap &was,
+    const TagLib::PropertyMap &now, const QSet<QString> &byName)
 {
     QStringList out;
     for (const TagLib::String &key : namedKeys(was, now)) {
+        if (byName.contains(QString::fromUtf8(key.toCString(true)).toUpper()))
+            continue; // W-PUTBACK-ENTRIES: its entries are put by name, over no raw item
         const TagLib::StringList values = valuesOf(now, key);
         if (values.isEmpty())
             continue; // taking a key out leaves the raw item
         const Mp4KeyPlan plan = planMp4Key(tag, key, values);
-        if (plan.skip)
+        if (plan.skip || plan.failed)
             continue;
         const auto &items = tag->itemMap();
         const auto found = items.find(plan.name);
@@ -665,11 +617,23 @@ QStringList hiddenNamesReplaced(
 
 // W-ONLY, for an MPEG-4 file: instead of handing the tag library the whole map to write anew,
 // only the items of the keys the change names are rewritten.
-void saveMp4Properties(
-    TagLib::MP4::Tag *tag, const TagLib::PropertyMap &was, const TagLib::PropertyMap &now)
+//
+// W-FREEFORM-ANY: false, with the tag as it was, when a key cannot be written even as a freeform
+// item. W-PUTBACK-ENTRIES: a key in `byName` is left to its entries.
+bool saveMp4Properties(TagLib::MP4::Tag *tag, const TagLib::PropertyMap &was,
+    const TagLib::PropertyMap &now, const QSet<QString> &byName)
 {
-    for (const TagLib::String &key : namedKeys(was, now))
+    std::vector<TagLib::String> keys;
+    for (const TagLib::String &key : namedKeys(was, now)) {
+        if (byName.contains(QString::fromUtf8(key.toCString(true)).toUpper()))
+            continue;
+        if (planMp4Key(tag, key, valuesOf(now, key)).failed)
+            return false;
+        keys.push_back(key);
+    }
+    for (const TagLib::String &key : keys)
         writeNamedMp4Key(tag, key, valuesOf(now, key));
+    return true;
 }
 
 // WS-WRITTEN: a file the tag library writes through, byte for byte and with no buffer of its
@@ -916,8 +880,8 @@ void restoreApeNames(TagLib::File *file, const ApeNames &names)
 // WS-WRITTEN: false too when any write into the copy did not put down all its bytes.
 bool saveChanges(const QString &filePath, const TrackTags &now, const tags::CheckedChanges &checked,
     const TrackTags &after, const WriteOptions &options, bool picturesChanged,
-    const std::optional<QList<RatingFrame>> &ratingFrames, bool &wroteV23,
-    QStringList &hiddenReplaced)
+    const std::optional<QList<RatingFrame>> &ratingFrames, const tags::StorageEntries &entries,
+    bool &wroteV23, QStringList &hiddenReplaced)
 {
     wroteV23 = false;
     const KeyFamily family = familyOf(now.format);
@@ -931,6 +895,15 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
     if (ref.isNull() || !ref.file() || !ref.file()->isValid())
         return false;
     TagLib::File *file = ref.file();
+
+    // W-PUTBACK-ENTRIES: the keys whose entries are put back by name, in place of their values
+    // (a file this does not cover is written by values, as before).
+    const bool byEntries = !entries.isEmpty() && tags::storageEntriesCover(file);
+    QSet<QString> byName;
+    if (byEntries) {
+        for (auto it = entries.cbegin(); it != entries.cend(); ++it)
+            byName.insert(it.key());
+    }
 
     const bool id3 = family == KeyFamily::Id3v2;
     // W-ID3VER: the file's own version, found before any property is set.
@@ -989,7 +962,7 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
         TagLib::ID3v2::Tag *tag = id3v2TagFor(file, true);
         if (!tag)
             return false;
-        saveId3Properties(file, tag, was, map);
+        saveId3Properties(file, tag, was, map, byName);
         if (picturesChanged && !writePictures(tag, after.pictures))
             return false;
     } else if (auto *mp4 = dynamic_cast<TagLib::MP4::File *>(file)) {
@@ -998,10 +971,11 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
         if (!tag)
             return false;
         // W-RAW: a change that would replace a hidden item is refused before anything is set.
-        hiddenReplaced = hiddenNamesReplaced(tag, was, map);
+        hiddenReplaced = hiddenNamesReplaced(tag, was, map, byName);
         if (!hiddenReplaced.isEmpty())
             return false;
-        saveMp4Properties(tag, was, map);
+        if (!saveMp4Properties(tag, was, map, byName))
+            return false;
         if (picturesChanged) {
             if (!writePictures(file, after.pictures))
                 return false;
@@ -1017,6 +991,10 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
             return false;
         restoreApeNames(file, apeNames);
     }
+    // W-PUTBACK-ENTRIES: after the values of the other keys, the entries by their names. One that
+    // cannot be held under its name fails the save.
+    if (byEntries && !tags::putStorageEntries(file, entries))
+        return false;
     if (id3 && ratingFrames) {
         // W-RATING, "the frames whole": they win over the Rating entry. An empty list makes no
         // tag where there is none.
@@ -1284,7 +1262,15 @@ WriteResult writeTags(
         const std::optional<QList<RatingFrame>> have = readRatingFrames(filePath);
         framesAsAre = !have || *have == *changes.ratingFrames;
     }
-    if (tags::sameTags(read.tags, after) && framesAsAre) {
+    // W-UNCHANGED, UN-RAW 4: the same values over other entries is a change.
+    const bool byEntries = changes.putBack && !changes.entries.isEmpty();
+    bool entriesAsAre = true;
+    if (byEntries) {
+        const std::optional<tags::StorageEntries> have
+            = tags::readStorageEntries(filePath, changes.entries.keys());
+        entriesAsAre = !have || tags::sameStorageEntries(*have, changes.entries);
+    }
+    if (tags::sameTags(read.tags, after) && framesAsAre && entriesAsAre) {
         result.status = WriteResult::Status::Unchanged;
         return result;
     }
@@ -1372,7 +1358,8 @@ WriteResult writeTags(
     QStringList hiddenReplaced;
     try {
         saved = saveChanges(copyPath, read.tags, checked, after, options,
-            changes.pictures.has_value(), changes.ratingFrames, wroteV23, hiddenReplaced);
+            changes.pictures.has_value(), changes.ratingFrames,
+            byEntries ? changes.entries : tags::StorageEntries(), wroteV23, hiddenReplaced);
     } catch (...) {
         // writeTags never throws; a tag library failure is Failed.
         saved = false;
