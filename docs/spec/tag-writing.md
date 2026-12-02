@@ -85,6 +85,16 @@ An entry is refused when:
   `putBack` (tag-undo.md, UN-PUTBACK: only Undo makes one) may give it
   back its values. An empty key, a key with `=`, and
   `METADATA_BLOCK_PICTURE` stay refused either way.
+  **Only a key the reader shows may be taken out so** (2g-tags; the
+  review of fix-81, needs-planner 2): a plain change that takes out a
+  key a field of this file's family is read from (W-TABLE's read keys,
+  in any letters), where the file as read does not show that key in
+  `other`, is refused, with `KEY: this key is where a field is read
+  from; change the field instead`. Such a key is the field's own home
+  (`TITLE`; `WORK` in ID3v2, Grouping's home), and taking it out is
+  changing the field. Before, `--clear-other TITLE` said `unchanged`
+  when alone and took the Title out beside any other change. A
+  `putBack` change is not refused so.
 - an `other` key is `METADATA_BLOCK_PICTURE`, with values or without:
   that belongs to `pictures`;
 - a picture has no data.
@@ -429,10 +439,18 @@ the format cannot hold under its name fails the save; it is never `Ok`.
 
 In MPEG-4, an `other` key the tag library has no item for (`~LENGTH`,
 for one) is written as a freeform item `----:com.apple.iTunes:KEY`, as
-UTF-8 text. A key that cannot be written even so fails the save: a save
+UTF-8 text. A key that cannot be written even so (an empty name, a colon, a
+control character) refuses the change: nothing is written, the status
+is `InvalidChange`, and the problem is `KEY: an MPEG-4 file cannot hold
+this key` (2g-tags; before, `could not save: PATH` with no key). A save
 never says `Ok` for a value it left out (the review of fix-undo-a3,
 needs-planner 1: `--set-other ~LENGTH=4:09` said `saved` and wrote
 nothing).
+
+Known and left (the review of M4A-RAW round 2, item 19): the W-RAW
+refusal is decided on the copy, so on a full disk, where the copy
+cannot be made, the change is said as `could not save`, not with the
+refusal's words. The file is as it was either way.
 
 ## 5. Options
 

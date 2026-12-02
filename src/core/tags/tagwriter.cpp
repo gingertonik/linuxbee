@@ -619,18 +619,25 @@ QStringList hiddenNamesReplaced(TagLib::MP4::Tag *tag, const TagLib::PropertyMap
 // only the items of the keys the change names are rewritten.
 //
 // W-FREEFORM-ANY: false, with the tag as it was, when a key cannot be written even as a freeform
-// item. W-PUTBACK-ENTRIES: a key in `byName` is left to its entries.
+// item; each such key, once, is added to `unholdable`. W-PUTBACK-ENTRIES: a key in `byName` is
+// left to its entries.
 bool saveMp4Properties(TagLib::MP4::Tag *tag, const TagLib::PropertyMap &was,
-    const TagLib::PropertyMap &now, const QSet<QString> &byName)
+    const TagLib::PropertyMap &now, const QSet<QString> &byName, QStringList &unholdable)
 {
     std::vector<TagLib::String> keys;
     for (const TagLib::String &key : namedKeys(was, now)) {
         if (byName.contains(QString::fromUtf8(key.toCString(true)).toUpper()))
             continue;
-        if (planMp4Key(tag, key, valuesOf(now, key)).failed)
-            return false;
+        if (planMp4Key(tag, key, valuesOf(now, key)).failed) {
+            const QString name = QString::fromUtf8(key.toCString(true));
+            if (!unholdable.contains(name))
+                unholdable.append(name);
+            continue;
+        }
         keys.push_back(key);
     }
+    if (!unholdable.isEmpty())
+        return false;
     for (const TagLib::String &key : keys)
         writeNamedMp4Key(tag, key, valuesOf(now, key));
     return true;
@@ -881,7 +888,7 @@ void restoreApeNames(TagLib::File *file, const ApeNames &names)
 bool saveChanges(const QString &filePath, const TrackTags &now, const tags::CheckedChanges &checked,
     const TrackTags &after, const WriteOptions &options, bool picturesChanged,
     const std::optional<QList<RatingFrame>> &ratingFrames, const tags::StorageEntries &entries,
-    bool &wroteV23, QStringList &hiddenReplaced)
+    bool &wroteV23, QStringList &hiddenReplaced, QStringList &unholdable)
 {
     wroteV23 = false;
     const KeyFamily family = familyOf(now.format);
@@ -974,7 +981,7 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
         hiddenReplaced = hiddenNamesReplaced(tag, was, map, byName);
         if (!hiddenReplaced.isEmpty())
             return false;
-        if (!saveMp4Properties(tag, was, map, byName))
+        if (!saveMp4Properties(tag, was, map, byName, unholdable))
             return false;
         if (picturesChanged) {
             if (!writePictures(file, after.pictures))
@@ -1253,6 +1260,31 @@ WriteResult writeTags(
         return result;
     }
 
+    // W-INVALID (2g-tags): a plain change takes out a key a field is read from only where the
+    // reader shows that key in `other`. Otherwise the key is the field's home, and taking it out
+    // is changing the field. A putBack change is exempt.
+    if (!changes.putBack) {
+        const KeyFamily family = familyOf(read.tags.format);
+        QSet<QString> homes;
+        for (const tags::FieldKeys &entry : tags::fieldTable()) {
+            for (const QString &key : tags::readKeys(entry.field, family))
+                homes.insert(key.toUpper());
+        }
+        for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it) {
+            const QString upper = it.key().toUpper();
+            if (checked.other.value(upper, QStringList { upper }).isEmpty() && homes.contains(upper)
+                && !read.tags.other.contains(upper)) {
+                result.problems.append(it.key()
+                    + QStringLiteral(
+                        ": this key is where a field is read from; change the field instead"));
+            }
+        }
+        if (!result.problems.isEmpty()) {
+            result.status = WriteResult::Status::InvalidChange;
+            return result;
+        }
+    }
+
     // W-UNCHANGED: when the file already says this, it is not opened for writing.
     const TrackTags after = tags::applyTo(read.tags, checked, changes.pictures);
     // W-UNCHANGED, "the frames whole": the same stars from other frames is a change.
@@ -1356,10 +1388,12 @@ WriteResult writeTags(
     bool saved = false;
     bool wroteV23 = false;
     QStringList hiddenReplaced;
+    QStringList unholdable;
     try {
         saved = saveChanges(copyPath, read.tags, checked, after, options,
             changes.pictures.has_value(), changes.ratingFrames,
-            byEntries ? changes.entries : tags::StorageEntries(), wroteV23, hiddenReplaced);
+            byEntries ? changes.entries : tags::StorageEntries(), wroteV23, hiddenReplaced,
+            unholdable);
     } catch (...) {
         // writeTags never throws; a tag library failure is Failed.
         saved = false;
@@ -1372,6 +1406,22 @@ WriteResult writeTags(
             for (const QString &name : std::as_const(hiddenReplaced)) {
                 result.problems.append(
                     QStringLiteral("a hidden item named %1 would be replaced").arg(name));
+            }
+            return result;
+        }
+        // W-FREEFORM-ANY: a key no MPEG-4 item can hold refuses the change, named as it was given.
+        if (!unholdable.isEmpty()) {
+            result.status = WriteResult::Status::InvalidChange;
+            for (const QString &name : std::as_const(unholdable)) {
+                QString given = name;
+                for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it) {
+                    if (it.key().toUpper() == name) {
+                        given = it.key();
+                        break;
+                    }
+                }
+                result.problems.append(
+                    given + QStringLiteral(": an MPEG-4 file cannot hold this key"));
             }
             return result;
         }
