@@ -1723,72 +1723,82 @@ QStringList removeCopyLeftovers(const QString &folder, qint64 olderThanNsAge,
     ::closedir(dir);
     std::sort(names.begin(), names.end());
     const QSet<QByteArray> present(names.cbegin(), names.cend());
-    const auto pathOf = [&folder](const QByteArray &name) {
-        return QDir(folder).filePath(QFile::decodeName(name));
+    // 2g: every file is looked at, held and removed by the bytes of its name, and said as NM-SHOWN.
+    const QByteArray folderBytes = QFile::encodeName(QDir(folder).filePath(QString()));
+    const auto bytesOf = [&folderBytes](const QByteArray &name) {
+        return folderBytes.endsWith('/') ? folderBytes + name : folderBytes + '/' + name;
     };
 
     for (const QByteArray &name : std::as_const(names)) {
         if (isCopyName(name, false)) {
-            const QString copy = pathOf(name);
+            const QByteArray copy = bytesOf(name);
+            const QByteArray beside = copy + "-journal";
             // The age and the kind are asked first, by the entry itself (no link followed).
             struct stat seen { };
-            if (::lstat(QFile::encodeName(copy).constData(), &seen) != 0 || !S_ISREG(seen.st_mode)
+            if (::lstat(copy.constData(), &seen) != 0 || !S_ISREG(seen.st_mode)
                 || !olderThanNs(seen, olderThanNsAge))
                 continue;
             ScratchHold hold;
-            if (!hold.take(copy)) {
+            // Said as not checked: the copy, and its journal beside it when there is one (fix-u2b).
+            const auto saidUnchecked = [&] {
+                if (!unchecked)
+                    return;
+                unchecked->append(shownPath(copy));
+                struct stat journalThere { };
+                if (present.contains(name + "-journal")
+                    && ::lstat(beside.constData(), &journalThere) == 0
+                    && S_ISREG(journalThere.st_mode))
+                    unchecked->append(shownPath(beside));
+            };
+            if (!hold.takeBytes(copy)) {
                 // Held (EWOULDBLOCK): another program is making its copy, not said. Any other
                 // refusal, with the file still there, is said (fix-h2a2f).
                 struct stat there { };
-                if (unchecked && !hold.refused()
-                    && ::lstat(QFile::encodeName(copy).constData(), &there) == 0) {
-                    unchecked->append(copy);
-                    // fix-u2b: its journal could not be checked either, and is listed with it.
-                    const QString beside = copy + QStringLiteral("-journal");
-                    struct stat journalThere { };
-                    if (present.contains(name + "-journal")
-                        && ::lstat(QFile::encodeName(beside).constData(), &journalThere) == 0
-                        && S_ISREG(journalThere.st_mode))
-                        unchecked->append(beside);
-                }
+                if (!hold.refused() && ::lstat(copy.constData(), &there) == 0)
+                    saidUnchecked();
                 continue;
             }
             struct stat held { };
             if (::fstat(hold.fd(), &held) != 0 || !olderThanNs(held, olderThanNsAge)
-                || !hold.isAt(copy))
+                || !hold.isAtBytes(copy))
                 continue;
+            // 2g: a copy with another name too (its link count, read from the file held, is above
+            // 1) is not removed, since that name would go: it stays, and is said as not checked.
+            if (held.st_nlink > 1) {
+                saidUnchecked();
+                continue;
+            }
             // Its journal goes with it, while the copy is held; then the copy, while held.
-            const QString journal = copy + QStringLiteral("-journal");
             if (present.contains(name + "-journal")) {
                 QString why;
-                const Freed freed = sweepIfFree(journal, -1, &why);
+                const Freed freed = sweepIfFreeBytes(beside, -1, &why);
                 if (freed == Freed::Removed)
-                    removed.append(journal);
+                    removed.append(shownPath(beside));
                 else if (freed == Freed::NotChecked && unchecked)
-                    unchecked->append(journal);
+                    unchecked->append(shownPath(beside));
                 else if (freed == Freed::NotRemoved && notRemoved)
-                    notRemoved->append({ journal, why });
+                    notRemoved->append({ shownPath(beside), why });
             }
-            if (hold.isAt(copy)) {
-                if (scratchIo().unlink(QFile::encodeName(copy).constData()) == 0) {
-                    removed.append(copy);
+            if (hold.isAtBytes(copy)) {
+                if (scratchIo().unlink(copy.constData()) == 0) {
+                    removed.append(shownPath(copy));
                 } else if (errno != ENOENT && notRemoved) { // gone by then: not said
-                    notRemoved->append({ copy, notRemovedWords(errno) });
+                    notRemoved->append({ shownPath(copy), notRemovedWords(errno) });
                 }
             }
         } else if (isCopyName(name, true)) {
             // A journal whose copy is not there goes by the same rules for itself.
             if (present.contains(name.left(name.size() - 8)))
                 continue;
-            const QString journal = pathOf(name);
+            const QByteArray journal = bytesOf(name);
             QString why;
-            const Freed freed = sweepIfFree(journal, olderThanNsAge, &why);
+            const Freed freed = sweepIfFreeBytes(journal, olderThanNsAge, &why);
             if (freed == Freed::Removed)
-                removed.append(journal);
+                removed.append(shownPath(journal));
             else if (freed == Freed::NotChecked && unchecked)
-                unchecked->append(journal);
+                unchecked->append(shownPath(journal));
             else if (freed == Freed::NotRemoved && notRemoved)
-                notRemoved->append({ journal, why });
+                notRemoved->append({ shownPath(journal), why });
         }
     }
     removed.sort();

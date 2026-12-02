@@ -19,7 +19,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "files/names.h"
 #include "library/library.h"
+
+// 2g (NM-SHOWN): a path is said as shownPath of its bytes.
 
 using namespace linuxbee;
 
@@ -123,7 +126,7 @@ void LibraryPutBackReasonTest::aNameNotUtf8IsPutBackByItsBytes()
     QCOMPARE(bytesAt(real), QByteArray("the old caf\xe9"));
     QVERIFY(!there(waiting));
     QVERIFY(!there(m_bytes + "/.linuxbee-replaced-1")); // left empty, so taken away
-    QCOMPARE(r.setAsidePutBack, QStringList({ QFile::decodeName(real) }));
+    QCOMPARE(r.setAsidePutBack, QStringList({ shownPath(real) }));
     QCOMPARE(r.setAsideKept, QStringList());
     QVERIFY(r.setAsideNotPutBack.isEmpty());
     QVERIFY(r.setAsideUnchecked.isEmpty());
@@ -139,7 +142,7 @@ void LibraryPutBackReasonTest::aNameNotUtf8ThatIsTakenIsKept()
     QCOMPARE(bytesAt(real), QByteArray("the new caf\xe9"));
     QCOMPARE(bytesAt(waiting), QByteArray("the old caf\xe9"));
     QCOMPARE(r.setAsidePutBack, QStringList());
-    QCOMPARE(r.setAsideKept, QStringList({ QFile::decodeName(waiting) }));
+    QCOMPARE(r.setAsideKept, QStringList({ shownPath(waiting) }));
     QVERIFY(r.setAsideNotPutBack.isEmpty());
 }
 

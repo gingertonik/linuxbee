@@ -294,7 +294,13 @@ they cannot be opened, or the disk gives no locks), ascending. They stay
 (fix-h2a2f). With `removeLeftovers(&unchecked, &notRemoved)` it also
 gives the spares that were free and old but whose removal was refused,
 each with the reason's words of L-OPEN-LEFTOVERS, ascending; they stay
-too (fix-u2b). A spare written through a link beside a
+too (fix-u2b). The folders are gone into, and the spares held and
+removed, by the bytes of their names, so a folder whose name is not
+valid UTF-8 is swept too, and its paths are said as NM-SHOWN
+(delete-files.md; 2g: such a spare was passed over without a word). A
+spare that has another name too (its link count is above 1) is not
+removed, since that name would go: it is among the spares not checked
+(2g). A spare written through a link beside a
 playlist outside the store is not looked for. Known and left: a
 playlist in a folder reached by a link is listed and written (Y-STORE),
 so a kill while it is written leaves its spare there; that folder is not

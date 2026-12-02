@@ -874,15 +874,17 @@ void sweepSpares(const QByteArray &folder, qint64 ageNs, QStringList *removed,
     }
     ::closedir(dir);
     for (const QByteArray &name : std::as_const(spares)) {
-        const QString path = QFile::decodeName(folder + '/' + name);
+        // 2g: the spare is looked at, held and removed by the bytes of its path, and said as
+        // NM-SHOWN; one with another name too is not removed and is among those not checked.
+        const QByteArray path = folder + '/' + name;
         QString why;
-        const Freed freed = sweepIfFree(path, ageNs, &why);
+        const Freed freed = sweepIfFreeBytes(path, ageNs, &why);
         if (freed == Freed::Removed)
-            removed->append(path);
+            removed->append(shownPath(path));
         else if (freed == Freed::NotChecked)
-            unchecked->append(path);
+            unchecked->append(shownPath(path));
         else if (freed == Freed::NotRemoved)
-            notRemoved->append({ path, why });
+            notRemoved->append({ shownPath(path), why });
     }
     for (const QByteArray &name : std::as_const(subfolders))
         sweepSpares(folder + '/' + name, ageNs, removed, unchecked, notRemoved);

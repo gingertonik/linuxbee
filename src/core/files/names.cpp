@@ -111,6 +111,49 @@ NotUtf8 notUtf8Where(const QString &path)
     return NotUtf8::No;
 }
 
+// NM-SHOWN (2g): the bytes read as UTF-8 where valid (RFC 3629), each other byte as `\xHH`.
+QString shownPath(const QByteArray &path)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    const auto byteAt = [&path](qsizetype at) { return static_cast<unsigned char>(path.at(at)); };
+    const auto continuation
+        = [&](qsizetype at, unsigned char low = 0x80, unsigned char high = 0xBF) {
+              return at < path.size() && byteAt(at) >= low && byteAt(at) <= high;
+          };
+    QString shown;
+    for (qsizetype at = 0; at < path.size();) {
+        const unsigned char lead = byteAt(at);
+        qsizetype length = 0; // the bytes of the valid letter that starts here, or 0
+        if (lead < 0x80) {
+            length = 1;
+        } else if (lead >= 0xC2 && lead <= 0xDF) {
+            length = continuation(at + 1) ? 2 : 0;
+        } else if (lead >= 0xE0 && lead <= 0xEF) {
+            // E0 takes A0..BF next (no overlong form), ED takes 80..9F (no surrogate).
+            const unsigned char low = lead == 0xE0 ? 0xA0 : 0x80;
+            const unsigned char high = lead == 0xED ? 0x9F : 0xBF;
+            length = continuation(at + 1, low, high) && continuation(at + 2) ? 3 : 0;
+        } else if (lead >= 0xF0 && lead <= 0xF4) {
+            // F0 takes 90..BF next (no overlong form), F4 takes 80..8F (nothing above U+10FFFF).
+            const unsigned char low = lead == 0xF0 ? 0x90 : 0x80;
+            const unsigned char high = lead == 0xF4 ? 0x8F : 0xBF;
+            length = continuation(at + 1, low, high) && continuation(at + 2) && continuation(at + 3)
+                ? 4
+                : 0;
+        }
+        if (length > 0) {
+            shown += QString::fromUtf8(path.constData() + at, length);
+            at += length;
+        } else {
+            shown += QLatin1String("\\x");
+            shown += QLatin1Char(hex[lead >> 4]);
+            shown += QLatin1Char(hex[lead & 0x0F]);
+            ++at;
+        }
+    }
+    return shown;
+}
+
 QString notUtf8Words(NotUtf8 where)
 {
     switch (where) {
@@ -256,7 +299,11 @@ QString notRemovedWords(int error)
 
 Freed sweepIfFree(const QString &path, qint64 olderThanNs, QString *why)
 {
-    const QByteArray bytes = QFile::encodeName(path);
+    return sweepIfFreeBytes(QFile::encodeName(path), olderThanNs, why);
+}
+
+Freed sweepIfFreeBytes(const QByteArray &bytes, qint64 olderThanNs, QString *why)
+{
     struct stat seen { };
     if (::lstat(bytes.constData(), &seen) != 0 || !S_ISREG(seen.st_mode))
         return Freed::Left;
@@ -273,7 +320,7 @@ Freed sweepIfFree(const QString &path, qint64 olderThanNs, QString *why)
     if (!olderThan(seen))
         return Freed::Left;
     ScratchHold hold;
-    if (!hold.take(path)) {
+    if (!hold.takeBytes(bytes)) {
         // Held (EWOULDBLOCK): somebody is at work, not said. Anything else, while the file is
         // still there, could not be checked.
         struct stat again { };
@@ -282,8 +329,12 @@ Freed sweepIfFree(const QString &path, qint64 olderThanNs, QString *why)
         return Freed::Left;
     }
     struct stat held { };
-    if (::fstat(hold.fd(), &held) != 0 || !olderThan(held) || !hold.isAt(path))
+    if (::fstat(hold.fd(), &held) != 0 || !olderThan(held) || !hold.isAtBytes(bytes))
         return Freed::Left;
+    // 2g: a file with another name too (its link count, read from the file held, is above 1)
+    // is not removed, since that name would go with it: it stays and is said as not checked.
+    if (held.st_nlink > 1)
+        return Freed::NotChecked;
     if (scratchIo().unlink(bytes.constData()) == 0)
         return Freed::Removed;
     const int refused = errno;

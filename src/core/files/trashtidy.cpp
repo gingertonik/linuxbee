@@ -120,6 +120,8 @@ void tidyOne(int trashFd, const QString &trash, qint64 ageNs, qint64 nowNs, Tras
     const int filesFd = ::openat(trashFd, "files", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     const int infoFd = ::openat(trashFd, "info", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     ::close(trashFd);
+    // 2g: the paths named are said as NM-SHOWN, from the bytes of the names.
+    const QByteArray trashBytes = QFile::encodeName(trash);
     if (filesFd >= 0 && infoFd >= 0) {
         QStringList none;
         QStringList empty;
@@ -137,7 +139,7 @@ void tidyOne(int trashFd, const QString &trash, qint64 ageNs, qint64 nowNs, Tras
             // lstat: a link or a folder of the name is a file that is there.
             if (::fstatat(filesFd, bare.constData(), &file, AT_SYMLINK_NOFOLLOW) == 0) {
                 if (record.st_size == 0)
-                    empty.append(trash + QStringLiteral("/files/") + QFile::decodeName(bare));
+                    empty.append(shownPath(trashBytes + "/files/" + bare));
                 continue;
             }
             if (nowNs - nanoseconds(record.st_mtim) > ageNs
@@ -151,7 +153,7 @@ void tidyOne(int trashFd, const QString &trash, qint64 ageNs, qint64 nowNs, Tras
             // Any entry of that name in `info` is a record of some kind: not named here.
             if (::fstatat(infoFd, wanted.constData(), &record, AT_SYMLINK_NOFOLLOW) != 0
                 && errno == ENOENT) {
-                none.append(trash + QStringLiteral("/files/") + QFile::decodeName(name));
+                none.append(shownPath(trashBytes + "/files/" + name));
             }
         }
         none.sort();
@@ -160,8 +162,7 @@ void tidyOne(int trashFd, const QString &trash, qint64 ageNs, qint64 nowNs, Tras
         result->emptyRecord += empty;
         for (const QByteArray &name : namesIn(infoFd)) {
             if (isSpareName(name) && removeSpare(infoFd, name, ageNs, nowNs))
-                result->removedSpares.append(
-                    trash + QStringLiteral("/info/") + QFile::decodeName(name));
+                result->removedSpares.append(shownPath(trashBytes + "/info/" + name));
         }
     }
     if (filesFd >= 0)

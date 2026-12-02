@@ -81,47 +81,82 @@ bool isLeftoverName(const QByteArray &name)
     return false;
 }
 
-// fix-u2a: the answer for a second name the disk refuses with EPERM: a disk without them.
-constexpr int kNoSecondNames = 1000000;
+// Why a put-back was refused when the reason is not an errno of the call (2g: this was a made-up
+// errno, 1000000).
+enum class Reason {
+    Call, // the errno of the call that refused (`Refusal::error`)
+    NoSecondNames, // fix-u2a: the disk refused a second name with EPERM: a disk without them
+};
 
-// L-SETASIDE (fix-u1, fix-u2a): gives a waiting file its name back by the bytes of both names: the
-// never-replacing rename, or where the disk does not know it (EINVAL) a second name (link, which
-// never replaces) made first and then the first name taken away. Never a copy. 0 on success,
-// otherwise the errno of the call that refused (kNoSecondNames for a second name refused with
-// EPERM); on a refusal both names are as they were. The three calls go through moveIo().
-int moveByBytes(const QByteArray &from, const QByteArray &to)
+struct Refusal {
+    int error
+        = 0; // 0: put back (or counted as gone, see below); else the errno of the refusing call
+    Reason reason = Reason::Call;
+    bool atOwnNameToo
+        = false; // 2g: the second name could not be taken back: the file has two names
+};
+
+Refusal refusedWith(int error, Reason reason = Reason::Call)
+{
+    Refusal refusal;
+    refusal.error = error;
+    refusal.reason = reason;
+    return refusal;
+}
+
+// L-SETASIDE (fix-u1, fix-u2a, 2g): gives a waiting file its name back by the bytes of both names:
+// the never-replacing rename, or where the disk does not know it (EINVAL) a second name (link,
+// which never replaces) made first and then the first name taken away. Never a copy. `held` is the
+// file being moved, held by the caller: a second name counts only while it names that file (device
+// and number read from the hold). `error` is 0 on success, otherwise the errno of the call that
+// refused; ENOENT also for a file that is no longer ours to say anything about (the first name is
+// gone and the name at its own place is another file), which is not said. On a refusal both names
+// are as they were, except `atOwnNameToo`. The three calls go through moveIo().
+Refusal moveByBytes(const QByteArray &from, const QByteArray &to, const ScratchHold &held)
 {
     MoveIo &io = moveIo();
     if (io.renameNoReplace(from.constData(), to.constData()) == 0)
-        return 0;
+        return Refusal();
     if (errno != EINVAL)
-        return errno;
+        return refusedWith(errno);
     if (io.link(from.constData(), to.constData()) != 0)
-        return errno == EPERM ? kNoSecondNames : errno;
+        return errno == EPERM ? refusedWith(EPERM, Reason::NoSecondNames) : refusedWith(errno);
     if (io.unlink(from.constData()) == 0)
-        return 0;
+        // The first name is gone. The file is put back only if the second name is the file held.
+        return held.isAtBytes(to) ? Refusal() : refusedWith(ENOENT);
     const int why = errno;
-    struct stat a { }, b { };
-    const bool firstThere = ::lstat(from.constData(), &a) == 0;
-    const bool secondThere = ::lstat(to.constData(), &b) == 0;
-    if (!firstThere)
-        return secondThere ? 0 : ENOENT; // the first is gone: the file is at its name
-    // The first name stays: take the second back, but only while it is still the same file.
-    if (secondThere && a.st_dev == b.st_dev && a.st_ino == b.st_ino)
+    struct stat first { };
+    if (::lstat(from.constData(), &first) != 0) {
+        // Only a first name that is gone (ENOENT) counts as gone; for another reason it cannot be
+        // looked at, and the refusal stands.
+        if (errno != ENOENT)
+            return refusedWith(why);
+        return held.isAtBytes(to) ? Refusal() : refusedWith(ENOENT);
+    }
+    // The first name stays: take the second back, but only while it is still the file held.
+    Refusal refusal = refusedWith(why);
+    if (held.isAtBytes(to)) {
         io.unlink(to.constData());
-    return why;
+        refusal.atOwnNameToo = held.isAtBytes(to); // refused: the file has two names
+    }
+    return refusal;
 }
 
 // The words for a refusal that is not a taken name (L-SETASIDE).
-QString whyNotPutBack(int error)
+QString whyNotPutBack(const Refusal &refusal)
 {
-    if (error == kNoSecondNames)
-        return QStringLiteral("the disk cannot give a file a second name");
-    if (error == EACCES || error == EPERM)
-        return QStringLiteral("the folder could not be written");
-    if (error == EROFS)
-        return QStringLiteral("the disk is read-only");
-    return QString::fromLocal8Bit(std::strerror(error));
+    QString words;
+    if (refusal.reason == Reason::NoSecondNames)
+        words = QStringLiteral("the disk cannot give a file a second name");
+    else if (refusal.error == EACCES || refusal.error == EPERM)
+        words = QStringLiteral("the folder could not be written");
+    else if (refusal.error == EROFS)
+        words = QStringLiteral("the disk is read-only");
+    else
+        words = QString::fromLocal8Bit(std::strerror(refusal.error));
+    if (refusal.atOwnNameToo)
+        words += QStringLiteral("; it is at its own name as well");
+    return words;
 }
 
 struct Entry {
@@ -182,6 +217,12 @@ struct Walk {
         struct stat info { };
         if (::fstat(hold.fd(), &info) != 0 || !olderThan(info, ageNs) || !hold.isAtBytes(path))
             return;
+        // 2g: a file with another name too (link count, read from the file held, above 1) is not
+        // removed, since that name would go: it stays and is said as not checked.
+        if (info.st_nlink > 1) {
+            leftoversUnchecked.insert(path);
+            return;
+        }
         if (scratchIo().unlink(path.constData()) == 0)
             removed.insert(path);
     }
@@ -212,14 +253,16 @@ struct Walk {
                 continue;
             // Never over a name that is taken: the move of O-SPARE does not replace, and a link
             // that leads nowhere is taken for it.
-            const int refused = moveByBytes(fromBytes, toBytes);
+            const Refusal refusal = moveByBytes(fromBytes, toBytes, hold);
+            const int refused = refusal.error;
             if (refused == 0) {
                 putBack.insert(toBytes);
                 tookOne = true;
-            } else if (refused == EEXIST || refused == ENOTEMPTY) {
+            } else if (refusal.reason == Reason::Call
+                && (refused == EEXIST || refused == ENOTEMPTY)) {
                 kept.insert(fromBytes); // a file has its name
             } else if (refused != ENOENT) { // gone by then: not said
-                notPutBack.insert(fromBytes, whyNotPutBack(refused));
+                notPutBack.insert(fromBytes, whyNotPutBack(refusal));
             }
         }
         struct stat own { };
@@ -262,13 +305,13 @@ Swept sweepSetAside(const QStringList &folders)
         seen.insert(folder);
         walk.below(QFile::encodeName(folder));
     }
-    // Ascending by the bytes of the names; converted to text only after the order is set.
+    // 2g: every path is said as NM-SHOWN, and ascending is the order of those texts (QString),
+    // which is not the order of the bytes. Two names are two lines even when neither is UTF-8.
     const auto ascending = [](const QSet<QByteArray> &names) {
-        QList<QByteArray> sorted(names.cbegin(), names.cend());
-        std::sort(sorted.begin(), sorted.end());
         QStringList out;
-        for (const QByteArray &name : std::as_const(sorted))
-            out.append(QFile::decodeName(name));
+        for (const QByteArray &name : names)
+            out.append(shownPath(name));
+        out.sort();
         return out;
     };
     Swept swept;
@@ -277,8 +320,10 @@ Swept sweepSetAside(const QStringList &folders)
     swept.removed = ascending(walk.removed);
     swept.unchecked = ascending(walk.unchecked);
     swept.leftoversUnchecked = ascending(walk.leftoversUnchecked);
-    for (auto it = walk.notPutBack.cbegin(); it != walk.notPutBack.cend(); ++it) // ascending by key
-        swept.notPutBack.append({ QFile::decodeName(it.key()), it.value() });
+    for (auto it = walk.notPutBack.cbegin(); it != walk.notPutBack.cend(); ++it)
+        swept.notPutBack.append({ shownPath(it.key()), it.value() });
+    std::sort(swept.notPutBack.begin(), swept.notPutBack.end(),
+        [](const NotPutBackFile &a, const NotPutBackFile &b) { return a.waiting < b.waiting; });
     return swept;
 }
 

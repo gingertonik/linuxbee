@@ -33,6 +33,10 @@ NotUtf8 notUtf8Where(const QString &path);
 
 // The words for TheFile and AFolder (an empty string for No).
 QString notUtf8Words(NotUtf8 where);
+// NM-SHOWN (2g): a path as it is said to a person. Its bytes read as UTF-8 where they are valid
+// (RFC 3629); each byte that does not begin a valid character there is written `\xHH` (two
+// capital hex digits), and reading goes on at the next byte.
+QString shownPath(const QByteArray &path);
 
 // L-OPEN-LEFTOVERS, Y-LEFTOVERS: the age, in nanoseconds, that a leftover must be older than:
 // LINUXBEE_LEFTOVER_AGE seconds, or 600.
@@ -116,6 +120,12 @@ enum class Freed { Removed, Left, NotChecked, NotRemoved };
 // of the entry itself (lstat, no link followed). With `why`, a `NotRemoved` answer fills it with
 // notRemovedWords of the refusal.
 Freed sweepIfFree(const QString &path, qint64 olderThanNs = -1, QString *why = nullptr);
+
+// 2g: the same for a path given as its bytes (the file is looked at, held and removed by them, so a
+// name that is not valid UTF-8 is swept as any other). A file whose link count, read from the file
+// held, is above 1 has another name too: it is not removed, and is `NotChecked`. `sweepIfFree`
+// calls this with the path's bytes.
+Freed sweepIfFreeBytes(const QByteArray &path, qint64 olderThanNs = -1, QString *why = nullptr);
 
 // L-OPEN-LEFTOVERS (fix-u2b): the reason's words for a refused removal, as L-SETASIDE has them:
 // `the folder could not be written` for EACCES and EPERM, `the disk is read-only` for EROFS,
