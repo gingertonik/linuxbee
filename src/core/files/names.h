@@ -33,6 +33,10 @@ NotUtf8 notUtf8Where(const QString &path);
 
 // The words for TheFile and AFolder (an empty string for No).
 QString notUtf8Words(NotUtf8 where);
+// NM-SHOWN (2g): a path as it is said to a person. Its bytes read as UTF-8 where they are valid
+// (RFC 3629); each byte that does not begin a valid character there is written `\xHH` (two
+// capital hex digits), and reading goes on at the next byte.
+QString shownPath(const QByteArray &path);
 
 // L-OPEN-LEFTOVERS, Y-LEFTOVERS: the age, in nanoseconds, that a leftover must be older than:
 // LINUXBEE_LEFTOVER_AGE seconds, or 600.

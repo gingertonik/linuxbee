@@ -92,6 +92,26 @@ valid UTF-8 (`its name is not valid UTF-8`, or for a folder of the path
 done to it. Nothing is opened to decide this but that folder. A name whose last letter is cut
 off at its end is not valid UTF-8 (fix-u1).
 
+### NM-SHOWN: a path as it is said
+
+A path that linuxBee says to a person from what it found on the disk
+(the lists of a scan's sweep, of the start's sweeps, of the trash
+tidy; on the command line, in the status bar and in the tooltips) is
+written from its bytes by one rule (2g): where the bytes are valid
+UTF-8 (RFC 3629: no overlong form, no surrogate, nothing above
+U+10FFFF) they are read as such; each byte that does not begin a valid
+character there is written `\x` and two capital hex digits, and the
+reading goes on at the next byte. So `caf\xE9.mp3` and `caf\xE8.mp3`
+are two lines (before, both read `caf\uFFFD.mp3`), and a letter cut
+off at the end is written byte by byte (`trunc\xE2\x82`).
+`files/names.h`, `shownPath`.
+
+Such a list is **ascending** as the texts said compare (`QString`, by
+UTF-16 code units). That is not the order of the bytes: `\xE9.mp3`
+comes before `b.mp3`. Known and left: a valid name that holds the text
+`\x` and two hex digits is said as the name whose byte it would stand
+for; the text said is for reading, and nothing acts on a path by it.
+
 ## FD-TAKEN: a name in the trash with no record
 
 (Found by the write-path audit, part 6, 2026-11-18. The desktop
@@ -238,6 +258,9 @@ Only the trash's own `files` and `info` are looked in, and neither is
 gone into through a link. Only regular files in `info` whose names end
 `.trashinfo` (and are more than that) are records; nothing else there is
 judged. A send of nothing (no regular file given) tidies nothing.
+
+The paths FD-TIDY names (files with no record, or an empty one) are
+said as NM-SHOWN (2g).
 
 ### FD-TIDY-ROOT: which trash at a disk's top is tidied
 

@@ -111,6 +111,12 @@ NotUtf8 notUtf8Where(const QString &path)
     return NotUtf8::No;
 }
 
+// NM-SHOWN: the stub of the red commit (today's reading); the fix replaces it.
+QString shownPath(const QByteArray &path)
+{
+    return QFile::decodeName(path);
+}
+
 QString notUtf8Words(NotUtf8 where)
 {
     switch (where) {
