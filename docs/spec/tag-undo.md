@@ -116,11 +116,22 @@ back merged or under other names (the planner's measure on main
    read into it, as the file has them before the first write that names
    it: each entry's name as stored, and its text values in order.
    - ID3v2: the frame ID; for `TXXX` its description; for `COMM` and
-     `USLT` its language and description. A list of people (`TIPL`,
-     `TMCL`) is one entry.
+     `USLT` its language and description. In a list of people (`TIPL`,
+     `TMCL`) each role is one entry, kept with its people.
    - MPEG-4: the item's name (an atom, or `----:mean:name`).
    - APEv2: the item's key, in its letters.
    - Vorbis comments: the field's name, and one entry for each value.
+
+   **A field is kept by entries whole, or by values.** A key one of
+   whose entries cannot be kept by its name (a kind of frame or item
+   the put-back does not make again, such as an iTunes `GRP1`) is kept
+   by values. Then every key of that field, with its pair's, is kept by
+   values alone, as before UN-RAW, because Undo writes a field's value
+   to one key of the field (its home, W-SECONDNAME), and a home put back
+   by its entries would hold none of it (the review of
+   fix-undo-whole-b: a `GRP1` Grouping beside no `TIT1` was lost by
+   Undo, which said `restored`). The same holds for an `other` key on
+   its own.
 2. **What Undo writes.** For a key whose entries were kept, Undo takes
    out every entry that now reads into that key and writes the kept
    entries, by their names, **instead of** writing the key's values
@@ -129,6 +140,9 @@ back merged or under other names (the planner's measure on main
    spell otherwise is never made, and W-RAW never refuses an Undo for it
    (the review of fix-m4a-raw, round 2, item 1: a shown `rawonly` beside
    a raw `RAWONLY` made Undo refuse the whole file, for ever).
+   Undo takes out **only** the entries that read into a kept key: never
+   every frame of the same frame ID (a lyrics frame of another language
+   or description stays), and never every item of the tag.
 3. **Raw items are not entries.** An MPEG-4 freeform item the reader
    does not show as text (R-RAW) is never kept as an entry and never
    taken out by Undo; it stays as it is, byte for byte.
@@ -139,7 +153,12 @@ back merged or under other names (the planner's measure on main
 **Known and left.** Undo promises the names of entries, how many there
 are, and their text. It does not promise their order, text encodings,
 frame flags, an MPEG-4 data atom's locale or type where the bytes of the
-value are the same, the letters of a Vorbis field's name (the format
+value are the same (a freeform item whose text is valid, saved with locale
+0, or text beside a type-0 atom written back as type 1), an entry whose
+text is empty (every save drops it, Undo included, as on main), the
+letters of a role in a `TIPL` or `TMCL` list (the tag library gives the
+role in capitals as it reads, and it is written back in small letters,
+as on main; the role and its people come back), the letters of a Vorbis field's name (the format
 defines its names as one name in any letters, and the tag library
 upper-cases them when it reads), or, in an ID3v2.3 tag, a `TDRC` or
 `TDOR` frame, which that version does not have: it is stored as `TYER`
