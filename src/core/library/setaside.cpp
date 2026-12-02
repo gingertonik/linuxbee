@@ -128,9 +128,13 @@ Refusal moveByBytes(const QByteArray &from, const QByteArray &to, const ScratchH
     struct stat first { };
     if (::lstat(from.constData(), &first) != 0) {
         // Only a first name that is gone (ENOENT) counts as gone; for another reason it cannot be
-        // looked at, and the refusal stands.
-        if (errno != ENOENT)
-            return refusedWith(why);
+        // looked at, and the refusal stands: nothing is taken back, and the file has two names
+        // when the second one is the file held.
+        if (errno != ENOENT) {
+            Refusal unseen = refusedWith(why);
+            unseen.atOwnNameToo = held.isAtBytes(to);
+            return unseen;
+        }
         return held.isAtBytes(to) ? Refusal() : refusedWith(ENOENT);
     }
     // The first name stays: take the second back, but only while it is still the file held.

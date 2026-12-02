@@ -114,7 +114,9 @@ gone by then is not said (fix-u2b; the review of fix-h2a2f, item 1).
 `Library::leftoversNotRemovedAtOpening()` gives them, ascending.
 A copy or `-journal` that has another name too (its link count, read
 from the file held, is above 1) is not removed, since that name would
-go: it stays and is said as one that could not be checked (2g).
+go: it stays and is said as one that could not be checked (2g). Its
+`-journal` (with one name) stays with it and is said with it, as for a
+copy that could not be checked.
 A library in memory (`:memory:`) has no folder, and the working folder
 is not one: nothing is looked at. (Qt reads `:memory:` as a resource
 path, so no row can tell the guard from its absence; it stays, and is
@@ -719,7 +721,12 @@ no line to say it on), before it looks at any file:
    names the file held (its device and number, read from the hold): a
    file another program put there is not counted, and the file is not
    said (2g). Only a first name that is gone (ENOENT) counts as gone;
-   when it cannot be looked at for another reason the refusal stands.
+   when it cannot be looked at for another reason the refusal stands,
+   nothing is taken back, and when the second name is the file held the
+   words end as below: the file is at two names (the review of
+   fix-2g-names, X5). The take-back removes the second name only while
+   it is the file held: a file another program put at that name stays
+   (X6a).
    When the second name cannot be taken back, the file has two names,
    where it waits and its own, and the reason's words end `; it is at
    its own name as well` (2g). The three
@@ -810,7 +817,9 @@ Every path of L-SETASIDE's and L-LEFTOVERS' lists is said as NM-SHOWN
 
 A file or folder whose name is not valid UTF-8 cannot be opened by
 linuxBee (every path in it is text). A scan does not pretend such names
-are not there: it counts them.
+are not there: it counts them. Known and left: a library whose own
+folder has such a name cannot be opened at all (the review of
+fix-2g-names, item 5).
 
 - `unreadableNames` is the number of entries, files and folders alike and
   whatever their ending, inside the scanned folders whose own name is not
