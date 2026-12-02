@@ -98,6 +98,9 @@ counting from 1.
 `pictures`. Pictures are compared by data and MIME type, and by type and
 description too in formats that store them (every format here except
 MPEG-4). Removing a field that is not there is no change.
+A `putBack` change that carries entries (W-PUTBACK-ENTRIES) is a change
+when the file's entries for those keys differ from them, even when
+what the file says is the same (tag-undo.md, UN-RAW).
 
 ## 3. Where each field is written
 
@@ -412,6 +415,23 @@ Known, and left:
   changed.
 - Not held by a test: the order of the pairs when one role has several;
   that frames alike in language and description count once.
+
+### W-PUTBACK-ENTRIES
+
+A `putBack` change may carry, for some keys, entries by name and text
+(tag-undo.md, UN-RAW). For each such key the writer takes out every
+entry that reads into it, except MPEG-4 raw items (R-RAW), and writes
+those entries under their names, in place of the key's values. An entry
+the format cannot hold under its name fails the save; it is never `Ok`.
+
+### W-FREEFORM-ANY
+
+In MPEG-4, an `other` key the tag library has no item for (`~LENGTH`,
+for one) is written as a freeform item `----:com.apple.iTunes:KEY`, as
+UTF-8 text. A key that cannot be written even so fails the save: a save
+never says `Ok` for a value it left out (the review of fix-undo-a3,
+needs-planner 1: `--set-other ~LENGTH=4:09` said `saved` and wrote
+nothing).
 
 ## 5. Options
 

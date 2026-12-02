@@ -97,7 +97,56 @@ Each change `undo()` hands the writer is marked `putBack`
 given its values back, or taken out where the file did not have it
 before. Nothing else sets it: the tag editor, the tag
 tools and `linuxbeectl` cannot give such a key a value. The field goes
-under a name the change does not give back (W-SECONDNAME).
+under a name the change does not give back (W-SECONDNAME). A key whose entries UN-RECORD kept is not written by its values:
+its entries are (UN-RAW).
+
+## UN-RAW: the file's own entries come back
+
+What a field shows can be read from several entries of the file, and
+some of them the reader does not show: a second freeform BPM beside an
+MPEG-4 `tmpo`, a Vorbis `DISCTOTAL` beside `TOTALDISCS`, the total in an
+ID3 `TRCK` beside a `TXXX:TRACKTOTAL`, three lyrics frames in three
+languages. Kept as values alone, such entries were lost by Undo, or came
+back merged or under other names (the planner's measure on main
+`487248d`, 2026-12-01: every such Undo said `restored`).
+
+1. **What is kept.** For every field a change names, with its pair
+   (Track# with Track Count, Disc# with Disc Count), and for every
+   `other` key it names, `write` also keeps the file's **entries** that
+   read into it, as the file has them before the first write that names
+   it: each entry's name as stored, and its text values in order.
+   - ID3v2: the frame ID; for `TXXX` its description; for `COMM` and
+     `USLT` its language and description. A list of people (`TIPL`,
+     `TMCL`) is one entry.
+   - MPEG-4: the item's name (an atom, or `----:mean:name`).
+   - APEv2: the item's key, in its letters.
+   - Vorbis comments: the field's name, and one entry for each value.
+2. **What Undo writes.** For a key whose entries were kept, Undo takes
+   out every entry that now reads into that key and writes the kept
+   entries, by their names, **instead of** writing the key's values
+   (tag-writing.md, W-PUTBACK-ENTRIES). The values of keys with no kept
+   entry are written as before (UN-PUTBACK). So a name the writer would
+   spell otherwise is never made, and W-RAW never refuses an Undo for it
+   (the review of fix-m4a-raw, round 2, item 1: a shown `rawonly` beside
+   a raw `RAWONLY` made Undo refuse the whole file, for ever).
+3. **Raw items are not entries.** An MPEG-4 freeform item the reader
+   does not show as text (R-RAW) is never kept as an entry and never
+   taken out by Undo; it stays as it is, byte for byte.
+4. **Unchanged.** An Undo whose values match what the file shows, but
+   whose kept entries do not match the file's, is not an unchanged
+   change (tag-writing.md, W-UNCHANGED): it is written.
+
+**Known and left.** Undo promises the names of entries, how many there
+are, and their text. It does not promise their order, text encodings,
+frame flags, an MPEG-4 data atom's locale or type where the bytes of the
+value are the same, the letters of a Vorbis field's name (the format
+defines its names as one name in any letters, and the tag library
+upper-cases them when it reads), or, in an ID3v2.3 tag, a `TDRC` or
+`TDOR` frame, which that version does not have: it is stored as `TYER`
+or `TORY` holding the whole text, as on any save, and read back as the
+same field. Not covered: Speex and Ogg FLAC files,
+and an APEv2 or ID3v1 tag inside an MP3; for them Undo writes values as
+before.
 
 ## UN-STEP: one step
 
