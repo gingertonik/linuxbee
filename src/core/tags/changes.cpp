@@ -70,9 +70,10 @@ QString fieldProblem(const QString &field, const QStringList &values)
 }
 
 // W-INVALID for an other key. Returns "" when the key is usable. A key outside printable ASCII,
-// WORK, or a key a field is read from is refused to a plain change, whether the entry gives it
-// values or takes it out; only a put-back (Undo) may do either. An empty key, a key with = and
-// METADATA_BLOCK_PICTURE are refused either way.
+// WORK, or a key a field is read from is refused to a plain change that gives it values; taking
+// it out (an empty list) is allowed, and so is a put-back (Undo), which may do either. The caller
+// passes a removal as a put-back here. An empty key, a key with = and METADATA_BLOCK_PICTURE are
+// refused either way.
 QString otherKeyProblem(const QString &key, bool putBack)
 {
     const bool refuse = !putBack;
@@ -124,7 +125,7 @@ CheckedChanges checkChanges(const TagChanges &changes)
 
     for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it) {
         const QStringList values = cleaned(it.value());
-        const QString problem = otherKeyProblem(it.key(), changes.putBack);
+        const QString problem = otherKeyProblem(it.key(), changes.putBack || values.isEmpty());
         if (!problem.isEmpty()) {
             out.problems.append(it.key() + QStringLiteral(": ") + problem);
             continue;
