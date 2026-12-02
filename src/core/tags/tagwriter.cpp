@@ -1270,6 +1270,9 @@ WriteResult writeTags(
             for (const QString &key : tags::readKeys(entry.field, family))
                 homes.insert(key.toUpper());
         }
+        // Rating has no keys in the field table: it is read from the RATING text key in every
+        // family, so that key is its home too.
+        homes.insert(QStringLiteral("RATING"));
         for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it) {
             const QString upper = it.key().toUpper();
             if (checked.other.value(upper, QStringList { upper }).isEmpty() && homes.contains(upper)
