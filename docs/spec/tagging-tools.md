@@ -115,9 +115,10 @@ Artist. An unknown field name gives no changes at all.
   value is removed. Any other name is taken as an `other` key, matched
   exactly, and removed if the track has it.
 - `allTags`: every catalogue field that has a value and every `other` key.
-  A track whose `other` keys include the second name of a field (R-OTHER),
-  WORK, or a key outside printable ASCII is refused whole (tag-writing.md,
-  W-INVALID: only Undo may take such a key out), and nothing is written.
+  The `other` keys include the second names of a field (R-OTHER), WORK,
+  and keys outside printable ASCII; they are taken out like the rest
+  (tag-writing.md, W-INVALID), and Undo gives them back (tag-undo.md,
+  UN-RAW). Before fix-81 the whole file was refused.
   Where the track has an ID3v2 tag (`tagTypes` names one), the change
   also carries an empty list of rating frames (tag-writing.md,
   W-RATING, "the frames whole"), so every rating frame goes: with its

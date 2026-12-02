@@ -60,7 +60,7 @@ describes, and when it was last edited: "Tagging" (3.0.5962; 2020-10-11);
   upper-cased, and matched in the file ignoring case: the tag library
   upper-cases ASCII letters alone, so a performer whose role is
   `bodhrán` is the key `PERFORMER:BODHRÁN` the reader shows, and
-  a put-back that names it finds it (fix-undo-a3).
+  removing it removes it (fix-undo-a3; a save said it had, and left it).
 
 ### W-INVALID
 
@@ -78,12 +78,13 @@ An entry is refused when:
 - an `other` key has a character outside printable ASCII (U+0020 to
   U+007E), or, upper-cased, is one of the keys the catalogue reads
   (R-CATALOGUE, for example `TITLE` or `TRACKTOTAL`, or `WORK`): such a
-  value belongs to the field. Taking such a key out (an empty list) is
-  refused too, so Remove Tags with "All tags" is refused on a file that
-  holds one, and writes nothing. Only a change marked `putBack`
-  (tag-undo.md, UN-PUTBACK: only Undo makes one) may give such a key its
-  values back or take it out. (fix-81, letting Remove Tags take it out,
-  waits until Undo gives back every value such a removal takes.)
+  value belongs to the field, when the entry gives it values. Taking such
+  a key out (an empty list) is allowed: the reader shows it (R-OTHER), so
+  Remove Tags must be able to remove it (fix-81, landed once Undo gives
+  back the file's own entries, tag-undo.md UN-RAW). A change marked
+  `putBack` (tag-undo.md, UN-PUTBACK: only Undo makes one) may give it
+  back its values. An empty key, a key with `=`, and
+  `METADATA_BLOCK_PICTURE` stay refused either way.
 - an `other` key is `METADATA_BLOCK_PICTURE`, with values or without:
   that belongs to `pictures`;
 - a picture has no data.
@@ -139,8 +140,8 @@ of a Vorbis DISCTOTAL.
 ### W-SECONDNAME
 
 When a change names a field and also names, in `other`, one of the keys
-that field is read from (in a put-back, to give it its values or to take
-it out), the field is written under the first key of its R-CATALOGUE row
+that field is read from (to take it out, or in a put-back to give it its
+values), the field is written under the first key of its R-CATALOGUE row
 that the change does not name, so that neither is written over the
 other. A Vorbis Publisher is written as ORGANIZATION (W-TABLE); given
 back beside an ORGANIZATION of its own, it goes to LABEL. The same holds

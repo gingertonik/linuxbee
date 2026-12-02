@@ -13,6 +13,8 @@
 //   - three USLT frames came back as one, the text three times over;
 //   - names came back in other spellings and languages (TXXX:mykey as MYKEY, COMM in German as
 //     COMM in XXX, TXXX:MOOD as TMOO).
+// The twohomes fixtures (a field under two of its names) join since fix-81 lets Remove Tags take
+// the second names out (2026-12-01).
 // And the stuck Undo of the M4A-RAW round 2 review (17:49): a shown `rawonly` beside a hidden raw
 // `RAWONLY`, then Remove Tags (All tags), then Undo, was refused for the whole file for ever.
 //
@@ -242,7 +244,8 @@ void TagUndoUnrawTest::removeAllThenUndoGivesBackEveryEntry_data()
     QTest::addColumn<QString>("fixture");
     for (const char *name : { "unraw_length.m4a", "unraw_disctotal.flac", "unraw_tracktotal.mp3", "unraw_lyrics.mp3",
              "unraw_spelling.m4a", "unraw_txxx23.mp3", "unraw_spelling.wv", "unraw_spelling.ogg", "basic.opus",
-             "basic.mp3", "basic.flac", "basic.m4a" })
+             "basic.mp3", "basic.flac", "basic.m4a", "twohomes.mp3", "twohomes.flac",
+             "twohomes.m4a", "twohomes-org.flac" })
         QTest::newRow(name) << QString::fromLatin1(name);
 }
 

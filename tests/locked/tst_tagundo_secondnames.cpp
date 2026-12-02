@@ -8,10 +8,9 @@
 // the audit of the tags (2026-11-17) and of undo (C1) found Remove Tags with "All tags" refused on
 // every file that holds a field under two names. The two are one key: the reader shows the second
 // name as an `other` key (R-OTHER), a save of the field takes it out (W-ONEHOME), and W-INVALID
-// refused both its removal and its return. Undo may now give it back (UN-PUTBACK). Its removal by a
-// plain change stays refused (correction of 2026-12-01: fix-81 waits until Undo gives back every
-// value Remove Tags takes out of the corpus), so Remove Tags with "All tags" is refused on such a
-// file, as before, and writes nothing.
+// refused both its removal and its return. Undo may give it back (UN-PUTBACK), and since fix-81
+// (2026-12-01, after Undo gives back the file's own entries, UN-RAW) a plain change may take it
+// out, so Remove Tags with "All tags" works on such a file and Undo gives everything back.
 //
 // The fixtures twohomes.mp3, .flac, .m4a and twohomes-org.flac are made by
 // tests/data/tags/make_twohomes.py (mutagen) and committed. Every case works on copies in a
@@ -84,10 +83,10 @@ private slots:
     void anEditThenUndoBringsBackBothNames_data();
     void anEditThenUndoBringsBackBothNames();
     void anEditOfTwoFieldsThenUndoBringsBackTheSecondNamesOfBoth();
-    void removeAllIsRefusedOnAFileWithASecondName_data();
-    void removeAllIsRefusedOnAFileWithASecondName();
-    void aSecondNameIsNotTakenOutByAPlainChange_data();
-    void aSecondNameIsNotTakenOutByAPlainChange();
+    void removeAllThenUndoBringsBackEverything_data();
+    void removeAllThenUndoBringsBackEverything();
+    void aSecondNameIsTakenOutByAPlainChange_data();
+    void aSecondNameIsTakenOutByAPlainChange();
     void aPutBackMayTakeOutASecondName();
     void aSecondNameIsNotGivenAValueByAPlainChange();
     void theUndoMarksItsChangesPutBack();
@@ -255,26 +254,27 @@ void TagUndoSecondNamesTest::anEditOfTwoFieldsThenUndoBringsBackTheSecondNamesOf
     QCOMPARE(shown(after.other), shown(before.other));
 }
 
-// W-INVALID, a removal by a plain change (fix-81 held): Remove Tags with "All tags" names every
-// other key, the second names and a key outside printable ASCII among them, so the change is
-// refused, nothing is written, and Undo has nothing to give back (UN-RECORD: nothing is kept for a
-// result that is not Ok).
-void TagUndoSecondNamesTest::removeAllIsRefusedOnAFileWithASecondName_data()
+// W-INVALID, a removal (fix-81): Remove Tags with "All tags" names every other key, the second
+// names and a key outside printable ASCII among them; the change is written, and the file then says
+// nothing. Undo brings every field and every other key back.
+void TagUndoSecondNamesTest::removeAllThenUndoBringsBackEverything_data()
 {
     QTest::addColumn<QString>("fixture");
     QTest::newRow("mp3 (a performer whose instrument is not ASCII)")
         << QStringLiteral("twohomes.mp3");
     QTest::newRow("flac") << QStringLiteral("twohomes.flac");
-    QTest::newRow("m4a") << QStringLiteral("twohomes.m4a");
+    QTest::newRow("m4a (WORK, the work's name)") << QStringLiteral("twohomes.m4a");
     QTest::newRow("org.flac") << QStringLiteral("twohomes-org.flac");
 }
 
-void TagUndoSecondNamesTest::removeAllIsRefusedOnAFileWithASecondName()
+void TagUndoSecondNamesTest::removeAllThenUndoBringsBackEverything()
 {
     QFETCH(QString, fixture);
     const QString file = copy(fixture.toUtf8().constData());
-    const QByteArray bytes = bytesOf(file);
-    QVERIFY(!bytes.isEmpty());
+    const Said before = said(file);
+    QVERIFY(before.read);
+    if (fixture == QLatin1String("twohomes.mp3"))
+        QCOMPARE(before.other.value(s(u"PERFORMER:BODHRÁN")), QStringList({ s(u"A Drummer") }));
 
     linuxbee::ReadOptions options;
     options.pictures = false;
@@ -286,16 +286,21 @@ void TagUndoSecondNamesTest::removeAllIsRefusedOnAFileWithASecondName()
     undo.begin(QStringLiteral("Remove Tags"));
     const WriteResult wrote = undo.write(file, linuxbee::removeTags(tags, all));
     undo.end();
-    QCOMPARE(int(wrote.status), int(WriteResult::Status::InvalidChange));
-    QVERIFY(!wrote.problems.isEmpty());
-    QCOMPARE(bytesOf(file), bytes);
-    QVERIFY(undo.undo().restored.isEmpty());
-    QCOMPARE(bytesOf(file), bytes);
+    QVERIFY2(wrote.status == WriteResult::Status::Ok, qPrintable(wrote.problems.join(u'|')));
+    const Said emptied = said(file);
+    QVERIFY2(emptied.fields.isEmpty(), qPrintable(shown(emptied.fields)));
+    QVERIFY2(emptied.other.isEmpty(), qPrintable(shown(emptied.other)));
+
+    const TagUndo::Outcome outcome = undo.undo();
+    QCOMPARE(outcome.restored, QStringList({ file }));
+    const Said after = said(file);
+    QCOMPARE(shown(after.fields), shown(before.fields));
+    QCOMPARE(shown(after.other), shown(before.other));
 }
 
-// W-INVALID, a removal by a plain change: a second name, WORK, or a key outside printable ASCII,
-// named alone with an empty list, is refused, and nothing is written.
-void TagUndoSecondNamesTest::aSecondNameIsNotTakenOutByAPlainChange_data()
+// W-INVALID, a removal (fix-81): a second name, WORK, or a key outside printable ASCII, named alone
+// with an empty list, is taken out (in any letters); every field, and every other key, stays.
+void TagUndoSecondNamesTest::aSecondNameIsTakenOutByAPlainChange_data()
 {
     QTest::addColumn<QString>("fixture");
     QTest::addColumn<QString>("key");
@@ -309,18 +314,27 @@ void TagUndoSecondNamesTest::aSecondNameIsNotTakenOutByAPlainChange_data()
     QTest::newRow("m4a WORK") << QStringLiteral("twohomes.m4a") << QStringLiteral("WORK");
 }
 
-void TagUndoSecondNamesTest::aSecondNameIsNotTakenOutByAPlainChange()
+void TagUndoSecondNamesTest::aSecondNameIsTakenOutByAPlainChange()
 {
     QFETCH(QString, fixture);
     QFETCH(QString, key);
     const QString file = copy(fixture.toUtf8().constData());
+    const Said before = said(file);
+    QVERIFY(before.read);
+    const QString upper = key.toUpper();
+    QVERIFY2(before.other.contains(upper), qPrintable(shown(before.other)));
     const QByteArray bytes = bytesOf(file);
-    QVERIFY(!bytes.isEmpty());
     TagChanges change;
     change.other.insert(key, QStringList());
     const WriteResult wrote = linuxbee::writeTags(file, change);
-    QCOMPARE(int(wrote.status), int(WriteResult::Status::InvalidChange));
-    QCOMPARE(bytesOf(file), bytes);
+    QVERIFY2(wrote.status == WriteResult::Status::Ok, qPrintable(wrote.problems.join(u'|')));
+    QVERIFY(bytesOf(file) != bytes);
+    const Said after = said(file);
+    QVERIFY(!after.other.contains(upper));
+    QCOMPARE(shown(after.fields), shown(before.fields));
+    auto rest = before.other;
+    rest.remove(upper);
+    QCOMPARE(shown(after.other), shown(rest));
 }
 
 // UN-PUTBACK: only a change marked putBack may take such a key out; the field it belongs to stays.
