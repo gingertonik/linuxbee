@@ -96,7 +96,8 @@ bool removeSpare(int infoFd, const QByteArray &name, qint64 ageNs, qint64 nowNs)
         return false;
     bool removed = false;
     struct stat held;
-    if (::fstat(fd, &held) == 0 && S_ISREG(held.st_mode)
+    // A spare with a second name stays: that name would go with it.
+    if (::fstat(fd, &held) == 0 && S_ISREG(held.st_mode) && held.st_nlink <= 1
         && nowNs - nanoseconds(held.st_ctim) > ageNs
         && scratchIo().flock(fd, LOCK_EX | LOCK_NB) == 0) {
         // The name must still name the file held.
@@ -142,7 +143,8 @@ void tidyOne(int trashFd, const QString &trash, qint64 ageNs, qint64 nowNs, Tras
                     empty.append(shownPath(trashBytes + "/files/" + bare));
                 continue;
             }
-            if (nowNs - nanoseconds(record.st_mtim) > ageNs
+            // A record with a second name is left: the data lives on under the other name.
+            if (record.st_nlink <= 1 && nowNs - nanoseconds(record.st_mtim) > ageNs
                 && ::unlinkat(infoFd, name.constData(), 0) == 0) {
                 ++result->removedRecords;
             }
