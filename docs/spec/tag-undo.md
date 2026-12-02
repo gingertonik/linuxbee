@@ -112,6 +112,11 @@ its entries are (UN-RAW).
 
 ## UN-RAW: the file's own entries come back
 
+In ID3v2 too, a Rating change keeps the file's `TXXX:RATING` entries by name
+(2g-rating-txxx): the save takes such a frame out where it is or would become
+the Rating (tag-writing.md, W-RATING), and the put-back gives it back. The
+`POPM` frames stay UN-RATING's.
+
 What a field shows can be read from several entries of the file, and
 some of them the reader does not show: a second freeform BPM beside an
 MPEG-4 `tmpo`, a Vorbis `DISCTOTAL` beside `TOTALDISCS`, the total in an
