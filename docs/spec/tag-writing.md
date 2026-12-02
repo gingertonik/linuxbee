@@ -94,7 +94,12 @@ An entry is refused when:
   (`TITLE`; `WORK` in ID3v2, Grouping's home), and taking it out is
   changing the field. Before, `--clear-other TITLE` said `unchanged`
   when alone and took the Title out beside any other change. A
-  `putBack` change is not refused so.
+  `putBack` change is not refused so. **`RATING` counts as a home in
+  every family** (2g-rating; the review of 2g-tags, item 1): Rating has
+  no keys in W-TABLE, but R-RATING reads it from the `RATING` text key
+  (`TXXX:RATING` in ID3v2), so `--clear-other RATING` beside another
+  change took the Rating out. Where a POPM frame wins, the reader shows
+  the losing text in `other`, and it may be taken out.
 - an `other` key is `METADATA_BLOCK_PICTURE`, with values or without:
   that belongs to `pictures`;
 - a picture has no data.
