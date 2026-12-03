@@ -402,6 +402,15 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
         for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it)
             keepWholeOrNot({ it.key().toUpper() });
     }
+    // UN-RAW, rule (a): where an ID3v2 Rating change could not keep the TXXX:RATING text by name,
+    // it is kept by its values, as RATING in other, and the put-back writes it back.
+    if (changes.fields.contains(QStringLiteral("Rating"))
+        && !kept.entries.contains(QStringLiteral("RATING"))
+        && !kept.other.contains(QStringLiteral("RATING"))) {
+        if (const std::optional<QStringList> texts = readRatingTexts(path);
+            texts && !texts->isEmpty())
+            kept.other.insert(QStringLiteral("RATING"), *texts);
+    }
     // UN-RATING: the frames themselves, not the stars they read as.
     if (changes.fields.contains(QStringLiteral("Rating")) || changes.ratingFrames)
         kept.ratingFrames = readRatingFrames(path);

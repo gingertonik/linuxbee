@@ -121,6 +121,11 @@ WriteResult writeTags(
 // with no such frame.
 std::optional<QList<RatingFrame>> readRatingFrames(const QString &filePath);
 
+// W-RATING, TXXX:RATING: the values of the ID3v2 TXXX frames described RATING (any letters) that
+// read as a rating, in order (MP3, WAV). Nothing for a file that is not of the ID3v2 family or
+// cannot be read; an empty list for one with no such frame.
+std::optional<QStringList> readRatingTexts(const QString &filePath);
+
 // W-RATING: the POPM byte written for a star rating (0.5 to 5 in halves).
 // Returns 0 for anything else.
 int popmFromRating(double stars);
