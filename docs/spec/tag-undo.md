@@ -110,13 +110,38 @@ tools and `linuxbeectl` cannot give such a key a value. The field goes
 under a name the change does not give back (W-SECONDNAME). A key whose entries UN-RECORD kept is not written by its values:
 its entries are (UN-RAW).
 
+## UN-WHOLE-TAG: an APEv2 tag and a RIFF INFO chunk come back whole
+
+(The owner's ruling, 12-02: Remove Tags (All tags) is to take these out, after
+Undo can keep and give them back in full.) Every write a step keeps for an MP3
+keeps the file's APEv2 tag, and for a WAV its RIFF INFO chunk, by their bytes
+as they were before the first write of the step to that file; a file with none
+keeps "none". The put-back makes the file's APEv2 tag, or INFO chunk, exactly
+those bytes: none where none was kept, and an INFO chunk back before the chunk
+that followed it. A file that holds them already is not written for them. It
+is done on the copy, before the copy replaces the file (WS-ORDER), so the file
+is changed whole or not at all.
+
+- The tag library rewrites an APEv2 tag on every save of an MP3 (it sorts the
+  items): kept so, Undo gives it back byte for byte all the same.
+- With these kept whole, the ID3v2 entries of an MP3 with an APEv2 tag and of a
+  WAV with an INFO chunk are kept by name too (UN-RAW). A key the reader shows
+  only from the APEv2 tag or the INFO chunk keeps "no entries" in the ID3v2 tag,
+  so the put-back does not write it there.
+- Known and left: an APEv2 tag at the start of an MP3, a Lyrics3 block between
+  the APEv2 and ID3v1 tags (the tag is then not found, and is kept as none), and
+  a second INFO chunk (the first is kept, and the put-back leaves only it).
+  The ID3v1 tag is not kept: it is a copy of the ID3v2 tag that every save writes
+  (W-ID3V1), the put-back too.
+
 ## UN-RAW: the file's own entries come back
 
 In ID3v2 too, a Rating change keeps the file's `TXXX:RATING` entries by name
 (2g-rating-txxx): the save takes such a frame out where it is or would become
 the Rating (tag-writing.md, W-RATING), and the put-back gives it back. The
 `POPM` frames stay UN-RATING's. Where the file's entries cannot be kept by
-name (an MP3 with an APEv2 tag, a WAV with a RIFF INFO chunk), the
+name (since UN-WHOLE-TAG, an ID3v2 tag the reader cannot cover, such as an MP3
+with only an ID3v1 tag), the
 `TXXX:RATING` text is kept by its values, as `RATING` in `other`, and the
 put-back writes it back so (rule (a), ruled 12-02; the review of round 1: 63 of
 2,000 rated copies read unrated after Undo). Known and left: kept so, the
