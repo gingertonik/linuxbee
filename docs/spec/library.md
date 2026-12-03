@@ -105,7 +105,10 @@ up (fix-h2a2f; the review of fix-h2a2c, needs-planner 1). A held
 `-journal` beside a free old copy stays and is not said; the copy goes.
 A `-journal` beside a copy that could not be checked is not checked
 either: it is listed with its copy, as one it could not check (fix-u2b;
-it had been said only once the copy went).
+it had been said only once the copy went). Only a `-journal` that is a
+regular file is listed so: a link or a folder of that name is not
+listed, and it and what it leads to stay (2g-start-rows; the review of
+fix-u2b, M12).
 A copy or `-journal` that was free and old, but whose removal was
 refused, stays and is said as not removed, with the reason's words of
 L-SETASIDE (`the folder could not be written` for EACCES and EPERM,
@@ -155,7 +158,9 @@ checked beside the library, not checked among the playlists,
 not removed beside the library, not removed among the playlists.
 The application makes these with `library/startleftovers.h`
 (fix-u2b): `sweepAtStart()` gathers the opening's lists and sweeps
-the playlists once, `startLeftoverLines()` gives the lines for standard
+the playlists once, `libraryLeftovers()` gathers the opening's lists
+alone (linuxbeectl writes `startLeftoverLines()` of these, after
+`linuxbeectl: `, so its words are the application's: 2g-start-rows), `startLeftoverLines()` gives the lines for standard
 error, and `startLine(step, left)` the status bar's start line, so the
 counts are those of the lists (R6 of fix-h2a2f's review). The status bar's start line is
 `startLine()`: the count first, then the step without the copy's place,

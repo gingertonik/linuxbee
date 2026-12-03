@@ -15,6 +15,12 @@ StartLeftovers sweepAtStart(const Library &library, PlaylistStore &playlists)
     return left;
 }
 
+// 2g-start-rows: the stub of the red commit; the fix replaces it.
+StartLeftovers libraryLeftovers(const Library &)
+{
+    return StartLeftovers();
+}
+
 QString startLine(const SchemaStep &step, const StartLeftovers &left)
 {
     const QString counted
