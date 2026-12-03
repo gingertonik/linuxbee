@@ -62,7 +62,7 @@ struct TagChanges {
     // entry that reads into it (but an MPEG-4 raw item) and writes these in place of the key's
     // values; an empty list takes them all out. A key with no row here is written by its values.
     QMap<QString, QList<StorageEntry>> entries;
-    // UN-WHOLE-TAG, only with putBack: an MP3's APEv2 tag, or a WAV's first RIFF INFO chunk, as
+    // UN-WHOLE-TAG: with putBack, an MP3's APEv2 tag, or a WAV's first RIFF INFO chunk, as
     // its bytes were before the first write of the step; empty bytes mean there was none. The
     // writer makes the copy's tag or chunk exactly these, before the copy replaces the file. For
     // an INFO chunk, `infoBefore` is the ID of the chunk that followed it (empty: it was last).
