@@ -4,21 +4,21 @@
 
 namespace linuxbee {
 
-StartLeftovers sweepAtStart(const Library &library, PlaylistStore &playlists)
+StartLeftovers libraryLeftovers(const Library &library)
 {
     StartLeftovers left;
     left.removedBesideLibrary = library.leftoversAtOpening();
     left.uncheckedBesideLibrary = library.leftoversUncheckedAtOpening();
     left.notRemovedBesideLibrary = library.leftoversNotRemovedAtOpening();
-    left.removedAmongPlaylists
-        = playlists.removeLeftovers(&left.uncheckedAmongPlaylists, &left.notRemovedAmongPlaylists);
     return left;
 }
 
-// 2g-start-rows: the stub of the red commit; the fix replaces it.
-StartLeftovers libraryLeftovers(const Library &)
+StartLeftovers sweepAtStart(const Library &library, PlaylistStore &playlists)
 {
-    return StartLeftovers();
+    StartLeftovers left = libraryLeftovers(library);
+    left.removedAmongPlaylists
+        = playlists.removeLeftovers(&left.uncheckedAmongPlaylists, &left.notRemovedAmongPlaylists);
+    return left;
 }
 
 QString startLine(const SchemaStep &step, const StartLeftovers &left)

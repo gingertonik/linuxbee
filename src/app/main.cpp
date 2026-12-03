@@ -167,7 +167,8 @@ int main(int argc, char *argv[])
     QDir().mkpath(dataDir + QStringLiteral("/playlists"));
     linuxbee::PlaylistStore playlists(dataDir + QStringLiteral("/playlists"));
     // L-OPEN-LEFTOVERS, Y-LEFTOVERS: the half-made files a kill left are said, after the schema
-    // line, to standard error; the two counts together go to the status bar.
+    // line, to standard error; the three counts (removed, not checked, not removed) go to the
+    // status bar.
     const linuxbee::StartLeftovers left = linuxbee::sweepAtStart(*library, playlists);
     {
         QTextStream err(stderr);
