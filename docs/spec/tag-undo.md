@@ -197,8 +197,8 @@ has been tried and has given back the file:
 - the trial must end Ok or Unchanged; the reader must show the fields the file
   showed before the step's first write; and nothing outside the tags may be
   lost (`lostOutsideTheTags`): a WAV keeps every chunk but INFO and the ID3
-  chunks the tag library itself reads (asked of it), in order and byte for
-  byte, and its INFO chunk exactly; an MP3 keeps
+  chunks the tag library itself reads (asked of it), each as often as
+  before and byte for byte, in any order, and its INFO chunk exactly; an MP3 keeps
   the bytes between its ID3v2 tag and its APEv2 and ID3v1 tags, and its APEv2
   tag exactly;
 - otherwise the write is refused with words, the copy and the spare go, and
@@ -212,10 +212,36 @@ chunk behind one the library stops at, must come back. The rules of the
 first write before this one stay, as plainer words for the shapes they name
 (a chunk ID outside 32-127, an ID3 chunk in mixed case, refused as "a chunk of
 the file is not one the tag library reads"). The trial runs at each write of a
-step, against what the step keeps; its cost on a disk that clones files is
-about 0.02 s, and elsewhere about one more copy of the file (reply section
-94). It runs only where a whole tag is kept, and never when a caller hands
+step, against what the step keeps. It needs room beside the file for about
+three more copies of it while it runs (the save's copy, the spare, and the
+spare's own save). Measured by the review of round 5 on a 1 GB WAV, a Title
+edit took 0.33 s against 0.01 s without the trial on btrfs, and 0.90 s against
+0.25 s on tmpfs; a disk that does not clone files was not measured. It runs only where a whole tag is kept, and never when a caller hands
 `TagUndo` a writer of its own.
+
+**Round 6: in any order.** The tag library takes a WAV's `bext` and `iXML`
+chunks out at every save and puts them back at the end: their bytes move and
+none is lost, and `main` edits such files. Round 5 compared the chunks outside
+the tags in order, and so refused every edit of an ordinary broadcast WAV
+(`bext` or `iXML` before `data`). They are compared as a set now: each chunk of
+the file before must be in the file after as many times, byte for byte,
+wherever it stands. A chunk the tag library drops or writes back otherwise (a
+second `bext`; an `iXML` holding a Latin-1 byte, which it re-encodes) is still
+a loss, and the edit is refused; `main` loses those bytes at any save.
+
+A refusal of the trial says why, beginning `the change is not made: `; where
+the disk has less room than the file, it says `the disk is full`. The tag
+editor and the tag tools show those words (tag-editor.md, E-SAVE step 4).
+
+Undo checks its own copy the same way before its own swap: the fields, and
+nothing lost outside the tags, against the file as it is then. A file changed
+since the write in a way UN-SAME does not see (in place, its size and
+modification time put back) is not written into when the Undo would lose what
+it now holds: it is in `failed`, with the words `Undo is not made: ...`, and
+stays kept. (The review of round 5 proposed the status-change time in UN-SAME
+instead; that would turn a file marked read-only meanwhile, or moved away and
+back, from `failed` or `restored` into `changed`, which UN-KEEP and UN-MOVED
+rule otherwise.)
 
 Known and left: a tag whose only frame the tag library drops (n03) counts as
 none, and its bytes go at Undo; `main` loses the same bytes at any save.
