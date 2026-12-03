@@ -130,9 +130,12 @@ edit. `edits()` gives the edited fields and their text;
    `Could not save F of N: NAMES` (F the number of failures, N the number
    of tracks open, NAMES the file names with `, ` between) and the dialog
    stays open. Saving again writes only what is still to do.
-   A file refused as `HardLinked` or `ChangedOnDisk` (tag-safe-save.md)
-   is named with its reason, the result's first `problems` line, in
-   round brackets after a space: `01.flac (the file has 2 names ...)`.
+   A file whose save gave words (`HardLinked`, `ChangedOnDisk`,
+   tag-safe-save.md; a refusal of the trial of Undo, tag-undo.md; any
+   result with `problems`) is named with its reason, the result's first
+   `problems` line, in round brackets after a space:
+   `01.flac (the file has 2 names ...)`. A file refused with no words is
+   named alone.
 
 With nothing edited, Save closes the dialog without calling the saver.
 

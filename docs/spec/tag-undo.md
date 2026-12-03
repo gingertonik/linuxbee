@@ -110,13 +110,150 @@ tools and `linuxbeectl` cannot give such a key a value. The field goes
 under a name the change does not give back (W-SECONDNAME). A key whose entries UN-RECORD kept is not written by its values:
 its entries are (UN-RAW).
 
+## UN-WHOLE-TAG: an APEv2 tag and a RIFF INFO chunk come back whole
+
+(The owner's ruling, 12-02: Remove Tags (All tags) is to take these out, after
+Undo can keep and give them back in full.) Every write a step keeps for an MP3
+keeps the file's APEv2 tag, and for a WAV its RIFF INFO chunk, by their bytes
+as they were before the first write of the step to that file; a file with none
+keeps "none". The put-back makes the file's APEv2 tag, or INFO chunk, exactly
+those bytes: none where none was kept, and an INFO chunk back before the chunk
+that followed it. A file that holds them already is not written for them. It
+is done on the copy, before the copy replaces the file (WS-ORDER), so the file
+is changed whole or not at all.
+
+- The tag library rewrites an APEv2 tag on every save of an MP3 (it sorts the
+  items): kept so, Undo gives it back byte for byte all the same.
+- With these kept whole, the ID3v2 entries of an MP3 with an APEv2 tag and of a
+  WAV with an INFO chunk are kept by name too (UN-RAW). A key the reader shows
+  only from the APEv2 tag or the INFO chunk keeps "no entries" in the ID3v2 tag,
+  so the put-back does not write it there.
+- Known and left: an APEv2 tag at the start of an MP3, a Lyrics3 block between
+  the APEv2 and ID3v1 tags (the tag is then not found, and is kept as none).
+  A second INFO chunk is refused at the first write (round 2).
+  The ID3v1 tag is not kept: it is a copy of the ID3v2 tag that every save writes
+  (W-ID3V1), the put-back too.
+
+**Round 2: a doubt is a refusal at the first write.** A file whose APEv2
+tag or INFO chunk cannot be kept as it will be given back is refused when the
+step's first write to it is asked, before anything is written: never found out
+at Undo, after the change is made (the review of round 1: the change then
+stayed, or Undo took out a tag the change left alone). Refused so:
+
+- an APEv2 footer whose size reaches into the ID3v2 tag at the start;
+- a LIST chunk that runs past the end of the file;
+- more than one INFO chunk (Undo keeps one, and the second would be lost:
+  x13);
+- a tag or chunk larger than 64 MiB, or one that cannot be read.
+
+A copy whose INFO chunk is as kept is not written for it, whatever its RIFF
+size says.
+
+**A file that had no ID3v2 tag has none after Undo** (w02). Where an MP3 had
+no ID3v2 tag before the step but had an APEv2 tag, or a WAV had no ID3 chunk
+but had an INFO chunk, the change makes one; the put-back takes it out, and
+the file shows what its APEv2 tag or INFO chunk holds, as before. (Round 1 kept
+"no entries" for the keys the reader showed from INFO, and left the rest of the
+new ID3 chunk, which the reader then showed in place of INFO.)
+
+**Round 3: an ID3v2 tag of no frame counts as none.** "Had no ID3v2 tag"
+is judged by the tag's frames, not by its presence: the tag library reads an
+empty or junk ID3 chunk, or a header of size 0, as an ID3v2 tag with no frame,
+and such a file is put back as one with none (the review of round 2: y03, y04,
+y05, y10). Its empty or junk ID3 chunk is not given back; it holds no value,
+and a plain save replaces it as well. An INFO chunk whose follower was an ID3
+chunk that is gone by the put-back goes at the end (y12; any other follower
+gone is still refused). The put-back does not ask the copy's RIFF size before
+it takes the ID3 chunk out; it writes it (y06, as for the INFO chunk).
+
+**Round 4: what the first write accepts, every put-back gives back.** A
+put-back works on the copy the tag library has just saved, not on the file the
+first write looked at; no check of the copy's shape may refuse what the first
+write accepted (the review of round 3: the RIFF size asked of the copy, the
+third time). So:
+
+- the RIFF size of the copy is written, never asked first (y06, u02, u03, u08);
+- a WAV with an INFO chunk whose chunks do not run to its end (a truncated data
+  chunk, x09; an odd last chunk with no pad byte, x10 and y02) is refused at the
+  first write; the same file with no INFO chunk is saved as before;
+- a file judged to have had no ID3v2 tag (its first tag holds no frame) with a
+  real ID3v2 tag behind it (n07; v04, v09, v14, v15 for a WAV) is refused at the
+  first write: Undo would take both out;
+- an INFO chunk's follower gone from the copy is refused unless it was an ID3
+  chunk (y12); the tag library's save takes out only ID3 and INFO chunks.
+
+**Round 5: verify, do not predict.** Four rounds listed the shapes that
+the put-back could not give back, and each review found one more: the tag
+library walks a WAV otherwise than linuxBee does (it stops at a chunk ID with a
+byte outside 32-127, reads a non-zero pad byte as the next chunk, reads ID3
+only from `ID3 ` and `id3 `). So a first write whose step keeps an APEv2 tag
+(MP3) or an INFO chunk (WAV) is made only when the Undo that would follow it
+has been tried and has given back the file:
+
+- when the save's copy is complete and before it replaces the file (WS-HOOK),
+  the copy is copied to a spare name beside it and the put-back that Undo
+  would write is saved over that spare (the pictures left out; they are in the
+  ID3v2 tag, which is not compared);
+- the trial must end Ok or Unchanged; the reader must show the fields the file
+  showed before the step's first write; and nothing outside the tags may be
+  lost (`lostOutsideTheTags`): a WAV keeps every chunk but INFO and the ID3
+  chunks the tag library itself reads (asked of it), each as often as
+  before and byte for byte, in any order, and its INFO chunk exactly; an MP3 keeps
+  the bytes between its ID3v2 tag and its APEv2 and ID3v1 tags, and its APEv2
+  tag exactly;
+- otherwise the write is refused with words, the copy and the spare go, and
+  the file is as it was. The spare goes in every case.
+
+A difference of walks therefore ends in a refusal, never in a loss: the
+comparison is linuxBee's, and a shape it cannot walk to its end is a loss to
+it. Only the chunks the tag library itself reads as tags are left out of it,
+asked of the library and not judged by name: a chunk named `Id3 `, or an `ID3 `
+chunk behind one the library stops at, must come back. The rules of the
+first write before this one stay, as plainer words for the shapes they name
+(a chunk ID outside 32-127, an ID3 chunk in mixed case, refused as "a chunk of
+the file is not one the tag library reads"). The trial runs at each write of a
+step, against what the step keeps. It needs room beside the file for about
+three more copies of it while it runs (the save's copy, the spare, and the
+spare's own save). Measured by the review of round 5 on a 1 GB WAV, a Title
+edit took 0.33 s against 0.01 s without the trial on btrfs, and 0.90 s against
+0.25 s on tmpfs; a disk that does not clone files was not measured. It runs only where a whole tag is kept, and never when a caller hands
+`TagUndo` a writer of its own.
+
+**Round 6: in any order.** The tag library takes a WAV's `bext` and `iXML`
+chunks out at every save and puts them back at the end: their bytes move and
+none is lost, and `main` edits such files. Round 5 compared the chunks outside
+the tags in order, and so refused every edit of an ordinary broadcast WAV
+(`bext` or `iXML` before `data`). They are compared as a set now: each chunk of
+the file before must be in the file after as many times, byte for byte,
+wherever it stands. A chunk the tag library drops or writes back otherwise (a
+second `bext`; an `iXML` holding a Latin-1 byte, which it re-encodes) is still
+a loss, and the edit is refused; `main` loses those bytes at any save.
+
+A refusal of the trial says why, beginning `the change is not made: `; where
+the disk has less room than the file, it says `the disk is full`. The tag
+editor and the tag tools show those words (tag-editor.md, E-SAVE step 4).
+
+Undo checks its own copy the same way before its own swap: the fields, and
+nothing lost outside the tags, against the file as it is then. A file changed
+since the write in a way UN-SAME does not see (in place, its size and
+modification time put back) is not written into when the Undo would lose what
+it now holds: it is in `failed`, with the words `Undo is not made: ...`, and
+stays kept. (The review of round 5 proposed the status-change time in UN-SAME
+instead; that would turn a file marked read-only meanwhile, or moved away and
+back, from `failed` or `restored` into `changed`, which UN-KEEP and UN-MOVED
+rule otherwise.)
+
+Known and left: a tag whose only frame the tag library drops (n03) counts as
+none, and its bytes go at Undo; `main` loses the same bytes at any save.
+
 ## UN-RAW: the file's own entries come back
 
 In ID3v2 too, a Rating change keeps the file's `TXXX:RATING` entries by name
 (2g-rating-txxx): the save takes such a frame out where it is or would become
 the Rating (tag-writing.md, W-RATING), and the put-back gives it back. The
 `POPM` frames stay UN-RATING's. Where the file's entries cannot be kept by
-name (an MP3 with an APEv2 tag, a WAV with a RIFF INFO chunk), the
+name (since UN-WHOLE-TAG, an ID3v2 tag the reader cannot cover, such as an MP3
+with only an ID3v1 tag), the
 `TXXX:RATING` text is kept by its values, as `RATING` in `other`, and the
 put-back writes it back so (rule (a), ruled 12-02; the review of round 1: 63 of
 2,000 rated copies read unrated after Undo). Known and left: kept so, the

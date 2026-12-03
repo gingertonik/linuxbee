@@ -62,11 +62,24 @@ struct TagChanges {
     // entry that reads into it (but an MPEG-4 raw item) and writes these in place of the key's
     // values; an empty list takes them all out. A key with no row here is written by its values.
     QMap<QString, QList<StorageEntry>> entries;
+    // UN-WHOLE-TAG, only with putBack: an MP3's APEv2 tag, or a WAV's first RIFF INFO chunk, as
+    // its bytes were before the first write of the step; empty bytes mean there was none. The
+    // writer makes the copy's tag or chunk exactly these, before the copy replaces the file. For
+    // an INFO chunk, `infoBefore` is the ID of the chunk that followed it (empty: it was last).
+    std::optional<QByteArray> apeTag;
+    std::optional<QByteArray> infoChunk;
+    QByteArray infoBefore;
+    // UN-WHOLE-TAG round 2 (w02), only with putBack: the file had no ID3v2 tag (no ID3 chunk)
+    // before the step's first write, but had an APEv2 tag (an INFO chunk). The writer takes the
+    // ID3v2 tag the change made out of the copy after the kept tag is put back, and the put-back is
+    // not unchanged while one is there. Meaningless for another kind of file.
+    bool noId3v2 = false;
 
     bool isEmpty() const
     {
         return fields.isEmpty() && other.isEmpty() && !pictures.has_value()
-            && !ratingFrames.has_value() && entries.isEmpty();
+            && !ratingFrames.has_value() && entries.isEmpty() && !apeTag.has_value()
+            && !infoChunk.has_value();
     }
 };
 

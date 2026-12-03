@@ -1,6 +1,7 @@
 #include "tagwriter.h"
 
 #include "files/names.h"
+#include "tags/tagwriter_p.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -50,6 +52,7 @@
 #include "mp4raw.h"
 #include "storageentries_p.h"
 #include "tagreader.h"
+#include "wholetags.h"
 
 namespace linuxbee {
 
@@ -1298,6 +1301,27 @@ std::optional<QList<RatingFrame>> readRatingFrames(const QString &filePath)
     }
 }
 
+bool id3v2TagHoldsNoFrame(const QString &filePath)
+{
+    try {
+        const QByteArray name = QFile::encodeName(filePath);
+        TagLib::FileRef ref(name.constData(), false);
+        if (ref.isNull() || !ref.file() || !ref.file()->isValid())
+            return false;
+        const TagLib::ID3v2::Tag *tag = nullptr;
+        if (auto *mpeg = dynamic_cast<TagLib::MPEG::File *>(ref.file())) {
+            if (mpeg->hasID3v2Tag())
+                tag = mpeg->ID3v2Tag();
+        } else if (auto *wav = dynamic_cast<TagLib::RIFF::WAV::File *>(ref.file())) {
+            if (wav->hasID3v2Tag())
+                tag = wav->ID3v2Tag();
+        }
+        return tag && tag->frameList().isEmpty();
+    } catch (...) {
+        return false;
+    }
+}
+
 std::optional<QStringList> readRatingTexts(const QString &filePath)
 {
     try {
@@ -1419,7 +1443,21 @@ WriteResult writeTags(
             = tags::readStorageEntries(filePath, changes.entries.keys());
         entriesAsAre = !have || tags::sameStorageEntries(*have, changes.entries);
     }
-    if (tags::sameTags(read.tags, after) && framesAsAre && entriesAsAre) {
+    // W-UNCHANGED, UN-WHOLE-TAG: a file whose APEv2 tag or INFO chunk is not the kept one is a
+    // change, though the reader shows the same. A kept tag means nothing for another kind of file.
+    bool wholeAsAre = true;
+    if (changes.putBack && changes.apeTag && read.tags.format == QLatin1String("mp3"))
+        wholeAsAre = tags::apeTagIs(filePath, *changes.apeTag);
+    if (changes.putBack && changes.infoChunk && read.tags.format == QLatin1String("wav"))
+        wholeAsAre
+            = wholeAsAre && tags::infoChunkIs(filePath, *changes.infoChunk, changes.infoBefore);
+    // W-UNCHANGED, w02: a put-back is not unchanged while an ID3v2 tag the file did not have is
+    // there.
+    const bool mp3OrWav
+        = read.tags.format == QLatin1String("mp3") || read.tags.format == QLatin1String("wav");
+    if (changes.putBack && changes.noId3v2 && mp3OrWav && tags::id3v2MayBeIn(filePath))
+        wholeAsAre = false;
+    if (tags::sameTags(read.tags, after) && framesAsAre && entriesAsAre && wholeAsAre) {
         result.status = WriteResult::Status::Unchanged;
         return result;
     }
@@ -1546,6 +1584,25 @@ WriteResult writeTags(
         return result;
     }
 
+    // UN-WHOLE-TAG: on the copy, before it is synced and swapped, the APEv2 tag or the INFO chunk
+    // becomes exactly the kept bytes. Where that cannot be done the copy goes and the original is
+    // as it was.
+    if (changes.putBack) {
+        QString problem;
+        if (changes.apeTag && read.tags.format == QLatin1String("mp3"))
+            problem = tags::putApeTag(copyPath, *changes.apeTag);
+        if (problem.isEmpty() && changes.infoChunk && read.tags.format == QLatin1String("wav"))
+            problem = tags::putInfoChunk(copyPath, *changes.infoChunk, changes.infoBefore);
+        // w02: the file had no ID3v2 tag, so the one the change made goes, after the kept tag is
+        // back and the RIFF size is set.
+        if (problem.isEmpty() && changes.noId3v2 && mp3OrWav)
+            problem = tags::takeOutId3v2(copyPath);
+        if (!problem.isEmpty()) {
+            dropCopy();
+            return refusal(WriteResult::Status::Failed, problem);
+        }
+    }
+
     // W-ID3VER, not kept: only an ID3v2.3 tag is read again, once, before the copy replaces
     // the original. The lines go into the result only when the save ends Ok.
     QStringList notKept;
@@ -1617,6 +1674,91 @@ WriteResult writeTags(
     result.status = WriteResult::Status::Ok;
     result.notKept = notKept;
     return result;
+}
+
+// UN-WHOLE-TAG round 6: whether the folder has less room than `size` bytes. False when that could
+// not be asked: the words say "the disk is full" only where it was seen.
+static bool folderHasLessRoomThan(const QString &folder, qint64 size)
+{
+    struct statvfs disk { };
+    if (::statvfs(QFile::encodeName(folder).constData(), &disk) != 0)
+        return false;
+    return qint64(disk.f_bavail) * qint64(disk.f_frsize) < size;
+}
+
+// UN-WHOLE-TAG round 5. The spare is made like the save's own copy (WS-NAME, held while it is
+// ours), so a crash leaves a leftover the start sweep knows. It is taken out by `removeIfFree`
+// once the nested save has put its own file at the name: that call removes only a plain file it can
+// hold and that the name still names.
+QString tryThePutBack(const QString &copy, const QString &original, const TagChanges &putBack,
+    const QMap<QString, QStringList> &fieldsBefore, const QByteArray &kept)
+{
+    QString spare;
+    ScratchHold hold;
+    // Declared after the hold, so it runs before the hold is gone: on every way out, the spare
+    // goes.
+    struct Remover {
+        QString &spare;
+        ScratchHold &hold;
+        ~Remover()
+        {
+            if (spare.isEmpty())
+                return;
+            hold.release();
+            removeIfFree(spare);
+        }
+    } remover { spare, hold };
+    try {
+        const QString folder = QFileInfo(copy).absolutePath();
+        const QString fileName = QFileInfo(original).fileName();
+        int tries = 0;
+        do
+            spare = folder + QLatin1Char('/') + scratchName(fileName);
+        while (QFile::exists(spare) && ++tries < 100);
+        if (QFile::exists(spare)) {
+            spare.clear();
+            return QStringLiteral("no free name was left for the copy to try Undo on");
+        }
+        if (!QFile::copy(copy, spare)) {
+            spare.clear(); // not made here, so not removed here
+            return QStringLiteral("the copy to try Undo on could not be made")
+                + (folderHasLessRoomThan(folder, QFileInfo(copy).size())
+                        ? QStringLiteral(": the disk is full")
+                        : QString());
+        }
+        if (!hold.take(spare, true)) {
+            QFile::remove(spare);
+            spare.clear();
+            return QStringLiteral("the copy to try Undo on could not be held");
+        }
+        // The save below holds its file with a lock of its own: this one lets go, and the file
+        // stays open so that it can still be told from another.
+        hold.unlock();
+        const WriteResult wrote = writeTags(spare, putBack);
+        if (!wrote.ok()) {
+            return QStringLiteral("Undo could not give the file back")
+                + (wrote.problems.isEmpty() ? QString()
+                                            : QStringLiteral(" (")
+                            + wrote.problems.join(QStringLiteral("; ")) + QLatin1Char(')'))
+                + (folderHasLessRoomThan(folder, QFileInfo(copy).size())
+                        ? QStringLiteral(": the disk is full")
+                        : QString());
+        }
+        ReadOptions options;
+        options.pictures = false;
+        options.pictureData = false;
+        const ReadResult shown = readTags(spare, options);
+        if (shown.status != ReadResult::Status::Ok)
+            return QStringLiteral("the file Undo gives back could not be read");
+        if (shown.tags.fields != fieldsBefore)
+            return QStringLiteral("Undo would not show the fields the file showed before");
+        const QString lost = tags::lostOutsideTheTags(original, spare, kept);
+        if (!lost.isEmpty())
+            return QStringLiteral("Undo would not give back all that is outside the tags: ") + lost;
+        return QString();
+    } catch (...) {
+        return QStringLiteral("Undo could not be tried");
+    }
 }
 
 }
