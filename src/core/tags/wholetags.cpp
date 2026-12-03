@@ -165,6 +165,18 @@ ApeSpot findApe(int fd, qint64 size)
         return spot;
     }
     const qint64 start = end - total;
+    // A tag that would reach into the ID3v2 tag at the start of the file is a doubt: the tag
+    // library does not see it so, and the put-back would not find it again in the copy.
+    QByteArray id3;
+    if (size >= 10 && readBytes(fd, size, 0, 10, &id3) && id3.startsWith("ID3")) {
+        const auto b = [&](int i) { return qint64(quint8(id3.at(i)) & 0x7f); };
+        const qint64 id3End = 10 + ((b(6) << 21) | (b(7) << 14) | (b(8) << 7) | b(9))
+            + ((quint8(id3.at(5)) & 0x10) ? 10 : 0);
+        if (start < id3End) {
+            spot.problem = QStringLiteral("it reaches into the ID3v2 tag");
+            return spot;
+        }
+    }
     if (header) {
         QByteArray first;
         if (!readBytes(fd, size, start, 8, &first) || first != "APETAGEX") {
@@ -343,6 +355,24 @@ KeptWhole keepInfoChunk(const QString &path)
         kept.problem = walk.problem;
         return kept;
     }
+    if (!walk.clean) {
+        // The chunk that runs past the end: a LIST chunk there may be an INFO chunk the tag
+        // library reads and rewrites, so it cannot be kept as "none".
+        QByteArray head;
+        if (readBytes(file.fd, file.size, walk.endOfChunks, 4, &head) && head == "LIST") {
+            kept.problem = QStringLiteral("a LIST chunk runs past the end of the file");
+            return kept;
+        }
+    }
+    // x13: Undo keeps one INFO chunk, so a file with two would lose the second at every Undo. That
+    // is a doubt, and a doubt is a refusal at the first write.
+    qsizetype infoChunks = 0;
+    for (const Chunk &chunk : walk.chunks)
+        infoChunks += chunk.info ? 1 : 0;
+    if (infoChunks > 1) {
+        kept.problem = QStringLiteral("the file has more than one INFO chunk");
+        return kept;
+    }
     for (qsizetype i = 0; i < walk.chunks.size(); ++i) {
         const Chunk &chunk = walk.chunks.at(i);
         if (!chunk.info)
@@ -450,11 +480,11 @@ QString putInfoChunk(const QString &copy, const QByteArray &kept, const QByteArr
     if (!walk.clean)
         return QStringLiteral(
             "the INFO chunk could not be given back: a chunk of the copy runs past its end");
+    if (infoAsKept(file.fd, size, walk, kept, before))
+        return QString(); // as kept already: nothing to write, whatever the RIFF size says
     if (walk.riffSize != size - 8)
         return QStringLiteral(
             "the INFO chunk could not be given back: the RIFF size is not the file's size");
-    if (infoAsKept(file.fd, size, walk, kept, before))
-        return QString();
 
     // The INFO chunks the copy holds go, last first; the kept one then goes before the chunk that
     // followed it. Each step starts from what the file is now.
@@ -496,6 +526,114 @@ QString putInfoChunk(const QString &copy, const QByteArray &kept, const QByteArr
     if (!after.ok || !after.clean || after.riffSize != size - 8
         || !infoAsKept(file.fd, size, after, kept, before)) {
         return QStringLiteral("the INFO chunk in the copy is not the kept one");
+    }
+    return QString();
+}
+
+// ---- no ID3v2 tag where there was none (w02) -------------------------------------------------
+
+namespace {
+
+// The size of the ID3v2 tag that starts at the beginning of the file, header and footer included;
+// 0 when the file does not start with one; -1 when its header is a doubt.
+qint64 id3v2AtStart(int fd, qint64 size)
+{
+    QByteArray head;
+    if (size < 3 || !readBytes(fd, size, 0, 3, &head) || head != "ID3")
+        return 0;
+    if (!readBytes(fd, size, 0, 10, &head))
+        return -1;
+    qint64 body = 0;
+    for (int i = 6; i < 10; ++i) {
+        const quint8 b = quint8(head.at(i));
+        if ((b & 0x80) != 0)
+            return -1;
+        body = (body << 7) | b;
+    }
+    const qint64 total = 10 + body + ((quint8(head.at(5)) & 0x10) != 0 ? 10 : 0);
+    return total > size ? -1 : total;
+}
+
+bool isWave(int fd, qint64 size)
+{
+    QByteArray head;
+    return readBytes(fd, size, 0, 12, &head) && head.left(4) == "RIFF" && head.mid(8, 4) == "WAVE";
+}
+
+bool isId3Chunk(const Chunk &chunk)
+{
+    return chunk.id.toUpper() == "ID3 ";
+}
+
+}
+
+bool id3v2MayBeIn(const QString &path)
+{
+    const Open file(path, false);
+    if (!file.ok())
+        return true;
+    if (!isWave(file.fd, file.size))
+        return id3v2AtStart(file.fd, file.size) != 0;
+    const Walk walk = walkRiff(file.fd, file.size);
+    if (!walk.ok || !walk.clean)
+        return true;
+    return std::any_of(walk.chunks.cbegin(), walk.chunks.cend(), isId3Chunk);
+}
+
+QString takeOutId3v2(const QString &copy)
+{
+    Open file(copy, true);
+    if (!file.ok())
+        return QStringLiteral("the copy could not be opened to take out the ID3v2 tag");
+    qint64 size = file.size;
+    if (!isWave(file.fd, size)) {
+        // An MP3: the tag at the start goes, the bytes after it move up.
+        for (int round = 0; round < 8; ++round) {
+            const qint64 total = id3v2AtStart(file.fd, size);
+            if (total < 0)
+                return QStringLiteral("the ID3v2 tag in the copy could not be measured");
+            if (total == 0)
+                break;
+            if (!splice(file.fd, size, 0, total, QByteArray()))
+                return QStringLiteral("the ID3v2 tag could not be taken out of the copy");
+            size -= total;
+        }
+        if (id3v2AtStart(file.fd, size) != 0)
+            return QStringLiteral("an ID3v2 tag is still in the copy");
+        return QString();
+    }
+
+    // A WAV: every ID3 chunk goes, last first, and the RIFF size is set.
+    Walk walk = walkRiff(file.fd, size);
+    if (!walk.ok || !walk.clean)
+        return QStringLiteral(
+            "the ID3 chunk could not be taken out: a chunk of the copy runs past its end");
+    if (walk.riffSize != size - 8)
+        return QStringLiteral(
+            "the ID3 chunk could not be taken out: the RIFF size is not the file's size");
+    bool changed = false;
+    for (qsizetype i = walk.chunks.size() - 1; i >= 0; --i) {
+        const Chunk chunk = walk.chunks.at(i);
+        if (!isId3Chunk(chunk))
+            continue;
+        if (!splice(file.fd, size, chunk.at, chunk.span, QByteArray()))
+            return QStringLiteral("the ID3 chunk could not be taken out of the copy");
+        size -= chunk.span;
+        changed = true;
+    }
+    if (!changed)
+        return QString();
+    QByteArray field(4, '\0');
+    qToLittleEndian<quint32>(quint32(size - 8), field.data());
+    if (!writeAt(file.fd, field.constData(), 4, 4))
+        return QStringLiteral("the RIFF size could not be written into the copy");
+    struct stat info { };
+    if (::fstat(file.fd, &info) != 0 || qint64(info.st_size) != size)
+        return QStringLiteral("the copy is not the size the ID3 chunk's removal made it");
+    const Walk after = walkRiff(file.fd, size);
+    if (!after.ok || !after.clean || after.riffSize != size - 8
+        || std::any_of(after.chunks.cbegin(), after.chunks.cend(), isId3Chunk)) {
+        return QStringLiteral("an ID3 chunk is still in the copy");
     }
     return QString();
 }

@@ -39,4 +39,11 @@ bool infoChunkIs(const QString &path, const QByteArray &kept, const QByteArray &
 QString putApeTag(const QString &copy, const QByteArray &kept);
 QString putInfoChunk(const QString &copy, const QByteArray &kept, const QByteArray &before);
 
+// w02, a file that had no ID3v2 tag has none after Undo: whether the file may hold an ID3v2 tag
+// (an MP3's at its start, a WAV's ID3 chunk); true on any doubt. And the copy's ID3v2 tag taken
+// out (every ID3 chunk of a WAV, with the RIFF size set). The empty string when done; else the
+// words for the refusal, for a copy only.
+bool id3v2MayBeIn(const QString &path);
+QString takeOutId3v2(const QString &copy);
+
 }

@@ -69,6 +69,11 @@ struct TagChanges {
     std::optional<QByteArray> apeTag;
     std::optional<QByteArray> infoChunk;
     QByteArray infoBefore;
+    // UN-WHOLE-TAG round 2 (w02), only with putBack: the file had no ID3v2 tag (no ID3 chunk)
+    // before the step's first write, but had an APEv2 tag (an INFO chunk). The writer takes the
+    // ID3v2 tag the change made out of the copy after the kept tag is put back, and the put-back is
+    // not unchanged while one is there. Meaningless for another kind of file.
+    bool noId3v2 = false;
 
     bool isEmpty() const
     {

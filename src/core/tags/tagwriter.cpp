@@ -1428,6 +1428,12 @@ WriteResult writeTags(
     if (changes.putBack && changes.infoChunk && read.tags.format == QLatin1String("wav"))
         wholeAsAre
             = wholeAsAre && tags::infoChunkIs(filePath, *changes.infoChunk, changes.infoBefore);
+    // W-UNCHANGED, w02: a put-back is not unchanged while an ID3v2 tag the file did not have is
+    // there.
+    const bool mp3OrWav
+        = read.tags.format == QLatin1String("mp3") || read.tags.format == QLatin1String("wav");
+    if (changes.putBack && changes.noId3v2 && mp3OrWav && tags::id3v2MayBeIn(filePath))
+        wholeAsAre = false;
     if (tags::sameTags(read.tags, after) && framesAsAre && entriesAsAre && wholeAsAre) {
         result.status = WriteResult::Status::Unchanged;
         return result;
@@ -1564,6 +1570,10 @@ WriteResult writeTags(
             problem = tags::putApeTag(copyPath, *changes.apeTag);
         if (problem.isEmpty() && changes.infoChunk && read.tags.format == QLatin1String("wav"))
             problem = tags::putInfoChunk(copyPath, *changes.infoChunk, changes.infoBefore);
+        // w02: the file had no ID3v2 tag, so the one the change made goes, after the kept tag is
+        // back and the RIFF size is set.
+        if (problem.isEmpty() && changes.noId3v2 && mp3OrWav)
+            problem = tags::takeOutId3v2(copyPath);
         if (!problem.isEmpty()) {
             dropCopy();
             return refusal(WriteResult::Status::Failed, problem);

@@ -86,6 +86,9 @@ struct KeptFile {
     std::optional<QByteArray> apeTag;
     std::optional<QByteArray> infoChunk;
     QByteArray infoBefore;
+    // UN-WHOLE-TAG round 2 (w02): the file had no ID3v2 tag before the first write of the step, as
+    // the reader showed it (MP3 and WAV only; nothing for another kind of file).
+    std::optional<bool> hadNoId3v2;
 };
 
 struct Step {
@@ -433,6 +436,12 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
         kept.infoChunk = whole.bytes;
         kept.infoBefore = whole.before;
     }
+    if (before.tags.format == QLatin1String("mp3") || before.tags.format == QLatin1String("wav")) {
+        bool hasId3v2 = false;
+        for (const QString &type : before.tags.tagTypes)
+            hasId3v2 = hasId3v2 || type.startsWith(QLatin1String("ID3v2"));
+        kept.hadNoId3v2 = !hasId3v2;
+    }
     // UN-RATING: the frames themselves, not the stars they read as.
     if (changes.fields.contains(QStringLiteral("Rating")) || changes.ratingFrames)
         kept.ratingFrames = readRatingFrames(path);
@@ -505,6 +514,8 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
             there->infoChunk = kept.infoChunk;
             there->infoBefore = kept.infoBefore;
         }
+        if (kept.hadNoId3v2 && !there->hadNoId3v2)
+            there->hadNoId3v2 = kept.hadNoId3v2;
         there->identity = kept.identity; // as the last write left it
         d->sweep();
         return result;
@@ -578,6 +589,10 @@ TagUndo::Outcome TagUndo::undo(const Writer &writer)
         change.apeTag = file.apeTag; // UN-WHOLE-TAG
         change.infoChunk = file.infoChunk;
         change.infoBefore = file.infoBefore;
+        // w02: no ID3v2 tag before, and an APEv2 tag or INFO chunk: the one the change made goes.
+        change.noId3v2 = file.hadNoId3v2.value_or(false)
+            && ((file.apeTag && !file.apeTag->isEmpty())
+                || (file.infoChunk && !file.infoChunk->isEmpty()));
         change.putBack = true; // UN-PUTBACK
         bool ready = true;
         if (file.pictures) {
