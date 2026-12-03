@@ -2,6 +2,7 @@
 
 #include <QFile>
 #include <QList>
+#include <QSet>
 #include <QtEndian>
 
 #include <algorithm>
@@ -10,6 +11,9 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include <tfilestream.h>
+#include <wavfile.h>
 
 // Contract: docs/spec/tag-undo.md (UN-WHOLE-TAG).
 namespace linuxbee::tags {
@@ -329,6 +333,25 @@ bool hasInfo(const Walk &walk)
     return false;
 }
 
+// Whether the tag library walks the file's chunks as `walk` does. It stops at the first chunk
+// whose ID is not four characters from 32 to 127 (and reads an odd chunk's non-zero pad byte as
+// the next chunk's start when such an ID follows it), and saves a new chunk right after the last
+// chunk it read; so the copy it saves would not walk clean, or an ID3 chunk it never read would go
+// at Undo. It reads an ID3v2 tag only from a chunk named `ID3 ` or `id3 `.
+bool walkedAsTheTagLibraryDoes(const Walk &walk)
+{
+    for (const Chunk &chunk : walk.chunks) {
+        for (const char c : chunk.id) {
+            const auto b = quint8(c);
+            if (b < 32 || b > 127)
+                return false;
+        }
+        if (chunk.id.toUpper() == "ID3 " && chunk.id != "ID3 " && chunk.id != "id3 ")
+            return false;
+    }
+    return true;
+}
+
 }
 
 // ---- the public part ------------------------------------------------------------------------
@@ -392,6 +415,12 @@ KeptWhole keepInfoChunk(const QString &path)
         infoChunks += chunk.info ? 1 : 0;
     if (infoChunks > 1) {
         kept.problem = QStringLiteral("the file has more than one INFO chunk");
+        return kept;
+    }
+    // A WAV with an INFO chunk whose chunks the tag library does not read as they are is a doubt
+    // at the first write: the put-back works on the copy that library saved.
+    if (infoChunks > 0 && !walkedAsTheTagLibraryDoes(walk)) {
+        kept.problem = QStringLiteral("a chunk of the file is not one the tag library reads");
         return kept;
     }
     for (qsizetype i = 0; i < walk.chunks.size(); ++i) {
@@ -572,9 +601,11 @@ bool isWave(int fd, qint64 size)
     return readBytes(fd, size, 0, 12, &head) && head.left(4) == "RIFF" && head.mid(8, 4) == "WAVE";
 }
 
+// The tag library reads an ID3v2 tag from a chunk named exactly `ID3 ` or `id3 `, and from none
+// other (a chunk named `Id3 ` is a chunk like any other to it).
 bool isId3Chunk(const Chunk &chunk)
 {
-    return chunk.id.toUpper() == "ID3 ";
+    return chunk.id == "ID3 " || chunk.id == "id3 ";
 }
 
 }
@@ -682,10 +713,166 @@ QString takeOutId3v2(const QString &copy)
     return QString();
 }
 
-// UN-WHOLE-TAG round 5: the stub of the red commit; the fix replaces it.
-QString lostOutsideTheTags(const QString &, const QString &, const QByteArray &)
+// ---- what outside the tags is not given back (round 5) --------------------------------------
+
+namespace {
+
+// A read-only stream, held before the WAV file that uses it is made.
+struct ReadOnlyStream {
+    TagLib::FileStream stream;
+    explicit ReadOnlyStream(const char *name)
+        : stream(name, true)
+    {
+    }
+};
+
+// A WAV as the tag library walks it. The chunk accessors are protected, so this opens them; no
+// audio properties are read, and the file is opened for reading only.
+class LibraryWalk : private ReadOnlyStream, public TagLib::RIFF::WAV::File {
+public:
+    explicit LibraryWalk(const QByteArray &name)
+        : ReadOnlyStream(name.constData())
+        , TagLib::RIFF::WAV::File(&stream, false)
+    {
+    }
+    using TagLib::RIFF::File::chunkCount;
+    using TagLib::RIFF::File::chunkName;
+    using TagLib::RIFF::File::chunkOffset;
+};
+
+// The offsets of the data of the chunks the tag library reads an ID3v2 tag from: those of its own
+// chunk list (it stops at a chunk ID with a byte outside 32-127) named `ID3 ` or `id3 `. False when
+// the file could not be opened by it.
+bool libraryId3Data(const QString &path, QSet<qint64> *offsets)
 {
+    const QByteArray name = QFile::encodeName(path);
+    LibraryWalk file(name);
+    if (!file.isValid())
+        return false;
+    for (unsigned int i = 0; i < file.chunkCount(); ++i) {
+        const TagLib::ByteVector id = file.chunkName(i);
+        if (id == "ID3 " || id == "id3 ")
+            offsets->insert(qint64(file.chunkOffset(i)));
+    }
+    return true;
+}
+
+// Whether `count` bytes at `atA` of one file are the `count` bytes at `atB` of the other, read in
+// blocks.
+bool sameBytes(int fdA, qint64 atA, int fdB, qint64 atB, qint64 count)
+{
+    QByteArray x;
+    QByteArray y;
+    for (qint64 done = 0; done < count;) {
+        const qint64 n = std::min(kBlock, count - done);
+        x.resize(qsizetype(n));
+        y.resize(qsizetype(n));
+        if (!readAt(fdA, x.data(), n, atA + done) || !readAt(fdB, y.data(), n, atB + done)
+            || x != y)
+            return false;
+        done += n;
+    }
+    return true;
+}
+
+// The chunks of a WAV that are neither its INFO chunk nor an ID3 chunk the tag library reads.
+QList<Chunk> chunksOutsideTheTags(const Walk &walk, const QSet<qint64> &readAsId3)
+{
+    QList<Chunk> outside;
+    for (const Chunk &chunk : walk.chunks) {
+        if (chunk.info || readAsId3.contains(chunk.at + 8))
+            continue;
+        outside.append(chunk);
+    }
+    return outside;
+}
+
+QString lostFromWav(const Open &a, const Open &b, const QString &before, const QString &after,
+    const QByteArray &kept)
+{
+    const Walk walkA = walkRiff(a.fd, a.size);
+    const Walk walkB = walkRiff(b.fd, b.size);
+    if (!walkA.ok || !walkA.clean)
+        return QStringLiteral("the chunks of the file before do not run to its end");
+    if (!walkB.ok || !walkB.clean)
+        return QStringLiteral("the chunks of the file after do not run to its end");
+    QSet<qint64> id3A;
+    QSet<qint64> id3B;
+    if (!libraryId3Data(before, &id3A) || !libraryId3Data(after, &id3B))
+        return QStringLiteral("the tag library could not list the chunks of the file");
+    const QList<Chunk> outsideA = chunksOutsideTheTags(walkA, id3A);
+    const QList<Chunk> outsideB = chunksOutsideTheTags(walkB, id3B);
+    if (outsideA.size() != outsideB.size()) {
+        return QStringLiteral("%1 chunks outside the tags were there and %2 are left")
+            .arg(outsideA.size())
+            .arg(outsideB.size());
+    }
+    for (qsizetype i = 0; i < outsideA.size(); ++i) {
+        const Chunk &x = outsideA.at(i);
+        const Chunk &y = outsideB.at(i);
+        if (x.span != y.span || !sameBytes(a.fd, x.at, b.fd, y.at, x.span)) {
+            return QStringLiteral("the chunk %1 (number %2 outside the tags) is not as it was")
+                .arg(QString::fromLatin1(x.id.toPercentEncoding()))
+                .arg(i + 1);
+        }
+    }
+    if (kept.isEmpty())
+        return QString();
+    qsizetype infos = 0;
+    QByteArray now;
+    for (const Chunk &chunk : walkB.chunks) {
+        if (!chunk.info)
+            continue;
+        ++infos;
+        if (chunk.span != qint64(kept.size())
+            || !readBytes(b.fd, b.size, chunk.at, chunk.span, &now))
+            now.clear();
+    }
+    if (infos != 1 || now != kept)
+        return QStringLiteral("the INFO chunk is not the kept one");
     return QString();
+}
+
+QString lostFromMp3(const Open &a, const Open &b, const QByteArray &kept)
+{
+    const qint64 startA = id3v2AtStart(a.fd, a.size);
+    const qint64 startB = id3v2AtStart(b.fd, b.size);
+    if (startA < 0 || startB < 0)
+        return QStringLiteral("the ID3v2 tag at the start of a file could not be measured");
+    const ApeSpot apeA = findApe(a.fd, a.size);
+    const ApeSpot apeB = findApe(b.fd, b.size);
+    if (!apeA.ok || !apeB.ok)
+        return QStringLiteral("the end of a file could not be read for its tags");
+    if (startA > apeA.start || startB > apeB.start)
+        return QStringLiteral("a tag at the end of a file reaches into the tag at its start");
+    const qint64 lengthA = apeA.start - startA;
+    const qint64 lengthB = apeB.start - startB;
+    if (lengthA != lengthB)
+        return QStringLiteral("the bytes between the tags are %1 and were %2")
+            .arg(lengthB)
+            .arg(lengthA);
+    if (!sameBytes(a.fd, startA, b.fd, startB, lengthA))
+        return QStringLiteral("the bytes between the tags are not as they were");
+    if (kept.isEmpty())
+        return QString();
+    QByteArray now;
+    if (!readBytes(b.fd, b.size, apeB.start, apeB.end - apeB.start, &now) || now != kept)
+        return QStringLiteral("the APEv2 tag is not the kept one");
+    return QString();
+}
+
+}
+
+QString lostOutsideTheTags(const QString &before, const QString &after, const QByteArray &kept)
+{
+    const Open a(before, false);
+    const Open b(after, false);
+    if (!a.ok() || !b.ok())
+        return QStringLiteral("a file could not be opened");
+    const bool waveA = isWave(a.fd, a.size);
+    if (waveA != isWave(b.fd, b.size))
+        return QStringLiteral("the file is not the kind of file it was");
+    return waveA ? lostFromWav(a, b, before, after, kept) : lostFromMp3(a, b, kept);
 }
 
 }

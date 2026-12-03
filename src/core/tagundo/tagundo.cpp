@@ -90,6 +90,9 @@ struct KeptFile {
     // UN-WHOLE-TAG round 2 (w02): the file had no ID3v2 tag before the first write of the step, as
     // the reader showed it (MP3 and WAV only; nothing for another kind of file).
     std::optional<bool> hadNoId3v2;
+    // UN-WHOLE-TAG round 5: every field the reader showed before the step's first write; the trial
+    // of the put-back must show them again.
+    std::optional<QMap<QString, QStringList>> shown;
 };
 
 struct Step {
@@ -126,6 +129,68 @@ QStringList fieldsWithPartner(const QString &field)
     if (field == QLatin1String("Disc#") || field == QLatin1String("Disc Count"))
         return { QStringLiteral("Disc#"), QStringLiteral("Disc Count") };
     return { field };
+}
+
+// UN-WHOLE-TAG: whether the step keeps a non-empty APEv2 tag or INFO chunk for the file.
+bool keepsAWholeTag(const KeptFile &file)
+{
+    return (file.apeTag && !file.apeTag->isEmpty())
+        || (file.infoChunk && !file.infoChunk->isEmpty());
+}
+
+// A file written twice keeps, for each entry, what it held before the first write that named it:
+// `there` is what the step held, `kept` what a later write found. The file's identity is the last
+// write's, and is set by the caller.
+void keepFromLaterWrite(KeptFile &there, const KeptFile &kept)
+{
+    for (auto it = kept.fields.cbegin(); it != kept.fields.cend(); ++it) {
+        if (!there.fields.contains(it.key()))
+            there.fields.insert(it.key(), it.value());
+    }
+    for (auto it = kept.other.cbegin(); it != kept.other.cend(); ++it) {
+        if (!there.other.contains(it.key()))
+            there.other.insert(it.key(), it.value());
+    }
+    if (kept.pictures && !there.pictures)
+        there.pictures = kept.pictures;
+    if (kept.ratingFrames && !there.ratingFrames)
+        there.ratingFrames = kept.ratingFrames;
+    // UN-RAW: a key is kept by the first write that asks for it, kept or not.
+    for (auto it = kept.entries.cbegin(); it != kept.entries.cend(); ++it) {
+        if (!there.asked.contains(it.key()))
+            there.entries.insert(it.key(), it.value());
+    }
+    there.asked.unite(kept.asked);
+    // UN-WHOLE-TAG: kept as the first write of the step found it.
+    if (kept.apeTag && !there.apeTag)
+        there.apeTag = kept.apeTag;
+    if (kept.infoChunk && !there.infoChunk) {
+        there.infoChunk = kept.infoChunk;
+        there.infoBefore = kept.infoBefore;
+    }
+    if (kept.hadNoId3v2 && !there.hadNoId3v2)
+        there.hadNoId3v2 = kept.hadNoId3v2;
+    if (kept.shown && !there.shown)
+        there.shown = kept.shown;
+}
+
+// UN-PUTBACK: what Undo writes to put one file back, without its pictures (they are the caller's:
+// they come from files of the scratch folder). The trial of the first write and Undo build their
+// changes here, so the two cannot differ.
+TagChanges putBackOf(const KeptFile &file)
+{
+    TagChanges change;
+    change.fields = file.fields;
+    change.other = file.other;
+    change.ratingFrames = file.ratingFrames;
+    change.entries = file.entries; // UN-RAW
+    change.apeTag = file.apeTag; // UN-WHOLE-TAG
+    change.infoChunk = file.infoChunk;
+    change.infoBefore = file.infoBefore;
+    // w02: no ID3v2 tag before, and an APEv2 tag or INFO chunk: the one the change made goes.
+    change.noId3v2 = file.hadNoId3v2.value_or(false) && keepsAWholeTag(file);
+    change.putBack = true; // UN-PUTBACK
+    return change;
 }
 
 WriteResult refused(const QString &problem)
@@ -351,6 +416,7 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
 
     KeptFile kept;
     kept.path = path;
+    kept.shown = before.tags.fields;
     for (auto it = changes.fields.cbegin(); it != changes.fields.cend(); ++it)
         kept.fields.insert(it.key(), before.tags.fields.value(it.key()));
     for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it)
@@ -488,52 +554,50 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
         kept.pictures = pictures;
     }
 
-    const WriteResult result = save();
+    // What the step will keep for the file once this write is made (UN-WHOLE-TAG round 5): the
+    // earlier writes' entries, then what this one found.
+    KeptFile merged = kept;
+    if (const KeptFile *there = d->pending.find(path)) {
+        merged = *there;
+        keepFromLaterWrite(merged, kept);
+    }
+
+    // UN-WHOLE-TAG round 5: where the step keeps a whole APEv2 tag or INFO chunk, this write is
+    // made only when the Undo that would follow it, tried first on the save's own copy, gives the
+    // file back. The trial runs at the moment the copy is complete and before it replaces the file.
+    // A caller's own writer is left as it is.
+    QString trialWords;
+    WriteOptions writeOptions;
+    // Kept here, not inside the `if`: the hook runs inside writeTags, after the block has ended.
+    const bool mp3 = before.tags.format == QLatin1String("mp3");
+    const QByteArray wholeKept = (mp3 ? merged.apeTag : merged.infoChunk).value_or(QByteArray());
+    const TagChanges putBack = putBackOf(merged);
+    const QMap<QString, QStringList> shown = merged.shown.value_or(before.tags.fields);
+    if (!writer && keepsAWholeTag(merged)) {
+        writeOptions.beforeReplace = [&](const QString &copy) {
+            trialWords = tryThePutBack(copy, path, putBack, shown, wholeKept);
+            return trialWords.isEmpty();
+        };
+    }
+    WriteResult result = writer ? writer(path, changes) : writeTags(path, changes, writeOptions);
+    if (result.status == WriteResult::Status::Failed && !trialWords.isEmpty())
+        result = refused(QStringLiteral("the change is not made: ") + trialWords);
     if (result.status != WriteResult::Status::Ok) {
         d->sweep(); // nothing is kept for it, so the picture files made for it go
         return result;
     }
     // UN-SAME: what the file is, straight after the write the step keeps it for.
-    kept.identity = identityOf(path);
+    merged.identity = identityOf(path); // as the last write left it
 
-    // A file written twice keeps, for each entry, what it held before the first write that named
-    // it.
     if (KeptFile *there = d->pending.find(path)) {
-        for (auto it = kept.fields.cbegin(); it != kept.fields.cend(); ++it) {
-            if (!there->fields.contains(it.key()))
-                there->fields.insert(it.key(), it.value());
-        }
-        for (auto it = kept.other.cbegin(); it != kept.other.cend(); ++it) {
-            if (!there->other.contains(it.key()))
-                there->other.insert(it.key(), it.value());
-        }
-        if (kept.pictures && !there->pictures)
-            there->pictures = kept.pictures;
-        if (kept.ratingFrames && !there->ratingFrames)
-            there->ratingFrames = kept.ratingFrames;
-        // UN-RAW: a key is kept by the first write that asks for it, kept or not.
-        for (auto it = kept.entries.cbegin(); it != kept.entries.cend(); ++it) {
-            if (!there->asked.contains(it.key()))
-                there->entries.insert(it.key(), it.value());
-        }
-        there->asked.unite(kept.asked);
-        // UN-WHOLE-TAG: kept as the first write of the step found it.
-        if (kept.apeTag && !there->apeTag)
-            there->apeTag = kept.apeTag;
-        if (kept.infoChunk && !there->infoChunk) {
-            there->infoChunk = kept.infoChunk;
-            there->infoBefore = kept.infoBefore;
-        }
-        if (kept.hadNoId3v2 && !there->hadNoId3v2)
-            there->hadNoId3v2 = kept.hadNoId3v2;
-        there->identity = kept.identity; // as the last write left it
+        *there = merged;
         d->sweep();
         return result;
     }
     // The first file kept in a new step forgets the step before it.
     if (d->pending.files.isEmpty())
         d->committed = Step();
-    d->pending.files.append(kept);
+    d->pending.files.append(merged);
     d->sweep();
     return result;
 }
@@ -591,19 +655,7 @@ TagUndo::Outcome TagUndo::undo(const Writer &writer)
                 continue;
             }
         }
-        TagChanges change;
-        change.fields = file.fields;
-        change.other = file.other;
-        change.ratingFrames = file.ratingFrames;
-        change.entries = file.entries; // UN-RAW
-        change.apeTag = file.apeTag; // UN-WHOLE-TAG
-        change.infoChunk = file.infoChunk;
-        change.infoBefore = file.infoBefore;
-        // w02: no ID3v2 tag before, and an APEv2 tag or INFO chunk: the one the change made goes.
-        change.noId3v2 = file.hadNoId3v2.value_or(false)
-            && ((file.apeTag && !file.apeTag->isEmpty())
-                || (file.infoChunk && !file.infoChunk->isEmpty()));
-        change.putBack = true; // UN-PUTBACK
+        TagChanges change = putBackOf(file);
         bool ready = true;
         if (file.pictures) {
             QList<Picture> pictures;

@@ -1675,4 +1675,73 @@ WriteResult writeTags(
     return result;
 }
 
+// UN-WHOLE-TAG round 5. The spare is made like the save's own copy (WS-NAME, held while it is
+// ours), so a crash leaves a leftover the start sweep knows. It is taken out by `removeIfFree`
+// once the nested save has put its own file at the name: that call removes only a plain file it can
+// hold and that the name still names.
+QString tryThePutBack(const QString &copy, const QString &original, const TagChanges &putBack,
+    const QMap<QString, QStringList> &fieldsBefore, const QByteArray &kept)
+{
+    QString spare;
+    ScratchHold hold;
+    // Declared after the hold, so it runs before the hold is gone: on every way out, the spare
+    // goes.
+    struct Remover {
+        QString &spare;
+        ScratchHold &hold;
+        ~Remover()
+        {
+            if (spare.isEmpty())
+                return;
+            hold.release();
+            removeIfFree(spare);
+        }
+    } remover { spare, hold };
+    try {
+        const QString folder = QFileInfo(copy).absolutePath();
+        const QString fileName = QFileInfo(original).fileName();
+        int tries = 0;
+        do
+            spare = folder + QLatin1Char('/') + scratchName(fileName);
+        while (QFile::exists(spare) && ++tries < 100);
+        if (QFile::exists(spare)) {
+            spare.clear();
+            return QStringLiteral("no free name was left for the copy to try Undo on");
+        }
+        if (!QFile::copy(copy, spare)) {
+            spare.clear(); // not made here, so not removed here
+            return QStringLiteral("the copy to try Undo on could not be made");
+        }
+        if (!hold.take(spare, true)) {
+            QFile::remove(spare);
+            spare.clear();
+            return QStringLiteral("the copy to try Undo on could not be held");
+        }
+        // The save below holds its file with a lock of its own: this one lets go, and the file
+        // stays open so that it can still be told from another.
+        hold.unlock();
+        const WriteResult wrote = writeTags(spare, putBack);
+        if (!wrote.ok()) {
+            return QStringLiteral("Undo could not give the file back")
+                + (wrote.problems.isEmpty() ? QString()
+                                            : QStringLiteral(" (")
+                            + wrote.problems.join(QStringLiteral("; ")) + QLatin1Char(')'));
+        }
+        ReadOptions options;
+        options.pictures = false;
+        options.pictureData = false;
+        const ReadResult shown = readTags(spare, options);
+        if (shown.status != ReadResult::Status::Ok)
+            return QStringLiteral("the file Undo gives back could not be read");
+        if (shown.tags.fields != fieldsBefore)
+            return QStringLiteral("Undo would not show the fields the file showed before");
+        const QString lost = tags::lostOutsideTheTags(original, spare, kept);
+        if (!lost.isEmpty())
+            return QStringLiteral("Undo would not give back all that is outside the tags: ") + lost;
+        return QString();
+    } catch (...) {
+        return QStringLiteral("Undo could not be tried");
+    }
+}
+
 }
