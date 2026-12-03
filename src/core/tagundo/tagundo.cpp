@@ -9,6 +9,7 @@
 #include <QMap>
 #include <QSet>
 
+#include <memory>
 #include <optional>
 
 #include <fcntl.h>
@@ -671,9 +672,46 @@ TagUndo::Outcome TagUndo::undo(const Writer &writer)
         }
         // A picture that cannot be read back is not written over the file: the file is named as
         // failed.
-        const WriteResult result = !ready
+        // UN-WHOLE-TAG round 6: where the file keeps a whole APEv2 tag or INFO chunk and no
+        // caller's writer was given, Undo checks its own copy before its own swap, as the trial
+        // does: the fields the file showed, and nothing lost outside the tags, judged against the
+        // file as it is now. The hook holds everything by value (the words in a shared string),
+        // so it needs nothing of this scope.
+        const auto words = std::make_shared<QString>();
+        WriteOptions checkOwnCopy;
+        if (!writer && keepsAWholeTag(file)) {
+            const QString now = file.path;
+            const std::optional<QMap<QString, QStringList>> shown = file.shown;
+            const QByteArray whole = (file.apeTag && !file.apeTag->isEmpty())
+                ? *file.apeTag
+                : file.infoChunk.value_or(QByteArray());
+            checkOwnCopy.beforeReplace = [words, now, shown, whole](const QString &copy) {
+                ReadOptions options;
+                options.pictures = false;
+                options.pictureData = false;
+                const ReadResult read = readTags(copy, options);
+                if (read.status != ReadResult::Status::Ok) {
+                    *words = QStringLiteral("the file Undo gives back could not be read");
+                    return false;
+                }
+                if (shown && read.tags.fields != *shown) {
+                    *words
+                        = QStringLiteral("Undo would not show the fields the file showed before");
+                    return false;
+                }
+                const QString lost = tags::lostOutsideTheTags(now, copy, whole);
+                if (!lost.isEmpty()) {
+                    *words = QStringLiteral("Undo would lose what is outside the tags: ") + lost;
+                    return false;
+                }
+                return true;
+            };
+        }
+        WriteResult result = !ready
             ? refused(QStringLiteral("the earlier pictures could not be read"))
-            : (writer ? writer(file.path, change) : writeTags(file.path, change));
+            : (writer ? writer(file.path, change) : writeTags(file.path, change, checkOwnCopy));
+        if (result.status == WriteResult::Status::Failed && !words->isEmpty())
+            result = refused(QStringLiteral("Undo is not made: ") + *words);
         if (result.ok()) {
             outcome.restored.append(file.path);
             // UN-RECORD step 5: told after the file has its pictures back. A list that cannot be

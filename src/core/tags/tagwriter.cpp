@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -1675,6 +1676,16 @@ WriteResult writeTags(
     return result;
 }
 
+// UN-WHOLE-TAG round 6: whether the folder has less room than `size` bytes. False when that could
+// not be asked: the words say "the disk is full" only where it was seen.
+static bool folderHasLessRoomThan(const QString &folder, qint64 size)
+{
+    struct statvfs disk { };
+    if (::statvfs(QFile::encodeName(folder).constData(), &disk) != 0)
+        return false;
+    return qint64(disk.f_bavail) * qint64(disk.f_frsize) < size;
+}
+
 // UN-WHOLE-TAG round 5. The spare is made like the save's own copy (WS-NAME, held while it is
 // ours), so a crash leaves a leftover the start sweep knows. It is taken out by `removeIfFree`
 // once the nested save has put its own file at the name: that call removes only a plain file it can
@@ -1710,7 +1721,10 @@ QString tryThePutBack(const QString &copy, const QString &original, const TagCha
         }
         if (!QFile::copy(copy, spare)) {
             spare.clear(); // not made here, so not removed here
-            return QStringLiteral("the copy to try Undo on could not be made");
+            return QStringLiteral("the copy to try Undo on could not be made")
+                + (folderHasLessRoomThan(folder, QFileInfo(copy).size())
+                        ? QStringLiteral(": the disk is full")
+                        : QString());
         }
         if (!hold.take(spare, true)) {
             QFile::remove(spare);
@@ -1725,7 +1739,10 @@ QString tryThePutBack(const QString &copy, const QString &original, const TagCha
             return QStringLiteral("Undo could not give the file back")
                 + (wrote.problems.isEmpty() ? QString()
                                             : QStringLiteral(" (")
-                            + wrote.problems.join(QStringLiteral("; ")) + QLatin1Char(')'));
+                            + wrote.problems.join(QStringLiteral("; ")) + QLatin1Char(')'))
+                + (folderHasLessRoomThan(folder, QFileInfo(copy).size())
+                        ? QStringLiteral(": the disk is full")
+                        : QString());
         }
         ReadOptions options;
         options.pictures = false;

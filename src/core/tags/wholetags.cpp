@@ -807,10 +807,22 @@ QString lostFromWav(const Open &a, const Open &b, const QString &before, const Q
             .arg(outsideA.size())
             .arg(outsideB.size());
     }
+    // Round 6: as a set. The tag library takes `bext` and `iXML` out at every save and puts them
+    // back at the end, so a chunk is matched wherever it stands: each chunk of the file before
+    // takes one unmatched chunk of the file after with the same ID, span and bytes.
+    QList<bool> taken(outsideB.size(), false);
     for (qsizetype i = 0; i < outsideA.size(); ++i) {
         const Chunk &x = outsideA.at(i);
-        const Chunk &y = outsideB.at(i);
-        if (x.span != y.span || !sameBytes(a.fd, x.at, b.fd, y.at, x.span)) {
+        bool found = false;
+        for (qsizetype j = 0; j < outsideB.size() && !found; ++j) {
+            const Chunk &y = outsideB.at(j);
+            if (taken.at(j) || x.id != y.id || x.span != y.span
+                || !sameBytes(a.fd, x.at, b.fd, y.at, x.span))
+                continue;
+            taken[j] = true;
+            found = true;
+        }
+        if (!found) {
             return QStringLiteral("the chunk %1 (number %2 outside the tags) is not as it was")
                 .arg(QString::fromLatin1(x.id.toPercentEncoding()))
                 .arg(i + 1);
