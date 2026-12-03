@@ -166,9 +166,24 @@ chunk that is gone by the put-back goes at the end (y12; any other follower
 gone is still refused). The put-back does not ask the copy's RIFF size before
 it takes the ID3 chunk out; it writes it (y06, as for the INFO chunk).
 
-Known and left: a WAV whose data chunk is truncated or has an odd size and no
-pad byte at the end (x09, x10) is accepted, and its Undo may fail; nothing is
-lost (the file is as the change left it, or as `main` leaves it).
+**Round 4: what the first write accepts, every put-back gives back.** A
+put-back works on the copy the tag library has just saved, not on the file the
+first write looked at; no check of the copy's shape may refuse what the first
+write accepted (the review of round 3: the RIFF size asked of the copy, the
+third time). So:
+
+- the RIFF size of the copy is written, never asked first (y06, u02, u03, u08);
+- a WAV with an INFO chunk whose chunks do not run to its end (a truncated data
+  chunk, x09; an odd last chunk with no pad byte, x10 and y02) is refused at the
+  first write; the same file with no INFO chunk is saved as before;
+- a file judged to have had no ID3v2 tag (its first tag holds no frame) with a
+  real ID3v2 tag behind it (n07; v04, v09, v14, v15 for a WAV) is refused at the
+  first write: Undo would take both out;
+- an INFO chunk's follower gone from the copy is refused unless it was an ID3
+  chunk (y12); the tag library's save takes out only ID3 and INFO chunks.
+
+Known and left: a tag whose only frame the tag library drops (n03) counts as
+none, and its bytes go at Undo; `main` loses the same bytes at any save.
 
 ## UN-RAW: the file's own entries come back
 
