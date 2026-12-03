@@ -1,6 +1,7 @@
 #include "tagwriter.h"
 
 #include "files/names.h"
+#include "tags/tagwriter_p.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -1296,6 +1297,27 @@ std::optional<QList<RatingFrame>> readRatingFrames(const QString &filePath)
         return ratingFramesOf(tag);
     } catch (...) {
         return std::nullopt;
+    }
+}
+
+bool id3v2TagHoldsNoFrame(const QString &filePath)
+{
+    try {
+        const QByteArray name = QFile::encodeName(filePath);
+        TagLib::FileRef ref(name.constData(), false);
+        if (ref.isNull() || !ref.file() || !ref.file()->isValid())
+            return false;
+        const TagLib::ID3v2::Tag *tag = nullptr;
+        if (auto *mpeg = dynamic_cast<TagLib::MPEG::File *>(ref.file())) {
+            if (mpeg->hasID3v2Tag())
+                tag = mpeg->ID3v2Tag();
+        } else if (auto *wav = dynamic_cast<TagLib::RIFF::WAV::File *>(ref.file())) {
+            if (wav->hasID3v2Tag())
+                tag = wav->ID3v2Tag();
+        }
+        return tag && tag->frameList().isEmpty();
+    } catch (...) {
+        return false;
     }
 }
 

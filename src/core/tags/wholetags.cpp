@@ -264,14 +264,23 @@ qsizetype followerIndex(const Walk &walk, const QByteArray &before)
     return -1;
 }
 
-// The position an INFO chunk goes to: before the chunk that followed it, or at the end.
-// -1 when the chunk that followed it is not there.
+// Whether the chunk that followed an INFO chunk was an ID3 chunk (y12).
+bool followerWasId3(const QByteArray &before)
+{
+    return before.toUpper() == "ID3 ";
+}
+
+// The position an INFO chunk goes to: before the chunk that followed it, or at the end. An ID3
+// chunk that followed it and is gone (Remove all took it out) means the end of the chunks (y12).
+// -1 when any other chunk that followed it is not there.
 qint64 infoPlace(const Walk &walk, const QByteArray &before)
 {
     if (before.isEmpty())
         return walk.endOfChunks;
     const qsizetype index = followerIndex(walk, before);
-    return index < 0 ? -1 : walk.chunks.at(index).at;
+    if (index < 0)
+        return followerWasId3(before) ? walk.endOfChunks : -1;
+    return walk.chunks.at(index).at;
 }
 
 // Whether the walk's INFO chunks are exactly `kept`, once, where it goes (none when `kept` is
@@ -301,6 +310,10 @@ bool infoAsKept(
     // Where it goes: the chunk after it is the one that followed it, or it is the last.
     const qint64 after = chunk.at + chunk.span;
     if (before.isEmpty())
+        return after == walk.endOfChunks;
+    // y12: an ID3 chunk that followed it and is not in the file now: it is the last, as
+    // infoPlace puts it.
+    if (followerWasId3(before) && followerIndex(walk, before) < 0)
         return after == walk.endOfChunks;
     return where + 1 < walk.chunks.size() && !walk.chunks.at(where + 1).info
         && walk.chunks.at(where + 1).id.toUpper() == before.toUpper();
@@ -608,9 +621,9 @@ QString takeOutId3v2(const QString &copy)
     if (!walk.ok || !walk.clean)
         return QStringLiteral(
             "the ID3 chunk could not be taken out: a chunk of the copy runs past its end");
-    if (walk.riffSize != size - 8)
-        return QStringLiteral(
-            "the ID3 chunk could not be taken out: the RIFF size is not the file's size");
+    // The RIFF size is not asked here: a copy whose RIFF size counts bytes after its last chunk
+    // (the tag library's save does not keep them counted) gets the file's size below, as
+    // putInfoChunk gives it. Refusing here would leave the change made and its Undo failed.
     bool changed = false;
     for (qsizetype i = walk.chunks.size() - 1; i >= 0; --i) {
         const Chunk chunk = walk.chunks.at(i);

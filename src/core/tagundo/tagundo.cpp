@@ -17,6 +17,7 @@
 
 #include "tags/catalogue.h"
 #include "tags/storageentries.h"
+#include "tags/tagwriter_p.h"
 #include "tags/wholetags.h"
 
 // Contract: docs/spec/tag-undo.md (UN-RECORD, UN-PUTBACK, UN-STEP, UN-SAME, UN-MOVED,
@@ -440,7 +441,9 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
         bool hasId3v2 = false;
         for (const QString &type : before.tags.tagTypes)
             hasId3v2 = hasId3v2 || type.startsWith(QLatin1String("ID3v2"));
-        kept.hadNoId3v2 = !hasId3v2;
+        // Judged by the tag's frames, not by its presence: the tag library reports an ID3v2 tag
+        // for any ID3 chunk, empty or junk ones too, and such a file is put back as one with none.
+        kept.hadNoId3v2 = !hasId3v2 || id3v2TagHoldsNoFrame(path);
     }
     // UN-RATING: the frames themselves, not the stars they read as.
     if (changes.fields.contains(QStringLiteral("Rating")) || changes.ratingFrames)
