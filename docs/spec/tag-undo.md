@@ -156,6 +156,16 @@ the file shows what its APEv2 tag or INFO chunk holds, as before. (Round 1 kept
 "no entries" for the keys the reader showed from INFO, and left the rest of the
 new ID3 chunk, which the reader then showed in place of INFO.)
 
+**Round 3: an ID3v2 tag of no frame counts as none.** "Had no ID3v2 tag"
+is judged by the tag's frames, not by its presence: the tag library reads an
+empty or junk ID3 chunk, or a header of size 0, as an ID3v2 tag with no frame,
+and such a file is put back as one with none (the review of round 2: y03, y04,
+y05, y10). Its empty or junk ID3 chunk is not given back; it holds no value,
+and a plain save replaces it as well. An INFO chunk whose follower was an ID3
+chunk that is gone by the put-back goes at the end (y12; any other follower
+gone is still refused). The put-back does not ask the copy's RIFF size before
+it takes the ID3 chunk out; it writes it (y06, as for the INFO chunk).
+
 Known and left: a WAV whose data chunk is truncated or has an odd size and no
 pad byte at the end (x09, x10) is accepted, and its Undo may fail; nothing is
 lost (the file is as the change left it, or as `main` leaves it).
