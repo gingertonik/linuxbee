@@ -119,7 +119,9 @@ the Rating (tag-writing.md, W-RATING), and the put-back gives it back. The
 name (an MP3 with an APEv2 tag, a WAV with a RIFF INFO chunk), the
 `TXXX:RATING` text is kept by its values, as `RATING` in `other`, and the
 put-back writes it back so (rule (a), ruled 12-02; the review of round 1: 63 of
-2,000 rated copies read unrated after Undo).
+2,000 rated copies read unrated after Undo). Known and left: kept so, the
+frames come back as one frame described `RATING` in capitals, holding their
+values in order (`TXXX:rating` comes back as `TXXX:RATING`; two frames as one).
 
 What a field shows can be read from several entries of the file, and
 some of them the reader does not show: a second freeform BPM beside an
