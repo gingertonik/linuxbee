@@ -1,4 +1,4 @@
-f4fa6ca16adeefca3ce0de1a3473aa9710be3873df65233395e1d5ae5516a3ad  docs/spec/tag-undo.md
+ae06fc7bb389633dbdd53a677126759c99d47974bb0e47a9ba9e4bd61f93cfa8  docs/spec/tag-undo.md
 6dc80a4cb843b99f98d1089bd721cbbf8af59aaecf8420490a1224cd7037adbb  src/core/tagundo/tagundo.h
 46f24c85d65bbfb04df3326d195eb8e4fd1a1ccedc89823121b6443ea8ad56bb  tests/locked/tst_tagundo.cpp
 03f8bbbd0b0361bc308e95c7d9c87e4bb8930b16187e7791430093f87a40bfdc  tests/locked/tst_tagundo_nokeep.cpp

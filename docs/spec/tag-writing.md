@@ -235,6 +235,10 @@ TagLib does it. `readTags` returns them as separate values again.
     Before, `--clear Rating` said `saved` and left the text, so the
     file still read as rated, and Remove Tags left the Rating. Undo's
     put-back gives the frame back (tag-undo.md, UN-PUTBACK).
+    Round 2: only a text that reads as a rating goes (R-RATING: its
+    first value that is not blank reads as a number). A `TXXX:RATING`
+    of `abc` is not the Rating, the reader shows it in `other`, and a
+    Rating change leaves it (the review of round 1, item 3).
 
   Known and left: the tag library writes a frame's two flag bytes as
   zeros, for every frame it writes, these among them.

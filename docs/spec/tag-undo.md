@@ -115,7 +115,11 @@ its entries are (UN-RAW).
 In ID3v2 too, a Rating change keeps the file's `TXXX:RATING` entries by name
 (2g-rating-txxx): the save takes such a frame out where it is or would become
 the Rating (tag-writing.md, W-RATING), and the put-back gives it back. The
-`POPM` frames stay UN-RATING's.
+`POPM` frames stay UN-RATING's. Where the file's entries cannot be kept by
+name (an MP3 with an APEv2 tag, a WAV with a RIFF INFO chunk), the
+`TXXX:RATING` text is kept by its values, as `RATING` in `other`, and the
+put-back writes it back so (rule (a), ruled 12-02; the review of round 1: 63 of
+2,000 rated copies read unrated after Undo).
 
 What a field shows can be read from several entries of the file, and
 some of them the reader does not show: a second freeform BPM beside an
