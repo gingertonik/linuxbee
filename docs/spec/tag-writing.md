@@ -235,10 +235,13 @@ TagLib does it. `readTags` returns them as separate values again.
     Before, `--clear Rating` said `saved` and left the text, so the
     file still read as rated, and Remove Tags left the Rating. Undo's
     put-back gives the frame back (tag-undo.md, UN-PUTBACK).
-    Round 2: only a text that reads as a rating goes (R-RATING: its
-    first value that is not blank reads as a number). A `TXXX:RATING`
-    of `abc` is not the Rating, the reader shows it in `other`, and a
-    Rating change leaves it (the review of round 1, item 3).
+    Round 2: only a frame whose text reads as a rating goes, each frame
+    judged alone (its first value that is not blank reads as a number,
+    as R-RATING reads). A `TXXX:RATING` of `abc` is not the Rating, the
+    reader shows it in `other`, and a Rating change leaves it (the
+    review of round 1, item 3). With `RATING=abc` and `rating=80` in
+    two frames, the `80` frame goes and `abc` stays (the review of
+    round 2, item 3; before 2g both stayed).
 
   Known and left: the tag library writes a frame's two flag bytes as
   zeros, for every frame it writes, these among them.
@@ -552,6 +555,15 @@ it, a save of pictures included.
 ### W-WAV
 
 A WAV file's tags are saved in its ID3 chunk. No RIFF Info chunk is created.
+
+**W-PUTBACK-ID3.** A put-back (UN-PUTBACK) to a WAV or an MP3 writes the
+ID3v2 tag from what the ID3v2 tag holds, not from what the reader shows
+(2g-byvalue; the review of 2g-rating-txxx round 2, item 1). Where the ID3v2
+tag is empty the reader shows the RIFF Info chunk's fields (WAV) or the
+APEv2 or ID3v1 tag's (MP3), and a put-back written from those copied them into
+the ID3v2 tag: the Info chunk's Title, Artist, Track and Encoder, an APEv2
+comment as a `COMM` frame. Undo gave back more than was there. A plain change
+still starts from what the reader shows.
 
 ### W-MTIME
 
