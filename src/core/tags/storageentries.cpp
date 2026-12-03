@@ -496,9 +496,9 @@ void rewriteListOfPeople(TagLib::ID3v2::Tag *tag, const TagLib::ByteVector &fram
 bool storageEntriesCover(TagLib::File *file)
 {
     if (auto *mpeg = dynamic_cast<TagLib::MPEG::File *>(file))
-        return !mpeg->hasAPETag() && (mpeg->hasID3v2Tag() || !mpeg->hasID3v1Tag());
-    if (auto *wav = dynamic_cast<TagLib::RIFF::WAV::File *>(file))
-        return !wav->hasInfoTag();
+        return mpeg->hasID3v2Tag() || !mpeg->hasID3v1Tag();
+    if (dynamic_cast<TagLib::RIFF::WAV::File *>(file))
+        return true; // UN-WHOLE-TAG: an INFO chunk is kept whole, so the ID3 chunk is covered
     if (auto *mp4 = dynamic_cast<TagLib::MP4::File *>(file))
         return mp4->tag() != nullptr;
     if (auto *flac = dynamic_cast<TagLib::FLAC::File *>(file))

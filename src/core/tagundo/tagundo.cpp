@@ -17,9 +17,10 @@
 
 #include "tags/catalogue.h"
 #include "tags/storageentries.h"
+#include "tags/wholetags.h"
 
 // Contract: docs/spec/tag-undo.md (UN-RECORD, UN-PUTBACK, UN-STEP, UN-SAME, UN-MOVED,
-// UN-RATING, UN-RAW).
+// UN-RATING, UN-RAW, UN-WHOLE-TAG).
 namespace linuxbee {
 
 namespace {
@@ -80,6 +81,11 @@ struct KeptFile {
     // Every key a write asked for entries of, kept or not: a later write of the step keeps nothing
     // for them, whatever the file holds by then.
     QSet<QString> asked;
+    // UN-WHOLE-TAG: an MP3's APEv2 tag and a WAV's INFO chunk as their bytes were before the first
+    // write of the step (empty: none), and the ID of the chunk that followed the INFO chunk.
+    std::optional<QByteArray> apeTag;
+    std::optional<QByteArray> infoChunk;
+    QByteArray infoBefore;
 };
 
 struct Step {
@@ -411,6 +417,22 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
             texts && !texts->isEmpty())
             kept.other.insert(QStringLiteral("RATING"), *texts);
     }
+    // UN-WHOLE-TAG: an MP3's APEv2 tag and a WAV's INFO chunk, by their bytes, before the writer
+    // is called. Where that cannot be done, the writer is not called.
+    if (before.tags.format == QLatin1String("mp3")) {
+        const tags::KeptWhole whole = tags::keepApeTag(path);
+        if (!whole.ok)
+            return refused(
+                QStringLiteral("the earlier APEv2 tag could not be kept: ") + whole.problem);
+        kept.apeTag = whole.bytes;
+    } else if (before.tags.format == QLatin1String("wav")) {
+        const tags::KeptWhole whole = tags::keepInfoChunk(path);
+        if (!whole.ok)
+            return refused(
+                QStringLiteral("the earlier INFO chunk could not be kept: ") + whole.problem);
+        kept.infoChunk = whole.bytes;
+        kept.infoBefore = whole.before;
+    }
     // UN-RATING: the frames themselves, not the stars they read as.
     if (changes.fields.contains(QStringLiteral("Rating")) || changes.ratingFrames)
         kept.ratingFrames = readRatingFrames(path);
@@ -476,6 +498,13 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
                 there->entries.insert(it.key(), it.value());
         }
         there->asked.unite(kept.asked);
+        // UN-WHOLE-TAG: kept as the first write of the step found it.
+        if (kept.apeTag && !there->apeTag)
+            there->apeTag = kept.apeTag;
+        if (kept.infoChunk && !there->infoChunk) {
+            there->infoChunk = kept.infoChunk;
+            there->infoBefore = kept.infoBefore;
+        }
         there->identity = kept.identity; // as the last write left it
         d->sweep();
         return result;
@@ -546,6 +575,9 @@ TagUndo::Outcome TagUndo::undo(const Writer &writer)
         change.other = file.other;
         change.ratingFrames = file.ratingFrames;
         change.entries = file.entries; // UN-RAW
+        change.apeTag = file.apeTag; // UN-WHOLE-TAG
+        change.infoChunk = file.infoChunk;
+        change.infoBefore = file.infoBefore;
         change.putBack = true; // UN-PUTBACK
         bool ready = true;
         if (file.pictures) {

@@ -1,0 +1,42 @@
+#pragma once
+#include <QByteArray>
+#include <QString>
+
+// UN-WHOLE-TAG: an MP3's APEv2 tag and a WAV's RIFF INFO chunk, kept and given back by their
+// bytes, outside the tag library. Qt types only.
+// Contract: docs/spec/tag-undo.md (UN-WHOLE-TAG).
+//
+// Every function that writes works on the file it is given and nothing else: the writer gives it
+// the temporary copy it is about to swap in, never the original. A length or an offset that does
+// not fit the file's real size is a doubt, and a doubt is a refusal with words: the file is then
+// left as it was (the caller drops the copy).
+namespace linuxbee::tags {
+
+// What was found in a file: `ok` is false (with `problem` in words) when it could not be read or
+// a length did not fit the file; `bytes` is empty for a file that has none. For an INFO chunk,
+// `before` is the ID of the chunk that followed it, empty when it was the last.
+struct KeptWhole {
+    bool ok = false;
+    QByteArray bytes;
+    QByteArray before;
+    QString problem;
+};
+
+// The APEv2 tag of an MP3 (found from its footer at the end, before an ID3v1 tag), whole.
+KeptWhole keepApeTag(const QString &path);
+
+// The first RIFF INFO chunk of a WAV, whole, with its pad byte.
+KeptWhole keepInfoChunk(const QString &path);
+
+// Whether the file holds exactly this already (nothing to write for it). False on any doubt.
+bool apeTagIs(const QString &path, const QByteArray &kept);
+bool infoChunkIs(const QString &path, const QByteArray &kept, const QByteArray &before);
+
+// Makes the file's APEv2 tag, or its INFO chunk, exactly the kept bytes: none where `kept` is
+// empty. An INFO chunk goes before the chunk that followed it (compared in upper case, since the
+// tag library writes `id3 ` as `ID3 `) and the RIFF size is set. The empty string when done; else
+// the words for the refusal, and the file may be half-written, so it is for a copy only.
+QString putApeTag(const QString &copy, const QByteArray &kept);
+QString putInfoChunk(const QString &copy, const QByteArray &kept, const QByteArray &before);
+
+}

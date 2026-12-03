@@ -1,0 +1,503 @@
+#include "tags/wholetags.h"
+
+#include <QFile>
+#include <QList>
+#include <QtEndian>
+
+#include <algorithm>
+#include <cerrno>
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// Contract: docs/spec/tag-undo.md (UN-WHOLE-TAG).
+namespace linuxbee::tags {
+
+namespace {
+
+// More than this is not kept in memory: a tag this large is a doubt.
+constexpr qint64 kMostKept = qint64(64) * 1024 * 1024;
+constexpr qint64 kBlock = qint64(1) * 1024 * 1024;
+
+// An open file and its size at the time it was opened.
+struct Open {
+    int fd = -1;
+    qint64 size = 0;
+
+    Open(const QString &path, bool write)
+    {
+        const int flags = (write ? O_RDWR : O_RDONLY) | O_CLOEXEC | (write ? O_NOFOLLOW : 0);
+        fd = ::open(QFile::encodeName(path).constData(), flags);
+        if (fd < 0)
+            return;
+        struct stat info { };
+        if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+            ::close(fd);
+            fd = -1;
+            return;
+        }
+        size = qint64(info.st_size);
+    }
+    ~Open()
+    {
+        if (fd >= 0)
+            ::close(fd);
+    }
+    Open(const Open &) = delete;
+    Open &operator=(const Open &) = delete;
+    bool ok() const { return fd >= 0; }
+};
+
+bool readAt(int fd, char *into, qint64 count, qint64 at)
+{
+    qint64 done = 0;
+    while (done < count) {
+        const ssize_t got = ::pread(fd, into + done, size_t(count - done), off_t(at + done));
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+            return false;
+        done += qint64(got);
+    }
+    return true;
+}
+
+bool writeAt(int fd, const char *from, qint64 count, qint64 at)
+{
+    qint64 done = 0;
+    while (done < count) {
+        const ssize_t put = ::pwrite(fd, from + done, size_t(count - done), off_t(at + done));
+        if (put < 0 && errno == EINTR)
+            continue;
+        if (put <= 0)
+            return false;
+        done += qint64(put);
+    }
+    return true;
+}
+
+bool readBytes(int fd, qint64 size, qint64 at, qint64 count, QByteArray *out)
+{
+    if (at < 0 || count < 0 || count > kMostKept || at > size || count > size - at)
+        return false;
+    out->resize(qsizetype(count));
+    return count == 0 || readAt(fd, out->data(), count, at);
+}
+
+// Replaces `removeLen` bytes at `start` with `data`, moving what follows. The caller has kept
+// `fileSize` current. False when any step failed (the file is then in doubt).
+bool splice(int fd, qint64 fileSize, qint64 start, qint64 removeLen, const QByteArray &data)
+{
+    if (start < 0 || removeLen < 0 || start > fileSize || removeLen > fileSize - start)
+        return false;
+    const qint64 put = qint64(data.size());
+    const qint64 delta = put - removeLen;
+    const qint64 tailStart = start + removeLen;
+    QByteArray block;
+    if (delta > 0) {
+        if (::ftruncate(fd, off_t(fileSize + delta)) != 0)
+            return false;
+        // Growing: the last block first, so nothing is written over what is still to move.
+        for (qint64 end = fileSize; end > tailStart;) {
+            const qint64 n = std::min(kBlock, end - tailStart);
+            block.resize(qsizetype(n));
+            if (!readAt(fd, block.data(), n, end - n)
+                || !writeAt(fd, block.constData(), n, end - n + delta))
+                return false;
+            end -= n;
+        }
+    } else if (delta < 0) {
+        // Shrinking: the first block first.
+        for (qint64 at = tailStart; at < fileSize;) {
+            const qint64 n = std::min(kBlock, fileSize - at);
+            block.resize(qsizetype(n));
+            if (!readAt(fd, block.data(), n, at) || !writeAt(fd, block.constData(), n, at + delta))
+                return false;
+            at += n;
+        }
+        if (::ftruncate(fd, off_t(fileSize + delta)) != 0)
+            return false;
+    }
+    return data.isEmpty() || writeAt(fd, data.constData(), put, start);
+}
+
+// ---- APEv2 ----------------------------------------------------------------------------------
+
+struct ApeSpot {
+    bool ok = false; // false: a doubt
+    qint64 start = 0;
+    qint64 end = 0; // start == end: none
+    QString problem;
+};
+
+// The APEv2 tag of an MP3: from its footer at the end of the file, before an ID3v1 tag.
+ApeSpot findApe(int fd, qint64 size)
+{
+    ApeSpot spot;
+    qint64 end = size;
+    QByteArray head;
+    if (size >= 128) {
+        if (!readBytes(fd, size, size - 128, 3, &head))
+            return spot;
+        if (head == "TAG")
+            end -= 128;
+    }
+    if (end < 32) {
+        spot.ok = true;
+        spot.start = spot.end = end;
+        return spot;
+    }
+    QByteArray footer;
+    if (!readBytes(fd, size, end - 32, 32, &footer))
+        return spot;
+    if (footer.left(8) != "APETAGEX") {
+        spot.ok = true;
+        spot.start = spot.end = end;
+        return spot;
+    }
+    const qint64 tagSize = qint64(qFromLittleEndian<quint32>(footer.constData() + 12));
+    const quint32 flags = qFromLittleEndian<quint32>(footer.constData() + 20);
+    const bool header = (flags & 0x80000000u) != 0;
+    const qint64 total = tagSize + (header ? 32 : 0);
+    if (tagSize < 32 || total > end || total > kMostKept) {
+        spot.problem = QStringLiteral("its length does not fit the file");
+        return spot;
+    }
+    const qint64 start = end - total;
+    if (header) {
+        QByteArray first;
+        if (!readBytes(fd, size, start, 8, &first) || first != "APETAGEX") {
+            spot.problem = QStringLiteral("its header is not where its footer says");
+            return spot;
+        }
+    }
+    spot.ok = true;
+    spot.start = start;
+    spot.end = end;
+    return spot;
+}
+
+// ---- RIFF -----------------------------------------------------------------------------------
+
+struct Chunk {
+    qint64 at = 0;
+    qint64 span = 0; // the header, the data and the pad byte
+    QByteArray id;
+    bool info = false;
+};
+
+struct Walk {
+    bool ok = false; // false: the file is not a RIFF WAVE that could be read
+    bool clean = false; // the chunks run to the end of the file (less than a header's room left)
+    qint64 riffSize = 0;
+    qint64 endOfChunks = 12;
+    QList<Chunk> chunks;
+    QString problem;
+};
+
+Walk walkRiff(int fd, qint64 size)
+{
+    Walk walk;
+    QByteArray head;
+    if (!readBytes(fd, size, 0, 12, &head) || head.left(4) != "RIFF" || head.mid(8, 4) != "WAVE") {
+        walk.problem = QStringLiteral("it is not a RIFF WAVE file");
+        return walk;
+    }
+    walk.riffSize = qint64(qFromLittleEndian<quint32>(head.constData() + 4));
+    walk.ok = true;
+    qint64 at = 12;
+    while (size - at >= 8) {
+        QByteArray header;
+        if (!readBytes(fd, size, at, 8, &header)) {
+            walk.ok = false;
+            walk.problem = QStringLiteral("a chunk header could not be read");
+            return walk;
+        }
+        const qint64 n = qint64(qFromLittleEndian<quint32>(header.constData() + 4));
+        const qint64 span = 8 + n + (n & 1);
+        if (span > size - at)
+            return walk; // not clean: a chunk that runs past the end of the file
+        Chunk chunk;
+        chunk.at = at;
+        chunk.span = span;
+        chunk.id = header.left(4);
+        if (chunk.id == "LIST" && n >= 4) {
+            QByteArray kind;
+            if (!readBytes(fd, size, at + 8, 4, &kind)) {
+                walk.ok = false;
+                walk.problem = QStringLiteral("a chunk could not be read");
+                return walk;
+            }
+            chunk.info = kind == "INFO";
+        }
+        walk.chunks.append(chunk);
+        at += span;
+        walk.endOfChunks = at;
+    }
+    walk.clean = true;
+    return walk;
+}
+
+// The first chunk after which nothing but the file's end is left, or the index of the first
+// chunk that is not an INFO chunk and whose ID is `before` (compared in upper case).
+// -1 when there is none.
+qsizetype followerIndex(const Walk &walk, const QByteArray &before)
+{
+    for (qsizetype i = 0; i < walk.chunks.size(); ++i) {
+        const Chunk &chunk = walk.chunks.at(i);
+        if (!chunk.info && chunk.id.toUpper() == before.toUpper())
+            return i;
+    }
+    return -1;
+}
+
+// The position an INFO chunk goes to: before the chunk that followed it, or at the end.
+// -1 when the chunk that followed it is not there.
+qint64 infoPlace(const Walk &walk, const QByteArray &before)
+{
+    if (before.isEmpty())
+        return walk.endOfChunks;
+    const qsizetype index = followerIndex(walk, before);
+    return index < 0 ? -1 : walk.chunks.at(index).at;
+}
+
+// Whether the walk's INFO chunks are exactly `kept`, once, where it goes (none when `kept` is
+// empty). `walk` must be clean.
+bool infoAsKept(
+    int fd, qint64 size, const Walk &walk, const QByteArray &kept, const QByteArray &before)
+{
+    qsizetype infos = 0;
+    qsizetype where = -1;
+    for (qsizetype i = 0; i < walk.chunks.size(); ++i) {
+        if (walk.chunks.at(i).info) {
+            ++infos;
+            if (where < 0)
+                where = i;
+        }
+    }
+    if (kept.isEmpty())
+        return infos == 0;
+    if (infos != 1)
+        return false;
+    const Chunk &chunk = walk.chunks.at(where);
+    if (chunk.span != qint64(kept.size()))
+        return false;
+    QByteArray now;
+    if (!readBytes(fd, size, chunk.at, chunk.span, &now) || now != kept)
+        return false;
+    // Where it goes: the chunk after it is the one that followed it, or it is the last.
+    const qint64 after = chunk.at + chunk.span;
+    if (before.isEmpty())
+        return after == walk.endOfChunks;
+    return where + 1 < walk.chunks.size() && !walk.chunks.at(where + 1).info
+        && walk.chunks.at(where + 1).id.toUpper() == before.toUpper();
+}
+
+// Whether any of the walk's chunks is an INFO chunk.
+bool hasInfo(const Walk &walk)
+{
+    for (const Chunk &chunk : walk.chunks) {
+        if (chunk.info)
+            return true;
+    }
+    return false;
+}
+
+}
+
+// ---- the public part ------------------------------------------------------------------------
+
+KeptWhole keepApeTag(const QString &path)
+{
+    KeptWhole kept;
+    const Open file(path, false);
+    if (!file.ok()) {
+        kept.problem = QStringLiteral("the file could not be opened");
+        return kept;
+    }
+    const ApeSpot spot = findApe(file.fd, file.size);
+    if (!spot.ok) {
+        kept.problem
+            = spot.problem.isEmpty() ? QStringLiteral("the file could not be read") : spot.problem;
+        return kept;
+    }
+    if (!readBytes(file.fd, file.size, spot.start, spot.end - spot.start, &kept.bytes)) {
+        kept.problem = QStringLiteral("the tag could not be read");
+        return kept;
+    }
+    kept.ok = true;
+    return kept;
+}
+
+KeptWhole keepInfoChunk(const QString &path)
+{
+    KeptWhole kept;
+    const Open file(path, false);
+    if (!file.ok()) {
+        kept.problem = QStringLiteral("the file could not be opened");
+        return kept;
+    }
+    const Walk walk = walkRiff(file.fd, file.size);
+    if (!walk.ok) {
+        kept.problem = walk.problem;
+        return kept;
+    }
+    for (qsizetype i = 0; i < walk.chunks.size(); ++i) {
+        const Chunk &chunk = walk.chunks.at(i);
+        if (!chunk.info)
+            continue;
+        if (chunk.span > kMostKept
+            || !readBytes(file.fd, file.size, chunk.at, chunk.span, &kept.bytes)) {
+            kept.bytes.clear();
+            kept.problem = QStringLiteral("the chunk could not be read");
+            return kept;
+        }
+        // The chunk that followed it, not counting a second INFO chunk.
+        qsizetype next = i + 1;
+        while (next < walk.chunks.size() && walk.chunks.at(next).info)
+            ++next;
+        if (next < walk.chunks.size()) {
+            kept.before = walk.chunks.at(next).id;
+        } else if (!walk.clean) {
+            // What follows it is a chunk that runs past the end: its ID is read where it stands.
+            QByteArray following;
+            const qint64 after = walk.endOfChunks;
+            if (!readBytes(file.fd, file.size, after, 4, &following)) {
+                kept.bytes.clear();
+                kept.problem = QStringLiteral("the chunk after it could not be read");
+                return kept;
+            }
+            kept.before = following;
+        }
+        break;
+    }
+    kept.ok = true;
+    return kept;
+}
+
+bool apeTagIs(const QString &path, const QByteArray &kept)
+{
+    const KeptWhole now = keepApeTag(path);
+    return now.ok && now.bytes == kept;
+}
+
+bool infoChunkIs(const QString &path, const QByteArray &kept, const QByteArray &before)
+{
+    const Open file(path, false);
+    if (!file.ok())
+        return false;
+    const Walk walk = walkRiff(file.fd, file.size);
+    if (!walk.ok)
+        return false;
+    // None wanted and none to be seen is as wanted, whatever follows the chunks that were read.
+    if (kept.isEmpty() && !hasInfo(walk))
+        return true;
+    // Otherwise a file whose chunks do not run to its end is in doubt.
+    if (!walk.clean)
+        return false;
+    return infoAsKept(file.fd, file.size, walk, kept, before);
+}
+
+QString putApeTag(const QString &copy, const QByteArray &kept)
+{
+    if (qint64(kept.size()) > kMostKept)
+        return QStringLiteral("the kept APEv2 tag is too large to give back");
+    Open file(copy, true);
+    if (!file.ok())
+        return QStringLiteral("the copy could not be opened for the APEv2 tag");
+    const ApeSpot spot = findApe(file.fd, file.size);
+    if (!spot.ok) {
+        return QStringLiteral("the APEv2 tag could not be found in the copy: ")
+            + (spot.problem.isEmpty() ? QStringLiteral("it could not be read") : spot.problem);
+    }
+    QByteArray now;
+    if (!readBytes(file.fd, file.size, spot.start, spot.end - spot.start, &now))
+        return QStringLiteral("the copy's APEv2 tag could not be read");
+    if (now == kept)
+        return QString();
+    if (!splice(file.fd, file.size, spot.start, spot.end - spot.start, kept))
+        return QStringLiteral("the APEv2 tag could not be written into the copy");
+    // What was written is read again, from the footer, before the copy is trusted.
+    struct stat info { };
+    if (::fstat(file.fd, &info) != 0)
+        return QStringLiteral("the copy could not be looked at after the APEv2 tag");
+    const qint64 size = qint64(info.st_size);
+    const ApeSpot after = findApe(file.fd, size);
+    QByteArray check;
+    if (!after.ok || !readBytes(file.fd, size, after.start, after.end - after.start, &check)
+        || check != kept) {
+        return QStringLiteral("the APEv2 tag in the copy is not the kept one");
+    }
+    return QString();
+}
+
+QString putInfoChunk(const QString &copy, const QByteArray &kept, const QByteArray &before)
+{
+    if (qint64(kept.size()) > kMostKept)
+        return QStringLiteral("the kept INFO chunk is too large to give back");
+    if ((kept.size() & 1) != 0)
+        return QStringLiteral("the kept INFO chunk has no pad byte");
+    Open file(copy, true);
+    if (!file.ok())
+        return QStringLiteral("the copy could not be opened for the INFO chunk");
+    qint64 size = file.size;
+    Walk walk = walkRiff(file.fd, size);
+    if (!walk.ok)
+        return QStringLiteral("the INFO chunk could not be given back: ") + walk.problem;
+    if (kept.isEmpty() && !hasInfo(walk))
+        return QString(); // none wanted, none to be seen
+    if (!walk.clean)
+        return QStringLiteral(
+            "the INFO chunk could not be given back: a chunk of the copy runs past its end");
+    if (walk.riffSize != size - 8)
+        return QStringLiteral(
+            "the INFO chunk could not be given back: the RIFF size is not the file's size");
+    if (infoAsKept(file.fd, size, walk, kept, before))
+        return QString();
+
+    // The INFO chunks the copy holds go, last first; the kept one then goes before the chunk that
+    // followed it. Each step starts from what the file is now.
+    bool changed = false;
+    for (qsizetype i = walk.chunks.size() - 1; i >= 0; --i) {
+        const Chunk chunk = walk.chunks.at(i);
+        if (!chunk.info)
+            continue;
+        if (!splice(file.fd, size, chunk.at, chunk.span, QByteArray()))
+            return QStringLiteral("the INFO chunk could not be taken out of the copy");
+        size -= chunk.span;
+        changed = true;
+    }
+    if (changed) {
+        walk = walkRiff(file.fd, size);
+        if (!walk.ok || !walk.clean)
+            return QStringLiteral("the copy could not be read after the INFO chunk was taken out");
+    }
+    if (!kept.isEmpty()) {
+        const qint64 place = infoPlace(walk, before);
+        if (place < 0)
+            return QStringLiteral("the chunk the INFO chunk came before is not in the copy");
+        if (!splice(file.fd, size, place, 0, kept))
+            return QStringLiteral("the INFO chunk could not be written into the copy");
+        size += qint64(kept.size());
+    }
+    if (size - 8 > qint64(0xFFFFFFFFu))
+        return QStringLiteral("the copy is too large for its RIFF size");
+    QByteArray field(4, '\0');
+    qToLittleEndian<quint32>(quint32(size - 8), field.data());
+    if (!writeAt(file.fd, field.constData(), 4, 4))
+        return QStringLiteral("the RIFF size could not be written into the copy");
+
+    // What was written is read again before the copy is trusted.
+    struct stat info { };
+    if (::fstat(file.fd, &info) != 0 || qint64(info.st_size) != size)
+        return QStringLiteral("the copy is not the size the INFO chunk made it");
+    const Walk after = walkRiff(file.fd, size);
+    if (!after.ok || !after.clean || after.riffSize != size - 8
+        || !infoAsKept(file.fd, size, after, kept, before)) {
+        return QStringLiteral("the INFO chunk in the copy is not the kept one");
+    }
+    return QString();
+}
+
+}

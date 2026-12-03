@@ -50,6 +50,7 @@
 #include "mp4raw.h"
 #include "storageentries_p.h"
 #include "tagreader.h"
+#include "wholetags.h"
 
 namespace linuxbee {
 
@@ -1419,7 +1420,15 @@ WriteResult writeTags(
             = tags::readStorageEntries(filePath, changes.entries.keys());
         entriesAsAre = !have || tags::sameStorageEntries(*have, changes.entries);
     }
-    if (tags::sameTags(read.tags, after) && framesAsAre && entriesAsAre) {
+    // W-UNCHANGED, UN-WHOLE-TAG: a file whose APEv2 tag or INFO chunk is not the kept one is a
+    // change, though the reader shows the same. A kept tag means nothing for another kind of file.
+    bool wholeAsAre = true;
+    if (changes.putBack && changes.apeTag && read.tags.format == QLatin1String("mp3"))
+        wholeAsAre = tags::apeTagIs(filePath, *changes.apeTag);
+    if (changes.putBack && changes.infoChunk && read.tags.format == QLatin1String("wav"))
+        wholeAsAre
+            = wholeAsAre && tags::infoChunkIs(filePath, *changes.infoChunk, changes.infoBefore);
+    if (tags::sameTags(read.tags, after) && framesAsAre && entriesAsAre && wholeAsAre) {
         result.status = WriteResult::Status::Unchanged;
         return result;
     }
@@ -1544,6 +1553,21 @@ WriteResult writeTags(
         }
         result.status = WriteResult::Status::Failed;
         return result;
+    }
+
+    // UN-WHOLE-TAG: on the copy, before it is synced and swapped, the APEv2 tag or the INFO chunk
+    // becomes exactly the kept bytes. Where that cannot be done the copy goes and the original is
+    // as it was.
+    if (changes.putBack) {
+        QString problem;
+        if (changes.apeTag && read.tags.format == QLatin1String("mp3"))
+            problem = tags::putApeTag(copyPath, *changes.apeTag);
+        if (problem.isEmpty() && changes.infoChunk && read.tags.format == QLatin1String("wav"))
+            problem = tags::putInfoChunk(copyPath, *changes.infoChunk, changes.infoBefore);
+        if (!problem.isEmpty()) {
+            dropCopy();
+            return refusal(WriteResult::Status::Failed, problem);
+        }
     }
 
     // W-ID3VER, not kept: only an ID3v2.3 tag is read again, once, before the copy replaces
