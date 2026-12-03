@@ -129,10 +129,36 @@ is changed whole or not at all.
   only from the APEv2 tag or the INFO chunk keeps "no entries" in the ID3v2 tag,
   so the put-back does not write it there.
 - Known and left: an APEv2 tag at the start of an MP3, a Lyrics3 block between
-  the APEv2 and ID3v1 tags (the tag is then not found, and is kept as none), and
-  a second INFO chunk (the first is kept, and the put-back leaves only it).
+  the APEv2 and ID3v1 tags (the tag is then not found, and is kept as none).
+  A second INFO chunk is refused at the first write (round 2).
   The ID3v1 tag is not kept: it is a copy of the ID3v2 tag that every save writes
   (W-ID3V1), the put-back too.
+
+**Round 2: a doubt is a refusal at the first write.** A file whose APEv2
+tag or INFO chunk cannot be kept as it will be given back is refused when the
+step's first write to it is asked, before anything is written: never found out
+at Undo, after the change is made (the review of round 1: the change then
+stayed, or Undo took out a tag the change left alone). Refused so:
+
+- an APEv2 footer whose size reaches into the ID3v2 tag at the start;
+- a LIST chunk that runs past the end of the file;
+- more than one INFO chunk (Undo keeps one, and the second would be lost:
+  x13);
+- a tag or chunk larger than 64 MiB, or one that cannot be read.
+
+A copy whose INFO chunk is as kept is not written for it, whatever its RIFF
+size says.
+
+**A file that had no ID3v2 tag has none after Undo** (w02). Where an MP3 had
+no ID3v2 tag before the step but had an APEv2 tag, or a WAV had no ID3 chunk
+but had an INFO chunk, the change makes one; the put-back takes it out, and
+the file shows what its APEv2 tag or INFO chunk holds, as before. (Round 1 kept
+"no entries" for the keys the reader showed from INFO, and left the rest of the
+new ID3 chunk, which the reader then showed in place of INFO.)
+
+Known and left: a WAV whose data chunk is truncated or has an odd size and no
+pad byte at the end (x09, x10) is accepted, and its Undo may fail; nothing is
+lost (the file is as the change left it, or as `main` leaves it).
 
 ## UN-RAW: the file's own entries come back
 
