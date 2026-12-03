@@ -550,11 +550,30 @@ MP3 only. With `writeId3v1` true (MusicBee's default, W-TP), the file ends
 with an ID3v1 tag holding what ID3v1 can hold of the current values; one is
 added if the file had none. With it false, an existing ID3v1 tag is
 removed. An APEv2 tag in an MP3 is left as it is: no save writes into
-it, a save of pictures included.
+it, a save of pictures included; only a change that takes it out whole
+(W-WHOLE-OUT) or Undo's put-back (UN-WHOLE-TAG) touches it.
 
 ### W-WAV
 
 A WAV file's tags are saved in its ID3 chunk. No RIFF Info chunk is created.
+
+### W-WHOLE-OUT
+
+A plain change (not Undo's put-back) may carry `apeTag` or `infoChunk`
+only as empty bytes: it then takes the MP3's APEv2 tag, or every RIFF
+INFO chunk of the WAV, out of the copy before the copy replaces the file,
+with the RIFF size set (Remove Tags with All tags does: tagging-tools.md,
+G-REMOVE, REMOVE-WHOLE). A file that has none is not written for it
+(W-UNCHANGED). Any other bytes outside a put-back refuse the change,
+`InvalidChange`, with the one problem line
+`a whole APEv2 tag or INFO chunk is written only by Undo`, and nothing
+is written. Where the tag or chunk cannot be taken out (a second APEv2
+tag behind it, among others), the change is `Failed` with words that
+begin `the APEv2 tag or INFO chunk could not be taken out: `, and the
+file is as it was. Like any first write of a step that keeps such a tag
+whole, the save is made only when its Undo, tried first, gives back
+what the file showed and loses nothing outside its tags (tag-undo.md,
+UN-WHOLE-TAG, round 5).
 
 **W-PUTBACK-ID3.** A put-back (UN-PUTBACK) to a WAV or an MP3 writes the
 ID3v2 tag from what the ID3v2 tag holds, not from what the reader shows

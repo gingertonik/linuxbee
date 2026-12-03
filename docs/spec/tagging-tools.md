@@ -126,6 +126,16 @@ Artist. An unknown field name gives no changes at all.
   and rates nothing. (Ruled 2026-11-19: "all" means all. Naming
   Rating in `fields` takes the rating out and no more.)
 
+  **REMOVE-WHOLE** (the owner's ruling, 12-02: "Remove them too"). Where
+  the track is an MP3 (`format` `mp3`) and `tagTypes` names `APEv2`, the
+  change also carries `apeTag` as empty bytes; where it is a WAV and
+  `tagTypes` names `RIFF Info`, `infoChunk` as empty bytes. Writing it
+  takes that tag or chunk out whole (tag-writing.md, W-WHOLE-OUT), so the
+  file then shows no field from it. Undo gives it back byte for byte
+  (tag-undo.md, UN-WHOLE-TAG). As for the rating frames, `tagTypes` is
+  asked and not the file: a track whose tags do not name one gets no such
+  request, and a track with no tag at all still gets an empty change.
+
   Whether the file has such a frame is the writer's to see, not this
   function's: it is given tags, often the library's, and those do not
   say. So a track with an ID3v2 tag that holds nothing to remove gets
