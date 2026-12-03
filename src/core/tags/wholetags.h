@@ -53,4 +53,13 @@ QString takeOutId3v2(const QString &copy);
 // Undo would take both out.
 bool id3v2StandsBehindTheFirst(const QString &path);
 
+// UN-WHOLE-TAG round 5: what of `before` outside its tags is not in `after` as it was, in words;
+// the empty string when nothing is lost. A WAV: every chunk but the INFO chunk and the chunks
+// the tag library itself reads an ID3v2 tag from (asked of it, not judged by name), in order and
+// byte for byte, and the INFO chunk exactly `kept` (when
+// `kept` is not empty); both files must walk to their end. An MP3: the bytes between the ID3v2 tag
+// at the start and the APEv2 and ID3v1 tags at the end, and the APEv2 tag exactly `kept` (when
+// not empty). Any file that cannot be read or walked is a loss.
+QString lostOutsideTheTags(const QString &before, const QString &after, const QByteArray &kept);
+
 }

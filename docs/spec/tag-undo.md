@@ -182,6 +182,41 @@ third time). So:
 - an INFO chunk's follower gone from the copy is refused unless it was an ID3
   chunk (y12); the tag library's save takes out only ID3 and INFO chunks.
 
+**Round 5: verify, do not predict.** Four rounds listed the shapes that
+the put-back could not give back, and each review found one more: the tag
+library walks a WAV otherwise than linuxBee does (it stops at a chunk ID with a
+byte outside 32-127, reads a non-zero pad byte as the next chunk, reads ID3
+only from `ID3 ` and `id3 `). So a first write whose step keeps an APEv2 tag
+(MP3) or an INFO chunk (WAV) is made only when the Undo that would follow it
+has been tried and has given back the file:
+
+- when the save's copy is complete and before it replaces the file (WS-HOOK),
+  the copy is copied to a spare name beside it and the put-back that Undo
+  would write is saved over that spare (the pictures left out; they are in the
+  ID3v2 tag, which is not compared);
+- the trial must end Ok or Unchanged; the reader must show the fields the file
+  showed before the step's first write; and nothing outside the tags may be
+  lost (`lostOutsideTheTags`): a WAV keeps every chunk but INFO and the ID3
+  chunks the tag library itself reads (asked of it), in order and byte for
+  byte, and its INFO chunk exactly; an MP3 keeps
+  the bytes between its ID3v2 tag and its APEv2 and ID3v1 tags, and its APEv2
+  tag exactly;
+- otherwise the write is refused with words, the copy and the spare go, and
+  the file is as it was. The spare goes in every case.
+
+A difference of walks therefore ends in a refusal, never in a loss: the
+comparison is linuxBee's, and a shape it cannot walk to its end is a loss to
+it. Only the chunks the tag library itself reads as tags are left out of it,
+asked of the library and not judged by name: a chunk named `Id3 `, or an `ID3 `
+chunk behind one the library stops at, must come back. The rules of the
+first write before this one stay, as plainer words for the shapes they name
+(a chunk ID outside 32-127, an ID3 chunk in mixed case, refused as "a chunk of
+the file is not one the tag library reads"). The trial runs at each write of a
+step, against what the step keeps; its cost on a disk that clones files is
+about 0.02 s, and elsewhere about one more copy of the file (reply section
+94). It runs only where a whole tag is kept, and never when a caller hands
+`TagUndo` a writer of its own.
+
 Known and left: a tag whose only frame the tag library drops (n03) counts as
 none, and its bytes go at Undo; `main` loses the same bytes at any save.
 

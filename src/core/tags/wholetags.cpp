@@ -682,4 +682,10 @@ QString takeOutId3v2(const QString &copy)
     return QString();
 }
 
+// UN-WHOLE-TAG round 5: the stub of the red commit; the fix replaces it.
+QString lostOutsideTheTags(const QString &, const QString &, const QByteArray &)
+{
+    return QString();
+}
+
 }
