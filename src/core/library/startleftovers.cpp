@@ -4,12 +4,18 @@
 
 namespace linuxbee {
 
-StartLeftovers sweepAtStart(const Library &library, PlaylistStore &playlists)
+StartLeftovers libraryLeftovers(const Library &library)
 {
     StartLeftovers left;
     left.removedBesideLibrary = library.leftoversAtOpening();
     left.uncheckedBesideLibrary = library.leftoversUncheckedAtOpening();
     left.notRemovedBesideLibrary = library.leftoversNotRemovedAtOpening();
+    return left;
+}
+
+StartLeftovers sweepAtStart(const Library &library, PlaylistStore &playlists)
+{
+    StartLeftovers left = libraryLeftovers(library);
     left.removedAmongPlaylists
         = playlists.removeLeftovers(&left.uncheckedAmongPlaylists, &left.notRemovedAmongPlaylists);
     return left;

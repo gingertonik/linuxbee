@@ -25,6 +25,10 @@ struct StartLeftovers {
 // (PlaylistStore::removeLeftovers), once.
 StartLeftovers sweepAtStart(const Library &library, PlaylistStore &playlists);
 
+// The library's part alone (the opening's three lists), as linuxbeectl says it: no playlist is
+// swept (L-OPEN-LEFTOVERS, 2g-start-rows).
+StartLeftovers libraryLeftovers(const Library &library);
+
 // The status bar's start line for what the sweeps left and the step (L-OPEN-LEFTOVERS).
 QString startLine(const SchemaStep &step, const StartLeftovers &left);
 

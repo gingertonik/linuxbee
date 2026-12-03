@@ -9,6 +9,7 @@
 #include "import/itunesxml.h"
 #include "library/library.h"
 #include "library/setaside.h"
+#include "library/startleftovers.h"
 #include "template/template.h"
 
 namespace {
@@ -80,46 +81,11 @@ void sayStep(const linuxbee::Library &library)
     QTextStream err(stderr);
     if (!notice.isEmpty())
         err << QStringLiteral("linuxbeectl: ") << notice << '\n';
-    // L-OPEN-LEFTOVERS: after anything else of the opening, what a writing open removed.
-    const QStringList left = library.leftoversAtOpening();
-    if (!left.isEmpty()) {
-        err << (left.size() == 1
-                ? QStringLiteral("linuxbeectl: removed 1 half-made file linuxBee had left "
-                                 "beside the library:")
-                : QStringLiteral("linuxbeectl: removed %1 half-made files linuxBee had left "
-                                 "beside the library:")
-                      .arg(left.size()))
-            << '\n';
-        for (const QString &path : left)
-            err << QStringLiteral("  ") << path << '\n';
-    }
-    // fix-h2a2f: what the opening could not check stays and is said, after the removed.
-    const QStringList unchecked = library.leftoversUncheckedAtOpening();
-    if (!unchecked.isEmpty()) {
-        err << (unchecked.size() == 1
-                ? QStringLiteral("linuxbeectl: could not check 1 half-made file linuxBee had left "
-                                 "beside the library, so it is left where it is:")
-                : QStringLiteral("linuxbeectl: could not check %1 half-made files linuxBee had "
-                                 "left beside the library, so they are left where they are:")
-                      .arg(unchecked.size()))
-            << '\n';
-        for (const QString &path : unchecked)
-            err << QStringLiteral("  ") << path << '\n';
-    }
-    // fix-u2b: what was free and old but could not be removed stays and is said, last.
-    const QList<linuxbee::NotRemovedFile> notRemoved = library.leftoversNotRemovedAtOpening();
-    if (!notRemoved.isEmpty()) {
-        err << (notRemoved.size() == 1
-                ? QStringLiteral("linuxbeectl: could not remove 1 half-made file linuxBee had "
-                                 "left beside the library, so it is left where it is:")
-                : QStringLiteral("linuxbeectl: could not remove %1 half-made files linuxBee had "
-                                 "left beside the library, so they are left where they are:")
-                      .arg(notRemoved.size()))
-            << '\n';
-        for (const linuxbee::NotRemovedFile &file : notRemoved)
-            err << QStringLiteral("  ") << file.path << QStringLiteral(" (") << file.why
-                << QLatin1Char(')') << '\n';
-    }
+    // L-OPEN-LEFTOVERS: after anything else of the opening, what the opening of the library
+    // removed, could not check and could not remove, in the application's words (2g-start-rows).
+    for (const QString &line : linuxbee::startLeftoverLines(
+             linuxbee::libraryLeftovers(library), QStringLiteral("linuxbeectl")))
+        err << line << '\n';
     err.flush();
 }
 
