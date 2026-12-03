@@ -444,6 +444,13 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
         // Judged by the tag's frames, not by its presence: the tag library reports an ID3v2 tag
         // for any ID3 chunk, empty or junk ones too, and such a file is put back as one with none.
         kept.hadNoId3v2 = !hasId3v2 || id3v2TagHoldsNoFrame(path);
+        // A real ID3v2 tag behind the empty first one would go at Undo, which takes out every ID3v2
+        // tag where there was none: a doubt, and a doubt is a refusal at the first write.
+        const bool wholeKept = (kept.apeTag && !kept.apeTag->isEmpty())
+            || (kept.infoChunk && !kept.infoChunk->isEmpty());
+        if (*kept.hadNoId3v2 && wholeKept && tags::id3v2StandsBehindTheFirst(path))
+            return refused(QStringLiteral("an ID3v2 tag stands behind the file's first one, and "
+                                          "Undo could not give it back"));
     }
     // UN-RATING: the frames themselves, not the stars they read as.
     if (changes.fields.contains(QStringLiteral("Rating")) || changes.ratingFrames)

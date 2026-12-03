@@ -377,6 +377,14 @@ KeptWhole keepInfoChunk(const QString &path)
             return kept;
         }
     }
+    // x09, x10: a file with an INFO chunk whose chunks do not run to its end (a truncated data
+    // chunk, an odd last chunk with no pad byte) is a doubt at the first write: the put-back
+    // works on the copy the tag library saved, and would refuse such a copy after the change was
+    // made. The same file with no INFO chunk is saved as before.
+    if (!walk.clean && hasInfo(walk)) {
+        kept.problem = QStringLiteral("the chunks of the file do not run to its end");
+        return kept;
+    }
     // x13: Undo keeps one INFO chunk, so a file with two would lose the second at every Undo. That
     // is a doubt, and a doubt is a refusal at the first write.
     qsizetype infoChunks = 0;
@@ -400,19 +408,10 @@ KeptWhole keepInfoChunk(const QString &path)
         qsizetype next = i + 1;
         while (next < walk.chunks.size() && walk.chunks.at(next).info)
             ++next;
-        if (next < walk.chunks.size()) {
+        // A file whose chunks do not run to its end, with an INFO chunk, was refused above, so a
+        // follower is never read "where it stands" past the end.
+        if (next < walk.chunks.size())
             kept.before = walk.chunks.at(next).id;
-        } else if (!walk.clean) {
-            // What follows it is a chunk that runs past the end: its ID is read where it stands.
-            QByteArray following;
-            const qint64 after = walk.endOfChunks;
-            if (!readBytes(file.fd, file.size, after, 4, &following)) {
-                kept.bytes.clear();
-                kept.problem = QStringLiteral("the chunk after it could not be read");
-                return kept;
-            }
-            kept.before = following;
-        }
         break;
     }
     kept.ok = true;
@@ -495,9 +494,9 @@ QString putInfoChunk(const QString &copy, const QByteArray &kept, const QByteArr
             "the INFO chunk could not be given back: a chunk of the copy runs past its end");
     if (infoAsKept(file.fd, size, walk, kept, before))
         return QString(); // as kept already: nothing to write, whatever the RIFF size says
-    if (walk.riffSize != size - 8)
-        return QStringLiteral(
-            "the INFO chunk could not be given back: the RIFF size is not the file's size");
+    // The RIFF size is not asked here either: the tag library's save leaves a copy whose RIFF size
+    // does not count bytes after its last chunk, and refusing here would leave the change made and
+    // its Undo failed. The RIFF size is written below and read back.
 
     // The INFO chunks the copy holds go, last first; the kept one then goes before the chunk that
     // followed it. Each step starts from what the file is now.
@@ -591,6 +590,38 @@ bool id3v2MayBeIn(const QString &path)
     if (!walk.ok || !walk.clean)
         return true;
     return std::any_of(walk.chunks.cbegin(), walk.chunks.cend(), isId3Chunk);
+}
+
+bool id3v2StandsBehindTheFirst(const QString &path)
+{
+    const Open file(path, false);
+    if (!file.ok())
+        return true;
+    if (!isWave(file.fd, file.size)) {
+        const qint64 total = id3v2AtStart(file.fd, file.size);
+        if (total < 0)
+            return true;
+        if (total == 0)
+            return false;
+        QByteArray head;
+        return readBytes(file.fd, file.size, total, 3, &head) && head == "ID3";
+    }
+    const Walk walk = walkRiff(file.fd, file.size);
+    if (!walk.ok || !walk.clean)
+        return true;
+    bool seenFirst = false;
+    for (const Chunk &chunk : walk.chunks) {
+        if (!isId3Chunk(chunk))
+            continue;
+        if (!seenFirst) {
+            seenFirst = true;
+            continue;
+        }
+        QByteArray head;
+        if (readBytes(file.fd, file.size, chunk.at + 8, 3, &head) && head == "ID3")
+            return true;
+    }
+    return false;
 }
 
 QString takeOutId3v2(const QString &copy)

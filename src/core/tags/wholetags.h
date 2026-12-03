@@ -46,4 +46,11 @@ QString putInfoChunk(const QString &copy, const QByteArray &kept, const QByteArr
 bool id3v2MayBeIn(const QString &path);
 QString takeOutId3v2(const QString &copy);
 
+// Whether an ID3v2 tag stands behind the first (an MP3: an `ID3` header right after the tag at
+// the start; a WAV: an ID3 chunk after the first one whose data begins with an `ID3` header).
+// True on any doubt, and for a file that cannot be read. A file judged to have had no ID3v2 tag
+// (its first tag holds no frame) with such a tag behind it is refused at the first write, since
+// Undo would take both out.
+bool id3v2StandsBehindTheFirst(const QString &path);
+
 }
