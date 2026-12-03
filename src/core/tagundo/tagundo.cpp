@@ -364,9 +364,9 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
         for (auto it = changes.fields.cbegin(); it != changes.fields.cend(); ++it) {
             for (const QString &field : fieldsWithPartner(it.key()))
                 keys.append(tags::readKeys(field, family));
-            // A rating outside ID3v2 is the text of a RATING entry (UN-RATING keeps ID3v2's
-            // frames).
-            if (it.key() == QLatin1String("Rating") && family != tags::KeyFamily::Id3v2)
+            // A rating is the text of a RATING entry (TXXX:RATING in ID3v2: 2g-rating-txxx); the
+            // POPM frames stay UN-RATING's.
+            if (it.key() == QLatin1String("Rating"))
                 keys.append(QStringLiteral("RATING"));
         }
         for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it)
@@ -395,12 +395,21 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
             QStringList group;
             for (const QString &field : fieldsWithPartner(it.key()))
                 group.append(tags::readKeys(field, family));
-            if (it.key() == QLatin1String("Rating") && family != tags::KeyFamily::Id3v2)
+            if (it.key() == QLatin1String("Rating"))
                 group.append(QStringLiteral("RATING"));
             keepWholeOrNot(group);
         }
         for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it)
             keepWholeOrNot({ it.key().toUpper() });
+    }
+    // UN-RAW, rule (a): where an ID3v2 Rating change could not keep the TXXX:RATING text by name,
+    // it is kept by its values, as RATING in other, and the put-back writes it back.
+    if (changes.fields.contains(QStringLiteral("Rating"))
+        && !kept.entries.contains(QStringLiteral("RATING"))
+        && !kept.other.contains(QStringLiteral("RATING"))) {
+        if (const std::optional<QStringList> texts = readRatingTexts(path);
+            texts && !texts->isEmpty())
+            kept.other.insert(QStringLiteral("RATING"), *texts);
     }
     // UN-RATING: the frames themselves, not the stars they read as.
     if (changes.fields.contains(QStringLiteral("Rating")) || changes.ratingFrames)

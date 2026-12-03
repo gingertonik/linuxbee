@@ -250,6 +250,51 @@ void rewritePopm(TagLib::ID3v2::Tag *tag, const TrackTags &after)
     tag->addFrame(frame.release());
 }
 
+// W-RATING, TXXX:RATING, round 2: whether a TXXX frame is a RATING one that reads as a rating, that
+// is, its description is RATING in any letters and its first value that is not blank reads as a
+// number (R-RATING). Text that is not a rating is not the Rating, and is left where it is.
+bool isRatingText(const TagLib::ID3v2::Frame *frame, QStringList *values = nullptr)
+{
+    const auto *user = dynamic_cast<const TagLib::ID3v2::UserTextIdentificationFrame *>(frame);
+    if (!user || user->description().upper() != TagLib::String("RATING"))
+        return false;
+    QStringList texts;
+    const TagLib::StringList fields = user->fieldList();
+    bool first = true;
+    for (const TagLib::String &field : fields) {
+        if (first) { // the description
+            first = false;
+            continue;
+        }
+        texts.append(QString::fromUtf8(field.to8Bit(true).c_str()));
+    }
+    bool reads = false;
+    for (const QString &text : std::as_const(texts)) {
+        if (text.trimmed().isEmpty())
+            continue;
+        reads = ratingFromText(text).has_value();
+        break;
+    }
+    if (reads && values)
+        *values = texts;
+    return reads;
+}
+
+// W-RATING, TXXX:RATING: takes out every TXXX frame described RATING, in any letters, whose text
+// reads as a rating. The frames are collected first: frameList() is the tag's own list, and
+// removing while walking it crashes.
+void removeTextRatings(TagLib::ID3v2::Tag *tag)
+{
+    std::vector<TagLib::ID3v2::Frame *> doomed;
+    const TagLib::ID3v2::FrameList frames = tag->frameList(TagLib::ByteVector("TXXX"));
+    for (TagLib::ID3v2::Frame *frame : frames) {
+        if (isRatingText(frame))
+            doomed.push_back(frame);
+    }
+    for (TagLib::ID3v2::Frame *frame : doomed)
+        tag->removeFrame(frame, true);
+}
+
 // W-RATING, "the frames whole": the tag's POPM frames, in the order they stand.
 QList<RatingFrame> ratingFramesOf(const TagLib::ID3v2::Tag *tag)
 {
@@ -888,7 +933,7 @@ void restoreApeNames(TagLib::File *file, const ApeNames &names)
 bool saveChanges(const QString &filePath, const TrackTags &now, const tags::CheckedChanges &checked,
     const TrackTags &after, const WriteOptions &options, bool picturesChanged,
     const std::optional<QList<RatingFrame>> &ratingFrames, const tags::StorageEntries &entries,
-    bool &wroteV23, QStringList &hiddenReplaced, QStringList &unholdable)
+    bool putBack, bool &wroteV23, QStringList &hiddenReplaced, QStringList &unholdable)
 {
     wroteV23 = false;
     const KeyFamily family = familyOf(now.format);
@@ -918,6 +963,12 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
         = id3 ? id3Version(options, versionOfFile(file)) : TagLib::ID3v2::v4;
     wroteV23 = id3 && version == TagLib::ID3v2::v3;
     const bool ratingTouched = checked.fields.contains(QStringLiteral("Rating"));
+    // W-RATING, TXXX:RATING: whether a POPM frame was there before anything is set.
+    bool hadPopm = false;
+    if (id3) {
+        if (const TagLib::ID3v2::Tag *before = id3v2TagFor(file, false))
+            hadPopm = !before->frameList(TagLib::ByteVector("POPM")).isEmpty();
+    }
     TagLib::PropertyMap map = file->properties();
     // W-ONLY: the map as it was read, to tell which keys the change names.
     const TagLib::PropertyMap was = map;
@@ -1011,6 +1062,14 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
         const bool create = !after.first(QStringLiteral("Rating")).isEmpty();
         if (TagLib::ID3v2::Tag *tag = id3v2TagFor(file, create))
             rewritePopm(tag, after);
+    }
+    // W-RATING, TXXX:RATING: a Rating change that is not a put-back takes out the text frames when
+    // no POPM frame was there (the text was the source) or none is left (it would be the Rating).
+    if (id3 && ratingTouched && !putBack) {
+        if (TagLib::ID3v2::Tag *tag = id3v2TagFor(file, false)) {
+            if (!hadPopm || tag->frameList(TagLib::ByteVector("POPM")).isEmpty())
+                removeTextRatings(tag);
+        }
     }
     const bool saved = id3 ? saveId3(file, options, version) : file->save();
     // WS-WRITTEN: the tag library says saved; the stream says whether every byte went down.
@@ -1230,6 +1289,38 @@ std::optional<QList<RatingFrame>> readRatingFrames(const QString &filePath)
     }
 }
 
+std::optional<QStringList> readRatingTexts(const QString &filePath)
+{
+    try {
+        const QByteArray name = QFile::encodeName(filePath);
+        TagLib::FileRef ref(name.constData(), false);
+        if (ref.isNull() || !ref.file() || !ref.file()->isValid())
+            return std::nullopt;
+        const TagLib::ID3v2::Tag *tag = nullptr;
+        if (auto *mpeg = dynamic_cast<TagLib::MPEG::File *>(ref.file())) {
+            if (mpeg->hasID3v2Tag())
+                tag = mpeg->ID3v2Tag();
+        } else if (auto *wav = dynamic_cast<TagLib::RIFF::WAV::File *>(ref.file())) {
+            if (wav->hasID3v2Tag())
+                tag = wav->ID3v2Tag();
+        } else {
+            return std::nullopt; // not of the ID3v2 family
+        }
+        QStringList found;
+        if (!tag)
+            return found;
+        const TagLib::ID3v2::FrameList frames = tag->frameList(TagLib::ByteVector("TXXX"));
+        for (const TagLib::ID3v2::Frame *frame : frames) {
+            QStringList values;
+            if (isRatingText(frame, &values))
+                found += values;
+        }
+        return found;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
 WriteResult writeTags(
     const QString &filePath, const TagChanges &changes, const WriteOptions &options)
 {
@@ -1280,6 +1371,20 @@ WriteResult writeTags(
                 result.problems.append(it.key()
                     + QStringLiteral(
                         ": this key is where a field is read from; change the field instead"));
+            }
+        }
+        // W-INVALID (2g-rating-txxx): the reader names a TXXX frame by its description alone, so
+        // an other key written TXXX:NAME is never shown, and taking it out does nothing.
+        if (family == KeyFamily::Id3v2) {
+            const QString prefix = QStringLiteral("TXXX:");
+            for (auto it = changes.other.cbegin(); it != changes.other.cend(); ++it) {
+                const QString upper = it.key().toUpper();
+                if (upper.startsWith(prefix) && checked.other.value(upper).isEmpty()
+                    && !read.tags.other.contains(upper)) {
+                    result.problems.append(it.key()
+                        + QStringLiteral(": an other key is named without TXXX: (here, ")
+                        + it.key().mid(prefix.size()) + QLatin1Char(')'));
+                }
             }
         }
         if (!result.problems.isEmpty()) {
@@ -1395,8 +1500,8 @@ WriteResult writeTags(
     try {
         saved = saveChanges(copyPath, read.tags, checked, after, options,
             changes.pictures.has_value(), changes.ratingFrames,
-            byEntries ? changes.entries : tags::StorageEntries(), wroteV23, hiddenReplaced,
-            unholdable);
+            byEntries ? changes.entries : tags::StorageEntries(), changes.putBack, wroteV23,
+            hiddenReplaced, unholdable);
     } catch (...) {
         // writeTags never throws; a tag library failure is Failed.
         saved = false;

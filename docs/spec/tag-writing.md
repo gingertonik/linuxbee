@@ -94,7 +94,12 @@ An entry is refused when:
   (`TITLE`; `WORK` in ID3v2, Grouping's home), and taking it out is
   changing the field. Before, `--clear-other TITLE` said `unchanged`
   when alone and took the Title out beside any other change. A
-  `putBack` change is not refused so. **`RATING` counts as a home in
+  `putBack` change is not refused so. In ID3v2, taking out an other
+  key written `TXXX:NAME` (any letters) that the reader does not show
+  is refused with `TXXX:NAME: an other key is named without TXXX:
+  (here, NAME)`: the reader names a `TXXX` frame by its description
+  alone (2g-rating-txxx; before, it was taken and did nothing).
+  **`RATING` counts as a home in
   every family** (2g-rating; the review of 2g-tags, item 1): Rating has
   no keys in W-TABLE, but R-RATING reads it from the `RATING` text key
   (`TXXX:RATING` in ID3v2), so `--clear-other RATING` beside another
@@ -219,6 +224,21 @@ TagLib does it. `readTags` returns them as separate values again.
     `Unchanged` (W-UNCHANGED), frames or none.
   - Remove Tags with "All tags" does not come this way: it hands the
     frames whole, none of them (tagging-tools.md, G-REMOVE).
+  - **`TXXX:RATING`** (2g-rating-txxx; the review of 2g-rating, item
+    1). A change of the Rating that is not a put-back (a set, a
+    removal, Remove Tags with "All tags") takes out every `TXXX` frame
+    described `RATING` (any letters) when the file had no `POPM` frame
+    before the save (the text was the Rating's source: W-ONEHOME), or
+    has none after it (the text would be read as the Rating,
+    R-RATING). Where a `POPM` frame was there and stays, the text
+    stays: it loses to the frame and the reader shows it in `other`.
+    Before, `--clear Rating` said `saved` and left the text, so the
+    file still read as rated, and Remove Tags left the Rating. Undo's
+    put-back gives the frame back (tag-undo.md, UN-PUTBACK).
+    Round 2: only a text that reads as a rating goes (R-RATING: its
+    first value that is not blank reads as a number). A `TXXX:RATING`
+    of `abc` is not the Rating, the reader shows it in `other`, and a
+    Rating change leaves it (the review of round 1, item 3).
 
   Known and left: the tag library writes a frame's two flag bytes as
   zeros, for every frame it writes, these among them.
