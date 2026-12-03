@@ -969,7 +969,16 @@ bool saveChanges(const QString &filePath, const TrackTags &now, const tags::Chec
         if (const TagLib::ID3v2::Tag *before = id3v2TagFor(file, false))
             hadPopm = !before->frameList(TagLib::ByteVector("POPM")).isEmpty();
     }
-    TagLib::PropertyMap map = file->properties();
+    // W-WAV, W-PUTBACK-ID3: a put-back to a WAV or an MP3 starts from what the ID3v2 tag holds
+    // (an empty map where there is none), not from what the reader shows. A plain change starts
+    // from what the reader shows.
+    TagLib::PropertyMap map;
+    if (id3 && putBack) {
+        if (const TagLib::ID3v2::Tag *own = id3v2TagFor(file, false))
+            map = own->properties();
+    } else {
+        map = file->properties();
+    }
     // W-ONLY: the map as it was read, to tell which keys the change names.
     const TagLib::PropertyMap was = map;
 
