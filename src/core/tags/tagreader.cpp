@@ -2,6 +2,7 @@
 
 #include "catalogue.h"
 #include "mp4raw.h"
+#include "wholetags.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -416,15 +417,28 @@ std::optional<HiddenWholeTag> hiddenWholeTag(const QString &filePath)
         if (!it.value().isEmpty() && shown.tags.other.value(it.key()) != it.value())
             hidden.keys.append(it.key());
     }
-    if (hidden.keys.isEmpty())
+    // R-HIDDEN round 3: what the reader takes neither as text nor as a picture.
+    hidden.unread = mp3 ? tags::apeItemsUnread(filePath) : tags::infoItemsUnread(filePath);
+    if (hidden.keys.isEmpty() && hidden.unread == 0)
         return std::nullopt;
     return hidden;
 }
 
 QString hiddenWholeTagWords(const HiddenWholeTag &hidden)
 {
-    // STUB (REMOVE-WHOLE round 3): the keys, as round 2 says them.
-    return hidden.keys.join(QStringLiteral(", "));
+    // R-HIDDEN round 3: at most eight keys, then how many more, then what cannot be read.
+    constexpr qsizetype kNamed = 8;
+    QString words = hidden.keys.mid(0, kNamed).join(QStringLiteral(", "));
+    if (hidden.keys.size() > kNamed)
+        words += QStringLiteral(", and %1 more").arg(hidden.keys.size() - kNamed);
+    if (hidden.unread > 0) {
+        if (!hidden.keys.isEmpty())
+            words += QStringLiteral("; ");
+        words += hidden.unread == 1
+            ? QStringLiteral("1 item linuxBee cannot read")
+            : QStringLiteral("%1 items linuxBee cannot read").arg(hidden.unread);
+    }
+    return words;
 }
 
 QString imageMimeType(const QByteArray &data)

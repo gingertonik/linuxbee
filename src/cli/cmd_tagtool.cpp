@@ -328,22 +328,31 @@ int runTagtool(const QStringList &arguments)
     for (qsizetype i = 0; i < files.size(); ++i)
         printChanges(out, files.at(i), tags.at(i), changes.at(i));
     out.flush();
-    // G-CLI, R-HIDDEN: the owner's ruling, option 2: a removal of an APEv2 tag or INFO chunk that
-    // holds values linuxBee does not show is noted before anything is saved (and with --dry-run).
+    // G-CLI, R-HIDDEN round 3: the owner's ruling, option 2: a removal of an APEv2 tag or INFO
+    // chunk that holds what linuxBee does not show is noted. What each file would lose is worked
+    // out before any save; with --dry-run the notes say "would delete" and nothing is saved,
+    // otherwise each says "deleted", right after that file's own save and only when the save was
+    // made.
+    QList<std::optional<linuxbee::HiddenWholeTag>> hiddenOf;
     for (qsizetype i = 0; i < files.size(); ++i) {
-        if (!changes.at(i).apeTag.has_value() && !changes.at(i).infoChunk.has_value())
-            continue;
-        const std::optional<linuxbee::HiddenWholeTag> hidden
-            = linuxbee::hiddenWholeTag(files.at(i));
-        if (!hidden)
-            continue;
-        err << "note: " << files.at(i) << ": Remove all also deletes its " << hidden->kind
-            << ", which linuxBee does not show (" << hidden->keys.join(QLatin1String(", "))
-            << ")\n";
+        const bool asked = changes.at(i).apeTag.has_value() || changes.at(i).infoChunk.has_value();
+        hiddenOf.append(asked ? linuxbee::hiddenWholeTag(files.at(i))
+                              : std::optional<linuxbee::HiddenWholeTag>());
     }
-    err.flush();
-    if (parser.isSet(QStringLiteral("dry-run")))
+    const auto noteOf = [&](qsizetype i, const char *verb, const char *shown) {
+        const linuxbee::HiddenWholeTag &hidden = *hiddenOf.at(i);
+        err << "note: " << files.at(i) << ": Remove all " << verb << " its " << hidden.kind
+            << ", which linuxBee " << shown << " (" << linuxbee::hiddenWholeTagWords(hidden)
+            << ")\n";
+    };
+    if (parser.isSet(QStringLiteral("dry-run"))) {
+        for (qsizetype i = 0; i < files.size(); ++i) {
+            if (hiddenOf.at(i))
+                noteOf(i, "would delete", "does not show");
+        }
+        err.flush();
         return 0;
+    }
 
     for (qsizetype i = 0; i < files.size(); ++i) {
         if (changes.at(i).isEmpty())
@@ -352,6 +361,8 @@ int runTagtool(const QStringList &arguments)
         if (!written.ok()) {
             err << "failed: " << files.at(i) << ": " << reasonFor(written) << '\n';
             code = 3;
+        } else if (written.status == linuxbee::WriteResult::Status::Ok && hiddenOf.at(i)) {
+            noteOf(i, "deleted", "did not show");
         }
     }
     err.flush();

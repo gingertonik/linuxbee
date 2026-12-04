@@ -12,7 +12,11 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <infotag.h>
+#include <tbytevector.h>
 #include <tfilestream.h>
+#include <tpropertymap.h>
+#include <tstring.h>
 #include <wavfile.h>
 
 // Contract: docs/spec/tag-undo.md (UN-WHOLE-TAG).
@@ -135,18 +139,10 @@ struct ApeSpot {
     QString problem;
 };
 
-// The APEv2 tag of an MP3: from its footer at the end of the file, before an ID3v1 tag.
-ApeSpot findApe(int fd, qint64 size)
+// The APEv2 tag whose footer ends at `end` (round 3: also a tag in front of the last one).
+ApeSpot findApeEndingAt(int fd, qint64 size, qint64 end)
 {
     ApeSpot spot;
-    qint64 end = size;
-    QByteArray head;
-    if (size >= 128) {
-        if (!readBytes(fd, size, size - 128, 3, &head))
-            return spot;
-        if (head == "TAG")
-            end -= 128;
-    }
     if (end < 32) {
         spot.ok = true;
         spot.start = spot.end = end;
@@ -192,6 +188,89 @@ ApeSpot findApe(int fd, qint64 size)
     spot.start = start;
     spot.end = end;
     return spot;
+}
+
+// The APEv2 tag of an MP3: from its footer at the end of the file, before an ID3v1 tag.
+ApeSpot findApe(int fd, qint64 size)
+{
+    qint64 end = size;
+    QByteArray head;
+    if (size >= 128) {
+        if (!readBytes(fd, size, size - 128, 3, &head))
+            return ApeSpot();
+        if (head == "TAG")
+            end -= 128;
+    }
+    return findApeEndingAt(fd, size, end);
+}
+
+QByteArray le32(quint32 value)
+{
+    QByteArray out(4, '\0');
+    qToLittleEndian<quint32>(value, out.data());
+    return out;
+}
+
+// One item of an APEv2 tag, by the format: size, flags, key, a NUL, the value.
+struct ApeItem {
+    qint64 at = 0; // in the tag's bytes
+    qint64 span = 0;
+    QByteArray key;
+    int type = 0; // flags bits 1-2: 0 text, 1 binary, 2 a link
+};
+
+// The items of a whole APEv2 tag (an optional header, the items, a footer). False when they cannot
+// be read: the footer, the sizes or the count do not fit the bytes.
+bool apeItemsOf(const QByteArray &tag, QList<ApeItem> *items)
+{
+    if (tag.size() < 32 || tag.mid(tag.size() - 32, 8) != "APETAGEX")
+        return false;
+    const char *footer = tag.constData() + tag.size() - 32;
+    const qint64 tagSize = qint64(qFromLittleEndian<quint32>(footer + 12));
+    const quint32 count = qFromLittleEndian<quint32>(footer + 16);
+    const bool header = (qFromLittleEndian<quint32>(footer + 20) & 0x80000000u) != 0;
+    const qint64 headerLen = header ? 32 : 0;
+    if (tagSize < 32 || tagSize + headerLen != qint64(tag.size()))
+        return false;
+    if (header && tag.left(8) != "APETAGEX")
+        return false;
+    const qint64 end = qint64(tag.size()) - 32;
+    qint64 at = headerLen;
+    for (quint32 i = 0; i < count; ++i) {
+        if (end - at < 9)
+            return false;
+        const qint64 length = qint64(qFromLittleEndian<quint32>(tag.constData() + at));
+        const quint32 flags = qFromLittleEndian<quint32>(tag.constData() + at + 4);
+        const qsizetype nul = tag.indexOf('\0', qsizetype(at + 8));
+        if (nul < 0 || qint64(nul) >= end)
+            return false;
+        const qint64 next = qint64(nul) + 1 + length;
+        if (next > end)
+            return false;
+        ApeItem item;
+        item.at = at;
+        item.span = next - at;
+        item.key = tag.mid(qsizetype(at + 8), qsizetype(nul - (at + 8)));
+        item.type = int((flags >> 1) & 3u);
+        items->append(item);
+        at = next;
+    }
+    return at == end;
+}
+
+// A picture item: a binary item whose key begins `Cover Art`, in any case (R-PICTURES).
+bool isApePicture(const ApeItem &item)
+{
+    return item.type == 1 && item.key.left(9).toLower() == "cover art";
+}
+
+// A text item the reader takes by its key: 2 to 255 characters of printable ASCII.
+bool isApeReadText(const ApeItem &item)
+{
+    if (item.type != 0 || item.key.size() < 2 || item.key.size() > 255)
+        return false;
+    return std::all_of(item.key.cbegin(), item.key.cend(),
+        [](char c) { return quint8(c) >= 0x20 && quint8(c) <= 0x7e; });
 }
 
 // ---- RIFF -----------------------------------------------------------------------------------
@@ -569,6 +648,127 @@ QString putInfoChunk(const QString &copy, const QByteArray &kept, const QByteArr
         return QStringLiteral("the INFO chunk in the copy is not the kept one");
     }
     return QString();
+}
+
+// ---- round 3: the pictures stay; what cannot be read is counted ---------------------------------
+
+std::optional<QByteArray> apePicturesOnly(const QByteArray &tag)
+{
+    if (tag.isEmpty())
+        return QByteArray();
+    QList<ApeItem> items;
+    if (!apeItemsOf(tag, &items))
+        return std::nullopt;
+    QByteArray body;
+    quint32 pictures = 0;
+    for (const ApeItem &item : std::as_const(items)) {
+        if (!isApePicture(item))
+            continue;
+        body += tag.mid(qsizetype(item.at), qsizetype(item.span));
+        ++pictures;
+    }
+    if (pictures == 0)
+        return QByteArray();
+    const quint32 size = quint32(body.size() + 32);
+    const auto edge = [&](quint32 flags) {
+        return QByteArray("APETAGEX") + le32(2000) + le32(size) + le32(pictures) + le32(flags)
+            + QByteArray(8, '\0');
+    };
+    return edge(0xA0000000u) + body + edge(0x80000000u);
+}
+
+bool apeTagStandsBehindTheLast(const QString &path)
+{
+    const Open file(path, false);
+    if (!file.ok())
+        return true;
+    const ApeSpot last = findApe(file.fd, file.size);
+    if (!last.ok)
+        return true;
+    if (last.start == last.end)
+        return false;
+    const ApeSpot before = findApeEndingAt(file.fd, file.size, last.start);
+    return !before.ok || before.start != before.end;
+}
+
+int apeItemsUnread(const QString &path)
+{
+    const KeptWhole kept = keepApeTag(path);
+    if (!kept.ok)
+        return 1;
+    if (kept.bytes.isEmpty())
+        return 0;
+    QList<ApeItem> items;
+    if (!apeItemsOf(kept.bytes, &items))
+        return 1;
+    int unread = 0;
+    for (const ApeItem &item : std::as_const(items)) {
+        if (!isApePicture(item) && !isApeReadText(item))
+            ++unread;
+    }
+    return unread;
+}
+
+namespace {
+
+// An INFO item the reader shows: its ID is one the tag library reads (asked of it, with a text of
+// its own, not judged from a list) and its value is UTF-8.
+bool infoItemIsRead(const QByteArray &id, const QByteArray &value)
+{
+    TagLib::RIFF::Info::Tag probe;
+    probe.setFieldText(TagLib::ByteVector(id.constData(), 4), TagLib::String("x"));
+    if (probe.properties().size() == 0)
+        return false;
+    QByteArray text = value;
+    while (text.endsWith('\0'))
+        text.chop(1);
+    return QByteArrayView(text).isValidUtf8();
+}
+
+}
+
+int infoItemsUnread(const QString &path)
+{
+    const Open file(path, false);
+    if (!file.ok())
+        return 0;
+    const Walk walk = walkRiff(file.fd, file.size);
+    if (!walk.ok)
+        return 0;
+    int unread = 0;
+    bool first = true;
+    for (const Chunk &chunk : walk.chunks) {
+        if (!chunk.info)
+            continue;
+        const bool read = first; // only the first INFO chunk is read
+        first = false;
+        QByteArray bytes;
+        if (chunk.span > kMostKept
+            || !readBytes(file.fd, file.size, chunk.at, chunk.span, &bytes)) {
+            ++unread;
+            continue;
+        }
+        const qint64 end = qMin<qint64>(
+            8 + qint64(qFromLittleEndian<quint32>(bytes.constData() + 4)), qint64(bytes.size()));
+        qint64 at = 12;
+        while (at < end) {
+            if (end - at < 8) {
+                ++unread;
+                break;
+            }
+            const qint64 length = qint64(qFromLittleEndian<quint32>(bytes.constData() + at + 4));
+            if (length > end - at - 8) {
+                ++unread;
+                break;
+            }
+            const QByteArray id = bytes.mid(qsizetype(at), 4);
+            const QByteArray value = bytes.mid(qsizetype(at + 8), qsizetype(length));
+            at += 8 + length + (length & 1);
+            if (!read || !infoItemIsRead(id, value))
+                ++unread;
+        }
+    }
+    return unread;
 }
 
 // ---- no ID3v2 tag where there was none (w02) -------------------------------------------------

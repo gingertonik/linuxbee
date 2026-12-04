@@ -1457,9 +1457,25 @@ WriteResult writeTags(
     // W-UNCHANGED, UN-WHOLE-TAG: a file whose APEv2 tag or INFO chunk is not the kept one is a
     // change, though the reader shows the same. A kept tag means nothing for another kind of file.
     bool wholeAsAre = true;
+    // W-WHOLE-OUT round 3: outside a put-back, when the change does not set `pictures`, an MP3's
+    // APEv2 tag is not taken out whole but made again with only its picture items. Where its
+    // items cannot be read it is not taken out at all.
+    QByteArray apeWanted = changes.apeTag.value_or(QByteArray());
+    bool apeUnreadable = false;
+    if (changes.apeTag && changes.apeTag->isEmpty() && !changes.putBack && !changes.pictures
+        && read.tags.format == QLatin1String("mp3")) {
+        const tags::KeptWhole now = tags::keepApeTag(filePath);
+        if (now.ok) {
+            const std::optional<QByteArray> only = tags::apePicturesOnly(now.bytes);
+            if (only)
+                apeWanted = *only;
+            else
+                apeUnreadable = true;
+        }
+    }
     // W-WHOLE-OUT: empty bytes count the same way outside a put-back.
     if (changes.apeTag && read.tags.format == QLatin1String("mp3"))
-        wholeAsAre = tags::apeTagIs(filePath, *changes.apeTag);
+        wholeAsAre = !apeUnreadable && tags::apeTagIs(filePath, apeWanted);
     if (changes.infoChunk && read.tags.format == QLatin1String("wav")) {
         // W-WHOLE-OUT: outside a put-back, an INFO chunk the walk cannot see whole (one that runs
         // past the end of the file) is still there: judged as Undo's keep judges it.
@@ -1610,8 +1626,10 @@ WriteResult writeTags(
         || (changes.infoChunk && read.tags.format == QLatin1String("wav"));
     if (changes.putBack || wholeAsked) {
         QString problem;
-        if (changes.apeTag && read.tags.format == QLatin1String("mp3"))
-            problem = tags::putApeTag(copyPath, *changes.apeTag);
+        if (changes.apeTag && read.tags.format == QLatin1String("mp3")) {
+            problem = apeUnreadable ? QStringLiteral("the items of the APEv2 tag could not be read")
+                                    : tags::putApeTag(copyPath, apeWanted);
+        }
         if (problem.isEmpty() && changes.infoChunk && read.tags.format == QLatin1String("wav"))
             problem = tags::putInfoChunk(copyPath, *changes.infoChunk, changes.infoBefore);
         // W-WHOLE-OUT: outside a put-back, the tag is out only when the copy holds none, as Undo's
@@ -1620,10 +1638,14 @@ WriteResult writeTags(
             const tags::KeptWhole left = read.tags.format == QLatin1String("mp3")
                 ? tags::keepApeTag(copyPath)
                 : tags::keepInfoChunk(copyPath);
+            const bool apeOut = read.tags.format == QLatin1String("mp3");
+            const QByteArray wanted = apeOut ? apeWanted : QByteArray();
             if (!left.ok)
                 problem = left.problem;
-            else if (!left.bytes.isEmpty())
+            else if (left.bytes != wanted)
                 problem = QStringLiteral("one is still in the copy");
+            else if (apeOut && !wanted.isEmpty() && tags::apeTagStandsBehindTheLast(copyPath))
+                problem = QStringLiteral("a second APEv2 tag is still in the copy");
         }
         // W-WHOLE-OUT: outside a put-back, the words say the tag could not be taken out.
         if (!problem.isEmpty() && !changes.putBack)

@@ -134,8 +134,7 @@ QString RemoveTagsPanel::warning(int tracks, const QList<EditTarget> &targets) c
         ++named;
         if (items.size() < 5)
             items.append(QFileInfo(target.path).fileName() + QStringLiteral(", its ") + hidden->kind
-                + QStringLiteral(" (") + hidden->keys.join(QStringLiteral(", "))
-                + QLatin1Char(')'));
+                + QStringLiteral(" (") + hiddenWholeTagWords(*hidden) + QLatin1Char(')'));
     }
     if (items.isEmpty())
         return usual;
