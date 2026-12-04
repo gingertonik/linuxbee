@@ -86,7 +86,9 @@ binary item, a link (an external locator), a key outside ASCII. For a
 WAV, every item of every INFO chunk but the first, and the items of the
 first whose ID the tag library does not read or whose value is not
 UTF-8 (a Latin-1 value from an old Windows tool). A tag with such items
-has a result even when no key is hidden.
+has a result even when no key is hidden. An APEv2 tag that Undo's keep
+cannot place counts no item as unread (round 4): its items may all be
+read, and Remove all refuses such a file (tag-writing.md, W-WHOLE-OUT).
 
 `hiddenWholeTagWords(hidden)` says what is hidden, in this order: at
 most the first eight keys, joined with `, `; with more, `, and N more`;

@@ -593,6 +593,12 @@ sets `pictures` (Remove Tags with `Embedded pictures` ticked as well)
 takes the tag out whole. An APEv2 tag whose items cannot be read is not
 taken out: the change is `Failed`, with the words above.
 
+**Round 4.** Nor is an APEv2 tag that Undo's keep cannot place (its
+header not where its footer says, a tag reaching into the ID3v2 tag,
+among others), even where the tag library reads it: the change is
+`Failed`, with the words above, and the file is as it was. (Round 3 took
+such a tag out whole, its cover art with it, through the command line.)
+
 **W-PUTBACK-ID3.** A put-back (UN-PUTBACK) to a WAV or an MP3 writes the
 ID3v2 tag from what the ID3v2 tag holds, not from what the reader shows
 (2g-byvalue; the review of 2g-rating-txxx round 2, item 1). Where the ID3v2
