@@ -421,6 +421,12 @@ std::optional<HiddenWholeTag> hiddenWholeTag(const QString &filePath)
     return hidden;
 }
 
+QString hiddenWholeTagWords(const HiddenWholeTag &hidden)
+{
+    // STUB (REMOVE-WHOLE round 3): the keys, as round 2 says them.
+    return hidden.keys.join(QStringLiteral(", "));
+}
+
 QString imageMimeType(const QByteArray &data)
 {
     // R-MIME: the first bytes of each format.

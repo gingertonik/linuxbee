@@ -198,7 +198,9 @@ warning begins with
 `Remove all also deletes tags linuxBee does not show: ITEM; ITEM.`
 
 and a blank line (two line feeds) before the warning above. ITEM is
-`FILE, its KIND (KEY, KEY)`, FILE the file's name, for the first five
+`FILE, its KIND (WORDS)`, FILE the file's name and WORDS what
+`hiddenWholeTagWords` says (eight keys at most, then what cannot be
+read: tag-reading.md, R-HIDDEN, round 3), for the first five
 such files in order; with more, `; and 1 more file` or `; and N more
 files` (a comma between thousands) follows the fifth, before the full
 stop. With nothing hidden the warning is as above, word for word.

@@ -250,13 +250,18 @@ All take `--dry-run`.
    made among them, tag-writing.md, W-WHOLE-OUT), REASON is the first
    line; with none it is `could not save`.
 
-   Before any file is saved, and with `--dry-run` too, each file whose
-   change asks for its APEv2 tag or INFO chunk to go and for which
-   `hiddenWholeTag` names one (tag-reading.md, R-HIDDEN) gets a line on
-   standard error, in order: `note: FILE: Remove all also deletes its
-   KIND, which linuxBee does not show (KEY, KEY)`. The exit code is not
-   changed by it. (The owner's ruling, option 2: the command line has no
-   confirm, and no Undo.)
+   For each file whose change asks for its APEv2 tag or INFO chunk to go
+   and for which `hiddenWholeTag` names one (tag-reading.md, R-HIDDEN),
+   worked out before any file is saved, a line goes to standard error.
+   With `--dry-run`, in order, after the change lines: `note: FILE: Remove
+   all would delete its KIND, which linuxBee does not show (WORDS)`.
+   Otherwise right after that file's own save, and only when the save was
+   made (`Ok`): `note: FILE: Remove all deleted its KIND, which linuxBee
+   did not show (WORDS)`; a file whose save failed gets its `failed:`
+   line and no note (round 3: the note no longer says what does not
+   happen). WORDS is what `hiddenWholeTagWords` says. The exit code is
+   not changed by it. (The owner's ruling, option 2: the command line has
+   no confirm, and no Undo.)
 
 `infer` fills blank fields only unless `--overwrite`. `renumber` numbers
 the files in the order given.

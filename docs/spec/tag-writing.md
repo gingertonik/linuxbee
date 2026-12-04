@@ -581,6 +581,18 @@ whole, the save is made only when its Undo, tried first, gives back
 what the file showed and loses nothing outside its tags (tag-undo.md,
 UN-WHOLE-TAG, round 5).
 
+**Round 3: the pictures stay.** An APEv2 tag's cover art is an embedded
+picture (tag-reading.md, R-PICTURES), and Remove Tags says "Embedded
+pictures stay". So, outside a put-back, when the change does not set
+`pictures`, the MP3's APEv2 tag is not taken out whole but made again
+with only its picture items (each binary item whose key begins
+`Cover Art`, in any case, byte for byte, in order), with a header and a
+footer; with no such item it goes whole as before. A file whose APEv2
+tag is already that is not written for it (W-UNCHANGED). A change that
+sets `pictures` (Remove Tags with `Embedded pictures` ticked as well)
+takes the tag out whole. An APEv2 tag whose items cannot be read is not
+taken out: the change is `Failed`, with the words above.
+
 **W-PUTBACK-ID3.** A put-back (UN-PUTBACK) to a WAV or an MP3 writes the
 ID3v2 tag from what the ID3v2 tag holds, not from what the reader shows
 (2g-byvalue; the review of 2g-rating-txxx round 2, item 1). Where the ID3v2

@@ -75,8 +75,13 @@ QStringList tagFieldNames();
 struct HiddenWholeTag {
     QString kind;
     QStringList keys;
+    // R-HIDDEN round 3: the items of the tag the reader takes neither as text nor as a picture.
+    int unread = 0;
 };
 std::optional<HiddenWholeTag> hiddenWholeTag(const QString &filePath);
+// R-HIDDEN round 3: the words naming what is hidden: at most eight keys, then the count of the
+// rest, then the items that cannot be read.
+QString hiddenWholeTagWords(const HiddenWholeTag &hidden);
 
 // R-RATING. Stars from 0.5 to 5 in steps of 0.5; nullopt means "no rating".
 std::optional<double> ratingFromPopm(int popmValue);
