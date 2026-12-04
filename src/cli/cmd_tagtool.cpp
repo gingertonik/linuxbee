@@ -165,7 +165,9 @@ QString reasonFor(const linuxbee::WriteResult &result)
         return result.problems.isEmpty() ? QStringLiteral("could not save")
                                          : result.problems.first();
     case linuxbee::WriteResult::Status::Failed:
-        return QStringLiteral("could not save");
+        // W-WHOLE-OUT: a removal that could not be made says why; no words, no reason.
+        return result.problems.isEmpty() ? QStringLiteral("could not save")
+                                         : result.problems.first();
     }
     return QStringLiteral("could not save");
 }
@@ -326,6 +328,20 @@ int runTagtool(const QStringList &arguments)
     for (qsizetype i = 0; i < files.size(); ++i)
         printChanges(out, files.at(i), tags.at(i), changes.at(i));
     out.flush();
+    // G-CLI, R-HIDDEN: the owner's ruling, option 2: a removal of an APEv2 tag or INFO chunk that
+    // holds values linuxBee does not show is noted before anything is saved (and with --dry-run).
+    for (qsizetype i = 0; i < files.size(); ++i) {
+        if (!changes.at(i).apeTag.has_value() && !changes.at(i).infoChunk.has_value())
+            continue;
+        const std::optional<linuxbee::HiddenWholeTag> hidden
+            = linuxbee::hiddenWholeTag(files.at(i));
+        if (!hidden)
+            continue;
+        err << "note: " << files.at(i) << ": Remove all also deletes its " << hidden->kind
+            << ", which linuxBee does not show (" << hidden->keys.join(QLatin1String(", "))
+            << ")\n";
+    }
+    err.flush();
     if (parser.isSet(QStringLiteral("dry-run")))
         return 0;
 

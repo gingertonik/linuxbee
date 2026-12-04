@@ -1460,9 +1460,16 @@ WriteResult writeTags(
     // W-WHOLE-OUT: empty bytes count the same way outside a put-back.
     if (changes.apeTag && read.tags.format == QLatin1String("mp3"))
         wholeAsAre = tags::apeTagIs(filePath, *changes.apeTag);
-    if (changes.infoChunk && read.tags.format == QLatin1String("wav"))
-        wholeAsAre
-            = wholeAsAre && tags::infoChunkIs(filePath, *changes.infoChunk, changes.infoBefore);
+    if (changes.infoChunk && read.tags.format == QLatin1String("wav")) {
+        // W-WHOLE-OUT: outside a put-back, an INFO chunk the walk cannot see whole (one that runs
+        // past the end of the file) is still there: judged as Undo's keep judges it.
+        const tags::KeptWhole left
+            = changes.putBack ? tags::KeptWhole { } : tags::keepInfoChunk(filePath);
+        wholeAsAre = wholeAsAre
+            && (changes.putBack
+                    ? tags::infoChunkIs(filePath, *changes.infoChunk, changes.infoBefore)
+                    : left.ok && left.bytes.isEmpty());
+    }
     // W-UNCHANGED, w02: a put-back is not unchanged while an ID3v2 tag the file did not have is
     // there.
     const bool mp3OrWav
@@ -1607,6 +1614,17 @@ WriteResult writeTags(
             problem = tags::putApeTag(copyPath, *changes.apeTag);
         if (problem.isEmpty() && changes.infoChunk && read.tags.format == QLatin1String("wav"))
             problem = tags::putInfoChunk(copyPath, *changes.infoChunk, changes.infoBefore);
+        // W-WHOLE-OUT: outside a put-back, the tag is out only when the copy holds none, as Undo's
+        // keep sees it (an INFO chunk that runs past the end is still one).
+        if (problem.isEmpty() && !changes.putBack) {
+            const tags::KeptWhole left = read.tags.format == QLatin1String("mp3")
+                ? tags::keepApeTag(copyPath)
+                : tags::keepInfoChunk(copyPath);
+            if (!left.ok)
+                problem = left.problem;
+            else if (!left.bytes.isEmpty())
+                problem = QStringLiteral("one is still in the copy");
+        }
         // W-WHOLE-OUT: outside a put-back, the words say the tag could not be taken out.
         if (!problem.isEmpty() && !changes.putBack)
             problem

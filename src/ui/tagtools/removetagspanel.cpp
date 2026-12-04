@@ -1,6 +1,7 @@
 #include "tagtools/removetagspanel.h"
 
 #include <QCheckBox>
+#include <QFileInfo>
 #include <QListWidget>
 #include <QLocale>
 #include <QListWidgetItem>
@@ -111,6 +112,40 @@ QString RemoveTagsPanel::warning(int tracks) const
     return tr("Remove the embedded pictures from %1? Undo brings them back, until the next tag "
               "change or until the program closes.")
         .arg(count);
+}
+
+QString RemoveTagsPanel::warning(int tracks, const QList<EditTarget> &targets) const
+{
+    const QString usual = warning(tracks);
+    if (!d->allTags->isChecked())
+        return usual;
+    // TT-REMOVE, "what linuxBee does not show": only files asked to lose an APEv2 tag or an INFO
+    // chunk are looked at, and at most five are named.
+    const RemoveOptions o = options();
+    QStringList items;
+    qsizetype named = 0;
+    for (const EditTarget &target : targets) {
+        const TagChanges change = removeTags(target.tags, o);
+        if (!change.apeTag.has_value() && !change.infoChunk.has_value())
+            continue;
+        const std::optional<HiddenWholeTag> hidden = hiddenWholeTag(target.path);
+        if (!hidden)
+            continue;
+        ++named;
+        if (items.size() < 5)
+            items.append(QFileInfo(target.path).fileName() + QStringLiteral(", its ") + hidden->kind
+                + QStringLiteral(" (") + hidden->keys.join(QStringLiteral(", "))
+                + QLatin1Char(')'));
+    }
+    if (items.isEmpty())
+        return usual;
+    QString list = items.join(QStringLiteral("; "));
+    if (named > 5) {
+        const qsizetype more = named - 5;
+        list += more == 1 ? tr("; and 1 more file")
+                          : tr("; and %1 more files").arg(QLocale(QLocale::English).toString(more));
+    }
+    return tr("Remove all also deletes tags linuxBee does not show: %1.\n\n").arg(list) + usual;
 }
 
 RemoveOptions RemoveTagsPanel::options() const

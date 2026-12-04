@@ -205,7 +205,13 @@ bool TagToolDialog::apply()
         return false;
 
     // TT-WARN: once per Apply, before the first file is handed to the saver.
-    const QString question = d->panel->warning(d->changedTracks);
+    // REMOVE-WHOLE round 2: the panel is told which files would change, in order.
+    QList<EditTarget> changing;
+    for (int i = 0; i < d->targets.size(); ++i) {
+        if (!d->pending.at(i).isEmpty())
+            changing.append(d->targets.at(i));
+    }
+    const QString question = d->panel->warning(d->changedTracks, changing);
     if (!question.isEmpty()) {
         const bool yes = d->confirm ? d->confirm(question)
                                     : QMessageBox::question(this, windowTitle(), question,

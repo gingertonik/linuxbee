@@ -17,6 +17,8 @@ public:
     void load(QSettings &settings) override;
     void save(QSettings &settings) const override;
     QString warning(int tracks) const override; // TT-REMOVE
+    // REMOVE-WHOLE round 2: begins with the hidden tags the removal also deletes.
+    QString warning(int tracks, const QList<EditTarget> &targets) const override;
 
     RemoveOptions options() const; // what the controls say now
 

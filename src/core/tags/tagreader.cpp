@@ -13,7 +13,9 @@
 #include <fileref.h>
 #include <flacfile.h>
 #include <flacproperties.h>
+#include <apetag.h>
 #include <id3v2header.h>
+#include <infotag.h>
 #include <id3v2tag.h>
 #include <mp4file.h>
 #include <mp4properties.h>
@@ -364,9 +366,59 @@ ReadResult readTags(const QString &filePath, const ReadOptions &options)
 
 std::optional<HiddenWholeTag> hiddenWholeTag(const QString &filePath)
 {
-    // STUB (REMOVE-WHOLE round 2): names nothing yet.
-    Q_UNUSED(filePath);
-    return std::nullopt;
+    // R-HIDDEN: the file as readTags shows it, then the APEv2 tag or INFO chunk alone.
+    ReadOptions options;
+    options.pictureData = false;
+    const ReadResult shown = readTags(filePath, options);
+    if (shown.status != ReadResult::Status::Ok)
+        return std::nullopt;
+    const bool mp3 = shown.tags.format == QLatin1String("mp3");
+    if (!mp3 && shown.tags.format != QLatin1String("wav"))
+        return std::nullopt;
+
+    HiddenWholeTag hidden;
+    TrackTags alone;
+    try {
+        silenceTagLib();
+        const QByteArray name = QFile::encodeName(filePath);
+        tags::keepRawFreeformItems();
+        TagLib::FileRef ref(name.constData(), true, TagLib::AudioProperties::Accurate);
+        if (ref.isNull() || !ref.file()->isValid())
+            return std::nullopt;
+        TagLib::PropertyMap map;
+        if (mp3) {
+            auto *mpeg = dynamic_cast<TagLib::MPEG::File *>(ref.file());
+            if (!mpeg || !mpeg->hasAPETag())
+                return std::nullopt;
+            map = mpeg->APETag()->properties();
+            hidden.kind = QStringLiteral("APEv2 tag");
+        } else {
+            auto *wav = dynamic_cast<TagLib::RIFF::WAV::File *>(ref.file());
+            if (!wav || !wav->hasInfoTag())
+                return std::nullopt;
+            map = wav->InfoTag()->properties();
+            hidden.kind = QStringLiteral("RIFF INFO chunk");
+        }
+        tags::assignFields(toQtProperties(map), true, alone);
+    } catch (...) {
+        return std::nullopt;
+    }
+
+    // A key is hidden when the tag alone has values for it and the file shows other values, or
+    // none. The fields come in catalogue order, then the other keys (a QMap keeps code-point
+    // order).
+    for (const QString &field : tagFieldNames()) {
+        const QStringList values = alone.fields.value(field);
+        if (!values.isEmpty() && shown.tags.fields.value(field) != values)
+            hidden.keys.append(field);
+    }
+    for (auto it = alone.other.begin(); it != alone.other.end(); ++it) {
+        if (!it.value().isEmpty() && shown.tags.other.value(it.key()) != it.value())
+            hidden.keys.append(it.key());
+    }
+    if (hidden.keys.isEmpty())
+        return std::nullopt;
+    return hidden;
 }
 
 QString imageMimeType(const QByteArray &data)
