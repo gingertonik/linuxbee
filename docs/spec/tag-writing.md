@@ -567,7 +567,13 @@ G-REMOVE, REMOVE-WHOLE). A file that has none is not written for it
 (W-UNCHANGED). Any other bytes outside a put-back refuse the change,
 `InvalidChange`, with the one problem line
 `a whole APEv2 tag or INFO chunk is written only by Undo`, and nothing
-is written. Where the tag or chunk cannot be taken out (a second APEv2
+is written. Whether the file holds such a tag, before the save and in its
+copy after the tag is taken out, is judged as Undo's keep judges it
+(UN-WHOLE-TAG): an INFO chunk that runs past the end of the file is
+still there, though a walk of the chunks stops before it. A removal is
+made only when the copy then holds none; otherwise it is `Failed` with
+the words below (round 2: the command line called the writer with no
+keep, and such a WAV was `Ok` with every INFO field still shown). Where the tag or chunk cannot be taken out (a second APEv2
 tag behind it, among others), the change is `Failed` with words that
 begin `the APEv2 tag or INFO chunk could not be taken out: `, and the
 file is as it was. Like any first write of a step that keeps such a tag

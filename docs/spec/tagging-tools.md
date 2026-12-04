@@ -244,8 +244,19 @@ All take `--dry-run`.
    Values are joined with `; `. A file with nothing to change prints
    nothing.
 4. Unless `--dry-run`, each file's changes are saved with `writeTags`. A
-   save that fails prints `failed: FILE: ...` on standard error; the run
-   goes on and exits 3. Otherwise exit 0.
+   save that fails prints `failed: FILE: REASON` on standard error; the
+   run goes on and exits 3. Otherwise exit 0. For a save that failed
+   with words (`Failed` with `problems`; a removal that could not be
+   made among them, tag-writing.md, W-WHOLE-OUT), REASON is the first
+   line; with none it is `could not save`.
+
+   Before any file is saved, and with `--dry-run` too, each file whose
+   change asks for its APEv2 tag or INFO chunk to go and for which
+   `hiddenWholeTag` names one (tag-reading.md, R-HIDDEN) gets a line on
+   standard error, in order: `note: FILE: Remove all also deletes its
+   KIND, which linuxBee does not show (KEY, KEY)`. The exit code is not
+   changed by it. (The owner's ruling, option 2: the command line has no
+   confirm, and no Undo.)
 
 `infer` fills blank fields only unless `--overwrite`. `renumber` numbers
 the files in the order given.

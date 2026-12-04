@@ -68,6 +68,16 @@ ReadResult readTags(const QString &filePath, const ReadOptions &options = { });
 // R-CATALOGUE: the field names readTags can produce, in display order.
 QStringList tagFieldNames();
 
+// R-HIDDEN (REMOVE-WHOLE round 2): an MP3's APEv2 tag or a WAV's RIFF INFO chunk holding values the
+// file, as read, does not show. `kind` is "APEv2 tag" or "RIFF INFO chunk"; `keys` the fields (in
+// catalogue order), then the other keys (in code-point order), whose values in that tag alone are
+// not what readTags shows for them. nullopt: no such tag, or nothing in it hidden.
+struct HiddenWholeTag {
+    QString kind;
+    QStringList keys;
+};
+std::optional<HiddenWholeTag> hiddenWholeTag(const QString &filePath);
+
 // R-RATING. Stars from 0.5 to 5 in steps of 0.5; nullopt means "no rating".
 std::optional<double> ratingFromPopm(int popmValue);
 std::optional<double> ratingFromText(const QString &text);

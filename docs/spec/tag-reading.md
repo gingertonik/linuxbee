@@ -64,6 +64,20 @@ is recognised by its content when TagLib can do so.
 `Vorbis`, `MP4`, `RIFF Info`. Ogg Vorbis, Opus and FLAC comments are all
 `Vorbis`.
 
+### R-HIDDEN
+
+`hiddenWholeTag(path)` (REMOVE-WHOLE round 2; the owner's ruling,
+option 2, 12-03): for an MP3 with an APEv2 tag, or a WAV with a RIFF
+INFO chunk, that tag is read alone, as `readTags` reads a file, and set
+against the file as `readTags` reads it. A key is hidden when it has
+values in the tag alone and the file shows other values for it, or
+none. The result names the tag (`kind`: `APEv2 tag` or `RIFF INFO
+chunk`) and the hidden keys: the fields in catalogue order (R-CATALOGUE),
+then the other keys in code-point order. There is no result when the
+file has no such tag, when nothing in it is hidden (an MP3 read from its
+APEv2 tag alone; a tag whose values are what the file shows; a tag with
+no item), or when the file cannot be read. Nothing is written.
+
 ### R-AUDIO
 
 `durationMs`, `bitrateKbps`, `sampleRateHz` and `channels` are what TagLib

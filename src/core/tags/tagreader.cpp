@@ -362,6 +362,13 @@ ReadResult readTags(const QString &filePath, const ReadOptions &options)
     }
 }
 
+std::optional<HiddenWholeTag> hiddenWholeTag(const QString &filePath)
+{
+    // STUB (REMOVE-WHOLE round 2): names nothing yet.
+    Q_UNUSED(filePath);
+    return std::nullopt;
+}
+
 QString imageMimeType(const QByteArray &data)
 {
     // R-MIME: the first bytes of each format.
