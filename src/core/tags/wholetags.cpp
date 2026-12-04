@@ -694,8 +694,10 @@ bool apeTagStandsBehindTheLast(const QString &path)
 int apeItemsUnread(const QString &path)
 {
     const KeptWhole kept = keepApeTag(path);
+    // A tag the keep cannot place is not taken out whole (W-WHOLE-OUT round 4), so it counts no
+    // item as unread (R-HIDDEN).
     if (!kept.ok)
-        return 1;
+        return 0;
     if (kept.bytes.isEmpty())
         return 0;
     QList<ApeItem> items;

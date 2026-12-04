@@ -1471,6 +1471,9 @@ WriteResult writeTags(
                 apeWanted = *only;
             else
                 apeUnreadable = true;
+        } else {
+            // A tag that cannot be kept cannot have its items read either (review of round 3).
+            apeUnreadable = true;
         }
     }
     // W-WHOLE-OUT: empty bytes count the same way outside a put-back.
