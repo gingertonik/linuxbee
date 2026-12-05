@@ -605,6 +605,11 @@ of the APEv2 tag could not be read`, untrue where the tag library reads
 every item; and with `pictures` set it took such a tag out, naming
 nothing).
 
+**LOCK-WHOLE: a tag of pictures only stays as it is.** An APEv2 tag
+whose every item is a picture item is what Remove all wants already,
+in whatever form it is (no header, an older version): its bytes are kept
+as they are and the file is not written for it.
+
 **W-PUTBACK-ID3.** A put-back (UN-PUTBACK) to a WAV or an MP3 writes the
 ID3v2 tag from what the ID3v2 tag holds, not from what the reader shows
 (2g-byvalue; the review of 2g-rating-txxx round 2, item 1). Where the ID3v2

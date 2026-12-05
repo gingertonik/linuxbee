@@ -89,6 +89,10 @@ UTF-8 (a Latin-1 value from an old Windows tool). A tag with such items
 has a result even when no key is hidden. An APEv2 tag that Undo's keep
 cannot place counts no item as unread (round 4): its items may all be
 read, and Remove all refuses such a file (tag-writing.md, W-WHOLE-OUT).
+As the tag library (2.3.2) reads an APEv2 tag (LOCK-WHOLE), these are
+unread too: a text item whose key is `ID3`, `TAG`, `OGGS` or `MP+` (in
+any case); every item after the first 50,000; and a text item whose key,
+in upper case, is that of a later item (the later one is the one read).
 
 `hiddenWholeTagWords(hidden)` says what is hidden, in this order: at
 most the first eight keys, joined with `, `; with more, `, and N more`;

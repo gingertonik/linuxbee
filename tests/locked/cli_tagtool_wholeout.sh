@@ -36,13 +36,14 @@ for f in infocut.wav twoape.mp3; do
 done
 
 # hiddenape.mp3: an ID3v2 Title, the audio, an APEv2 tag (Title, Artist, Album) the file as read
-# does not show. With --dry-run the note says what Remove all would delete; a real run says what it
+# does not show. With --dry-run the note says what Remove all would delete unless the save is refused
+# (LOCK-WHOLE); a real run says what it
 # deleted, after the save (R-HIDDEN round 3; the owner's ruling, option 2).
 cp "$data/hiddenape.mp3" "$work/hiddenape.mp3"
 chmod u+w "$work/hiddenape.mp3"
 timeout 8 "$bin" tagtool remove --all --dry-run "$work/hiddenape.mp3" > "$work/out" 2> "$work/err"; rc=$?
 is hidden-dry-rc 0 "$rc"
-grep -q "^note: $work/hiddenape.mp3: Remove all would delete its APEv2 tag, which linuxBee does not show (" "$work/err" \
+grep -q "^note: $work/hiddenape.mp3: unless its save is refused, Remove all would delete its APEv2 tag, which linuxBee does not show (" "$work/err" \
     && pass hidden-dry-note || fail "hidden-dry-note: [$(head -n 2 "$work/err" | tr '\n' ' ')]"
 cmp -s "$data/hiddenape.mp3" "$work/hiddenape.mp3" && pass hidden-dry-intact || fail hidden-dry-intact
 timeout 8 "$bin" tagtool remove --all "$work/hiddenape.mp3" > "$work/out" 2> "$work/err"; rc=$?

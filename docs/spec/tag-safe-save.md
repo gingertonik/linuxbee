@@ -25,6 +25,10 @@ that there is something to write:
 1. The path is resolved (WS-LINK). Leftovers of an earlier, killed save
    of this file are removed (WS-KILLED).
 2. The file is copied to a new file in the same folder (WS-NAME).
+   Where the copy cannot be made and the folder has less room than the
+   file, the save is `Failed` with the one problem line
+   `the copy for the save could not be made: the disk is full`
+   (LOCK-WHOLE); otherwise `Failed` with none, as before.
 3. The changes are saved into the copy.
 4. The copy is given what the original had (WS-KEEP), and its contents
    are forced to the disk (`fsync`).
