@@ -6,6 +6,7 @@
 #include <cerrno>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
 
@@ -28,6 +29,7 @@ CopyIo::CopyIo()
     , lstat([](const char *path, struct stat *info) { return ::lstat(path, info); })
     , unlink([](const char *path) { return ::unlink(path); })
     , close([](int fd) { return ::close(fd); })
+    , fchmod([](int fd, mode_t mode) { return ::fchmod(fd, mode); })
 {
 }
 
