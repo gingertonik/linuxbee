@@ -55,8 +55,14 @@ QString copyToNewFile(const QString &from, const QString &to, const CopyIo &io)
     if (out < 0) {
         const int why = errno;
         io.close(in);
+        if (why == EEXIST)
+            return QStringLiteral("another file is at the copy's name");
         return why == ENOSPC ? QStringLiteral("the disk is full") : failed;
     }
+
+    // SAFE-COPY-2, WS-COPY: the mode is the source's exactly, set before any byte goes in (the
+    // mode given to open passed through the umask). A mode that cannot be set never fails the copy.
+    io.fchmod(out, sourceInfo.st_mode & 07777);
 
     // The file made here, to be told from whatever may stand at the name later.
     struct stat made { };
