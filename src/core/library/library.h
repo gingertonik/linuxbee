@@ -286,6 +286,15 @@ public:
     qint64 failedAnswers() const;
     // L-COUNT: how many tracks this object has handed out since it was opened.
     qint64 tracksRead() const;
+    // L-STAMP (G3-1): a value that changes whenever the database was written since, by this object
+    // or by another connection (SQLite's data_version and this connection's total_changes). Two
+    // equal answers mean nothing was written in between. It reads no track and says no failure.
+    struct ChangeStamp {
+        qint64 dataVersion = -1;
+        qint64 ownChanges = -1;
+        bool operator==(const ChangeStamp &) const = default;
+    };
+    LibraryRead<ChangeStamp> readChangeStamp();
 
     // L-READFAIL 3: the old answers, kept for the tests. A failure reads as nothing, and nothing
     // is said or counted. The program builds with warnings as errors, so it cannot call them.

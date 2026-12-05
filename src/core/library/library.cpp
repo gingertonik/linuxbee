@@ -320,6 +320,12 @@ qint64 Library::failedAnswers() const
     return d->failedAnswers;
 }
 
+// L-STAMP: STUB (G3-1): never answers, so nothing is ever kept.
+LibraryRead<Library::ChangeStamp> Library::readChangeStamp()
+{
+    return LibraryRead<ChangeStamp>::failure(QStringLiteral("not yet"));
+}
+
 // L-COUNT: every track this object has handed out since it was opened.
 qint64 Library::tracksRead() const
 {

@@ -68,6 +68,24 @@ and a track that arrives falls into the sort. Choosing another node and
 this one again, or `view.refresh`, shows its own order again. So what a double-click on a
 track plays (SH-PLAY) follows the playlist, as in MusicBee.
 
+## SH-KEEP: a section chosen again reads nothing
+
+(G3-1. The probe of the view switch at 17,000 rows: the read of the
+section was 106 ms of 249, on every switch, though nothing had changed.)
+
+The shell keeps, for each section it has read for a node chosen, the
+tracks it read and the library's stamp (library.md, L-STAMP) read just
+before them. When a `library:` node is chosen again (the navigator, the
+node it starts on excepted) and the stamp now is the kept one, its
+tracks are the kept ones and the library is not read: `tracksRead()`
+does not grow. Any write since, by this program or another (a scan,
+a tag save, `linuxbeectl`), changes the stamp, and the section is read
+again. A stamp that cannot be read reads the section, as before.
+`view.refresh`, `reloadNode()`, a change of the library and every other
+way the node is read again read it as before. Playlists, `playing` and
+a node a source answers for are read as before. The list still sorts
+the tracks, and the album view still fills, as on any switch.
+
 ## SH-COUNTS
 
 The navigator shows, for every section of `Library::categories()`, how

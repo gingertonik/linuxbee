@@ -941,6 +941,16 @@ those names is there too, with its count. So the numbers add up to
 `count()`. It asks the store
 to count and reads no track.
 
+### L-STAMP
+
+`readChangeStamp()` (G3-1) answers a value that changes whenever the
+database has been written since it was last read: by this object (its
+connection's `total_changes()`) or by any other connection to the same
+file (SQLite's `PRAGMA data_version`). Two equal answers mean nothing
+was written in between. It reads no track, adds nothing to
+`tracksRead()`, and a failure is not said (L-READFAIL 5): the caller
+reads what it wanted to keep.
+
 `tracksRead()` is how many tracks this library object has handed out
 since it was opened: each track in an answer of `tracks()`, and each
 answer of `track()` and `trackByPath()` that found one, counts one,
