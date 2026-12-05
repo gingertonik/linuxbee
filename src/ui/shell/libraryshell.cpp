@@ -459,6 +459,9 @@ QList<LibraryTrack> LibraryShell::readNodeTracks() const
             if (kept != d->keptSections.constEnd() && kept->stamp == stamp.value())
                 return kept->tracks;
         }
+        // SH-KEEP: what was kept for the section goes before the read, so that two lists of it are
+        // never held at once.
+        d->keptSections.remove(section);
         const auto read = d->library->readTracks(section);
         if (read.failed()) {
             d->keptSections.remove(section);
@@ -538,6 +541,9 @@ QStringList LibraryShell::playlistIds() const
 
 void LibraryShell::onLibraryChanged(const QList<qint64> &ids)
 {
+    // SH-KEEP: a write by this program leaves every kept section stale: they go now, with the
+    // write, and not in the next switch.
+    d->keptSections.clear();
     refreshCounts(); // SH-COUNTS: kept up to date on every library change
     // SH-EXTEND: a node a source answers for is read again on every change
     // of the library. Sources are asked with a real list pointer — a source
