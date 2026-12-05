@@ -520,7 +520,13 @@ destination left behind when it was killed: files in the destination's
 folder named exactly `.lbpart-`, six such characters, `-` and the
 destination's file name are removed before ffmpeg starts, unless
 somebody holds one (tag-safe-save.md, NM-SCRATCH-HOLD): that is a
-conversion at work, and it stays.
+conversion at work, and it stays. Nor is such a file taken when it is
+not a regular file, when it has more than one name (a hard link: taking
+the name would take a name of another file), or when it belongs to
+another user: the same three as a save's sweep (tag-safe-save.md,
+WS-KILLED; CONV-SWEEP, the review of SAFE-COPY-2, item 4: the
+conversion's sweep took the name of a hard link). None of these is
+said: the conversion goes on, and the file stays as it was.
 
 The converter makes the part file itself (new, never through a link,
 mode 0644) and holds it before ffmpeg starts; ffmpeg's `-y` writes into
