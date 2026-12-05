@@ -97,6 +97,10 @@ kept now. The stamp is read before the tracks, so a write that lands
 during the read reads the section again next time (by reading the
 code; no row can time that).
 
+A narrowing goes through the kept tracks without copying them (round 2
+of G3-1b: a loop over the shared list as a writable list copied 17,000
+tracks on each narrowing).
+
 Known: after another program's write, which the program hears of only
 at the next switch, the switch back frees the stale list itself, about
 12 ms over `main` at 17,000 rows; the switch away is about 14 ms under,

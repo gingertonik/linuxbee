@@ -3,7 +3,8 @@
 // pass by changing src/, never by editing this file. A test believed to be wrong is reported, with the
 // reason, and left alone.
 //
-// Expected values: docs/spec/track-list.md (T-REUSE). The probe of the view switch at 17,000 rows: the
+// Expected values: docs/spec/track-list.md (T-REUSE, round 2). Relocked in G3-1b round 2: the row of
+// four kept lists became "only lists somebody else holds, at most 16" (the review of G3-1b). The probe of the view switch at 17,000 rows: the
 // model's sort was ~41 ms of a switch, on every switch. Counted by keysPrepared(), not timed.
 #include <QtTest>
 
@@ -45,7 +46,8 @@ private slots:
     void theSameListAgainIsNotSortedAgain();
     void aListThatOnlyComparesEqualIsSortedAgain();
     void anotherSortSortsAgain();
-    void fourListsAreKept();
+    void aListNobodyElseHoldsGoes();
+    void heldListsAreKeptUpToSixteen();
 };
 
 void TrackListReuseTest::theSameListAgainIsNotSortedAgain()
@@ -91,25 +93,46 @@ void TrackListReuseTest::anotherSortSortsAgain()
     QCOMPARE(rowIds(model).first(), qint64(1));
 }
 
-void TrackListReuseTest::fourListsAreKept()
+void TrackListReuseTest::aListNobodyElseHoldsGoes()
+{
+    // T-REUSE round 2: the model keeps only lists somebody else holds. A list only the model holds
+    // goes at the next setTracks, and at letGoUnheld().
+    TrackListModel model;
+    model.setSortFields({ QStringLiteral("Title") });
+    const QList<LibraryTrack> a = listOf(10, 1, QStringLiteral("a"));
+    const QList<LibraryTrack> c = listOf(10, 300, QStringLiteral("c"));
+    model.setTracks(a);
+    model.setTracks(listOf(10, 200, QStringLiteral("b"))); // nobody holds it after the call
+    QCOMPARE(model.keptLists(), 2);
+    model.setTracks(c);
+    QCOMPARE(model.keptLists(), 2); // a and c; b went
+    {
+        const QList<LibraryTrack> d = listOf(10, 400, QStringLiteral("d"));
+        model.setTracks(d);
+        QCOMPARE(model.keptLists(), 3);
+    }
+    model.letGoUnheld(); // d's last holder is gone
+    QCOMPARE(model.keptLists(), 2);
+    const qint64 before = model.keysPrepared();
+    model.setTracks(a);
+    QCOMPARE(model.keysPrepared(), before);
+}
+
+void TrackListReuseTest::heldListsAreKeptUpToSixteen()
 {
     TrackListModel model;
     model.setSortFields({ QStringLiteral("Title") });
     QList<QList<LibraryTrack>> lists;
-    for (int i = 0; i < 5; ++i)
-        lists.append(listOf(10, 1000 * (i + 1), QStringLiteral("l%1").arg(i)));
-    for (int i = 1; i < 5; ++i)
-        model.setTracks(lists.at(i)); // four lists: l1 to l4
+    for (int i = 0; i < 17; ++i)
+        lists.append(listOf(5, 1000 * (i + 1), QStringLiteral("l%1").arg(i)));
+    for (const QList<LibraryTrack> &one : std::as_const(lists))
+        model.setTracks(one);
+    QCOMPARE(model.keptLists(), 16);
     qint64 before = model.keysPrepared();
-    model.setTracks(lists.at(1)); // kept
+    model.setTracks(lists.at(16)); // the most recent
     QCOMPARE(model.keysPrepared(), before);
-    model.setTracks(lists.at(0)); // a fifth: prepared, and the least recent (l2) goes
-    QCOMPARE(model.keysPrepared(), before + 10);
-    before = model.keysPrepared();
-    model.setTracks(lists.at(4)); // still kept
-    QCOMPARE(model.keysPrepared(), before);
-    model.setTracks(lists.at(2)); // gone: prepared again
-    QCOMPARE(model.keysPrepared(), before + 10);
+    model.setTracks(lists.at(0)); // the least recently used went
+    QCOMPARE(model.keysPrepared(), before + 5);
 }
 
 QTEST_MAIN(TrackListReuseTest)

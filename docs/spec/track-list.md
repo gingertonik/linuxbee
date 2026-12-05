@@ -273,14 +273,22 @@ order. Each list on screen uses its own group.
 its keys prepared and the tracks put in order, was about 41 ms of every
 switch.)
 
-The model keeps, for each of the last four lists given to `setTracks`,
+The model keeps, for each list given to `setTracks` that somebody else
+still holds (round 2; at most the 16 most recently used),
 that very list (held, so it cannot change; a list that only compares
 equal is another list), the sort in force (`sortFields` and the given
 order) and what the sort made of it: each track's prepared keys and the
 order. Given one of those lists again under the same sort, it prepares
 no key and sorts nothing: it takes the keys and the order kept, and the
 filter is applied as always. Otherwise it prepares and sorts as before
-and keeps the result, the least recently used of five going.
+and keeps the result. A kept list that only the model holds can never be
+given again, so it goes: at each `setTracks`, and at `letGoUnheld()`,
+which the shell calls where it lets its own kept lists go (a library
+change, and a section read again), so that their tracks and keys are
+freed there and not inside a later switch (round 2; the review of G3-1b:
+the model held 358 MB against `main`'s 183 after six Music lists made by
+writes, and freed its oldest list inside a switch, 23 to 27 ms over
+`main`). `keptLists()` is how many it keeps now.
 `keysPrepared()` counts the tracks whose sort keys have been prepared
 since the model was made (none in the given order).
 

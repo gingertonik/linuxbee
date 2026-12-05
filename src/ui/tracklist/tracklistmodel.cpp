@@ -89,6 +89,16 @@ qint64 TrackListModel::keysPrepared() const
     return d->keysPrepared;
 }
 
+int TrackListModel::keptLists() const
+{
+    return int(d->kept.size());
+}
+
+void TrackListModel::letGoUnheld()
+{
+    // STUB (G3-1b round 2): lets nothing go.
+}
+
 bool TrackListModel::searchPrepared() const
 {
     return d->allPrepared();
