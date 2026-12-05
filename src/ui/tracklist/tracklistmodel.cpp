@@ -84,6 +84,11 @@ bool TrackListModel::Private::allPrepared() const
     return true;
 }
 
+qint64 TrackListModel::keysPrepared() const
+{
+    return 0; // STUB (G3-1b)
+}
+
 bool TrackListModel::searchPrepared() const
 {
     return d->allPrepared();
