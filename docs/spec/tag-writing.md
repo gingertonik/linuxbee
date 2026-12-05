@@ -598,6 +598,12 @@ header not where its footer says, a tag reaching into the ID3v2 tag,
 among others), even where the tag library reads it: the change is
 `Failed`, with the words above, and the file is as it was. (Round 3 took
 such a tag out whole, its cover art with it, through the command line.)
+**Round 5:** this holds whether or not the change sets `pictures`, and
+the words after the prefix are `the APEv2 tag could not be kept: ` and
+the keep's own reason, as Undo's keep says it (round 4 said `the items
+of the APEv2 tag could not be read`, untrue where the tag library reads
+every item; and with `pictures` set it took such a tag out, naming
+nothing).
 
 **W-PUTBACK-ID3.** A put-back (UN-PUTBACK) to a WAV or an MP3 writes the
 ID3v2 tag from what the ID3v2 tag holds, not from what the reader shows
