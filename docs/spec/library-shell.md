@@ -68,6 +68,42 @@ and a track that arrives falls into the sort. Choosing another node and
 this one again, or `view.refresh`, shows its own order again. So what a double-click on a
 track plays (SH-PLAY) follows the playlist, as in MusicBee.
 
+## SH-KEEP: a section chosen again reads nothing
+
+(G3-1. The probe of the view switch at 17,000 rows: the read of the
+section was 106 ms of 249, on every switch, though nothing had changed.)
+
+The shell keeps, for each section it has read for a node chosen, the
+tracks it read and the library's stamp (library.md, L-STAMP) read just
+before them. When a `library:` node is chosen again (the navigator, the
+node it starts on excepted) and the stamp now is the kept one, its
+tracks are the kept ones and the library is not read: `tracksRead()`
+does not grow. Any write since, by this program or another (a scan,
+a tag save, `linuxbeectl`), changes the stamp, and the section is read
+again. A stamp that cannot be read reads the section, as before.
+`view.refresh`, `reloadNode()`, a change of the library and every other
+way the node is read again read it as before. Playlists, `playing` and
+a node a source answers for are read as before. The list still sorts
+the tracks, and the album view still fills, as on any switch.
+
+**Round 2: never two lists at once** (the review of G3-1: after a write
+the switch back was slower than on `main`, because the stale list was
+freed inside it). A section's kept tracks go before the section is read
+again, so two lists of it are never held. A library change this program
+makes or hears of (the library's `tracksUpdated`, `tracksRemoved`,
+`pathsMoved`) lets every kept section go at once, with the change, and
+not in the next switch. `keptSectionCount()` is how many sections are
+kept now. The stamp is read before the tracks, so a write that lands
+during the read reads the section again next time (by reading the
+code; no row can time that).
+
+Known: after another program's write, which the program hears of only
+at the next switch, the switch back frees the stale list itself, about
+12 ms over `main` at 17,000 rows; the switch away is about 14 ms under,
+so the round trip equals `main`'s. G3-1 alone takes a repeat switch to
+about 157 ms (the review's figure), not under 150: the model's sort
+(about 41 ms) is the next package.
+
 ## SH-COUNTS
 
 The navigator shows, for every section of `Library::categories()`, how

@@ -320,6 +320,12 @@ qint64 Library::failedAnswers() const
     return d->failedAnswers;
 }
 
+// L-STAMP: passed through from the store; a failure is not said (no answered()).
+LibraryRead<Library::ChangeStamp> Library::readChangeStamp()
+{
+    return d->store.readChangeStamp();
+}
+
 // L-COUNT: every track this object has handed out since it was opened.
 qint64 Library::tracksRead() const
 {

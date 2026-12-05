@@ -959,6 +959,25 @@ LibraryRead<int> Store::readCount() const
     return Read::ok(query.value(0).toInt());
 }
 
+// L-STAMP: data_version moves for a write by another connection, total_changes() for a write by
+// this one; the pair moves for either. No track is read.
+LibraryRead<Library::ChangeStamp> Store::readChangeStamp() const
+{
+    using Read = LibraryRead<Library::ChangeStamp>;
+    if (!d->opened)
+        return Read::failure(QStringLiteral("the library is not open"));
+    QSqlQuery query(QSqlDatabase::database(d->connection));
+    Library::ChangeStamp stamp;
+    if (!query.exec(QStringLiteral("PRAGMA data_version")) || !query.next())
+        return Read::failure(readWords(query));
+    stamp.dataVersion = query.value(0).toLongLong();
+    query.finish();
+    if (!query.exec(QStringLiteral("SELECT total_changes()")) || !query.next())
+        return Read::failure(readWords(query));
+    stamp.ownChanges = query.value(0).toLongLong();
+    return Read::ok(stamp);
+}
+
 // L-READFAIL 3: how many tracks each category holds, all or nothing. A failure at the start or
 // part way through the rows is a failed read, not a shorter map.
 LibraryRead<QMap<QString, int>> Store::readCategoryCounts() const

@@ -314,6 +314,11 @@ QList<LibraryTrack> LibraryShell::nodeTracks() const
     return d->kept; // SH-EXTEND: as last read; the library is not touched
 }
 
+int LibraryShell::keptSectionCount() const
+{
+    return int(d->keptSections.size()); // SH-KEEP
+}
+
 void LibraryShell::Private::switchOrder()
 {
     // SH-NODE: the model's given order is switched here and nowhere else: on
@@ -392,7 +397,9 @@ void LibraryShell::onNodeSelected(const QString &nodeId)
     d->page->setSearchText(QString()); // SH-NODE: a new node starts with an empty search
     d->node = nodeId;
     d->switchOrder(); // SH-NODE: a node is chosen
+    d->mayUseKept = true; // SH-KEEP: only a node chosen may be shown from the kept tracks
     showNode();
+    d->mayUseKept = false;
 }
 
 void LibraryShell::showNode()
@@ -444,8 +451,27 @@ QList<LibraryTrack> LibraryShell::readNodeTracks() const
     if (const QString section = sectionOf(d->node); !section.isEmpty()) {
         // SH-NODE, L-READFAIL 3: a list that cannot be read gives none; showNode() sees the
         // failed answer and keeps the list on show.
+        // SH-KEEP: the stamp first; a node chosen again while it stands is shown from the kept
+        // tracks and the library is not read. A stamp that cannot be read keeps nothing.
+        const auto stamp = d->library->readChangeStamp();
+        if (!stamp.failed() && d->mayUseKept) {
+            const auto kept = d->keptSections.constFind(section);
+            if (kept != d->keptSections.constEnd() && kept->stamp == stamp.value())
+                return kept->tracks;
+        }
+        // SH-KEEP: what was kept for the section goes before the read, so that two lists of it are
+        // never held at once.
+        d->keptSections.remove(section);
         const auto read = d->library->readTracks(section);
-        return read.failed() ? QList<LibraryTrack>() : read.value();
+        if (read.failed()) {
+            d->keptSections.remove(section);
+            return QList<LibraryTrack>();
+        }
+        if (stamp.failed())
+            d->keptSections.remove(section);
+        else
+            d->keptSections.insert(section, { read.value(), stamp.value() });
+        return read.value();
     }
     if (const QString playlist = playlistOf(d->node); !playlist.isEmpty())
         return playlistTracks(playlist);
@@ -515,6 +541,9 @@ QStringList LibraryShell::playlistIds() const
 
 void LibraryShell::onLibraryChanged(const QList<qint64> &ids)
 {
+    // SH-KEEP: a write by this program leaves every kept section stale: they go now, with the
+    // write, and not in the next switch.
+    d->keptSections.clear();
     refreshCounts(); // SH-COUNTS: kept up to date on every library change
     // SH-EXTEND: a node a source answers for is read again on every change
     // of the library. Sources are asked with a real list pointer — a source
