@@ -185,6 +185,21 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
 {
     if (tracks.isEmpty() && d->slotOf.isEmpty())
         return;
+    // T-REUSE "Search values": what was made for the list on show goes with its kept entries.
+    if (d->shownUnchanged && d->shownData) {
+        for (Private::Kept &k : d->kept) {
+            if (k.list.constData() != d->shownData || k.list.size() != d->shownSize
+                || k.keys.size() != d->held.size())
+                continue;
+            k.searches.clear();
+            k.searches.reserve(d->held.size());
+            for (const Private::Entry &entry : std::as_const(d->held))
+                k.searches.append(entry.cache);
+        }
+    }
+    d->shownData = nullptr;
+    d->shownSize = 0;
+    d->shownUnchanged = false;
     beginResetModel();
     d->held.clear();
     d->freeSlots.clear();
@@ -215,6 +230,10 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
         const Private::Kept &k = d->kept.first();
         for (int slot = 0; slot < d->held.size(); ++slot)
             d->held[slot].keys = k.keys.at(slot);
+        if (k.searches.size() == d->held.size()) {
+            for (int slot = 0; slot < d->held.size(); ++slot)
+                d->held[slot].cache = k.searches.at(slot);
+        }
         d->order = k.order;
         d->refilter();
     } else {
@@ -233,6 +252,11 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
                 d->kept.removeLast();
         }
     }
+    if (!tracks.isEmpty()) {
+        d->shownData = tracks.constData();
+        d->shownSize = tracks.size();
+        d->shownUnchanged = true;
+    }
     letGoUnheld(); // T-REUSE round 2: only lists somebody else holds stay
     endResetModel();
     emit summaryChanged();
@@ -250,6 +274,7 @@ void TrackListModel::upsertTracks(const QList<LibraryTrack> &tracks)
 {
     if (tracks.isEmpty())
         return;
+    d->shownUnchanged = false; // no longer the list given: nothing made for it is kept
 
     // T-ROWS: more than 50 at once is one change of layout, not a reset. Still
     // only the tracks named are prepared; they are sorted among themselves
@@ -403,6 +428,7 @@ void TrackListModel::removeTracks(const QList<qint64> &ids)
     }
     if (!anyPresent)
         return;
+    d->shownUnchanged = false; // no longer the list given: nothing made for it is kept
 
     // T-ROWS: more than 50 at once is one change of layout, not a reset.
     // Nothing is prepared; an index of a track that went is made invalid.

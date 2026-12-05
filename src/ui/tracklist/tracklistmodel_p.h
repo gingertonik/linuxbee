@@ -45,10 +45,16 @@ struct TrackListModel::Private {
         bool givenOrder = false;
         QList<QList<PreparedValue>> keys; // by slot
         QList<int> order; // slots
+        QList<SearchCache> searches; // by slot: what "Prepared ahead" made while it was on show
     };
     static constexpr int kKept = 16;
     QList<Kept> kept; // most recently used first
     mutable qint64 keysPrepared = 0;
+    // T-REUSE "Search values": the list on show (its data and size; not held here, so that
+    // letGoUnheld still sees who holds it) and whether it is still the list as given.
+    const void *shownData = nullptr;
+    qsizetype shownSize = 0;
+    bool shownUnchanged = false;
 
     // Tracks live in `held` at numbers (slots) that do not change while the
     // track is held, so a removal moves no other track's slot and rebuilds
