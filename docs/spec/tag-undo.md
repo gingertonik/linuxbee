@@ -224,6 +224,10 @@ edit took 0.33 s against 0.01 s without the trial on btrfs, and 0.90 s against
 0.25 s on tmpfs; a disk that does not clone files was not measured. It runs only where a whole tag is kept, and never when a caller hands
 `TagUndo` a writer of its own.
 
+**Outcome words (LOCK-WHOLE).** `TagUndo::Outcome::reasons` maps each file
+in `failed` whose write gave words to the first of them (`Undo is not made:
+...` among them); a file that failed with none has no entry.
+
 **Round 6: in any order.** The tag library takes a WAV's `bext` and `iXML`
 chunks out at every save and puts them back at the end: their bytes move and
 none is lost, and `main` edits such files. Round 5 compared the chunks outside
@@ -233,6 +237,13 @@ the file before must be in the file after as many times, byte for byte,
 wherever it stands. A chunk the tag library drops or writes back otherwise (a
 second `bext`; an `iXML` holding a Latin-1 byte, which it re-encodes) is still
 a loss, and the edit is refused; `main` loses those bytes at any save.
+
+**LOCK-WHOLE: the order of the rest.** Only `bext` and `iXML` may move. The
+other chunks outside the tags must stand in the file after in the order they
+stood in the file before; otherwise the change is refused with
+`the chunks outside the tags are not in their order`. (Round 6 accepted any
+order, `fmt ` after `data` among them, when crafted; no writer reorders
+today.) Each chunk of the file after is matched to one chunk before at most.
 
 A refusal of the trial says why, beginning `the change is not made: `; where
 the disk has less room than the file, it says `the disk is full`. The tag
@@ -502,7 +513,8 @@ written). Changes that need none are recorded and undone as usual.
   https://musicbee.fandom.com/wiki/Edit_Menu).
 - Undo for a file move (the organiser), a conversion, or a delete (the
   trash is its undo).
-- Saying which file could not be put back, and why.
+- Saying every file that could not be put back, and why: the shell names
+  the first one that gave words (tools-shell.md, TS-UNDO step 3).
 - Looking at the tags themselves to tell whether an unnamed change
   since would be lost: any save since is a change.
 - Keeping a step over a restart.

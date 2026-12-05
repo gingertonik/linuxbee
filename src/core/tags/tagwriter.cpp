@@ -1354,6 +1354,8 @@ std::optional<QStringList> readRatingTexts(const QString &filePath)
     }
 }
 
+static bool folderHasLessRoomThan(const QString &folder, qint64 size);
+
 WriteResult writeTags(
     const QString &filePath, const TagChanges &changes, const WriteOptions &options)
 {
@@ -1562,7 +1564,14 @@ WriteResult writeTags(
         copyPath = folder + QLatin1Char('/') + scratchName(targetInfo.fileName());
     while (QFile::exists(copyPath));
     if (!QFile::copy(target, copyPath)) {
+        // LOCK-WHOLE, WS-ORDER 2: nothing is removed here. QFile::copy (Qt 6) writes through
+        // QSaveFile and takes its own partial copy away on every failure (an unnamed O_TMPFILE, a
+        // temporary name, or the direct write's file); whatever stands at the name after a failed
+        // copy was put there by another program (the review of LOCK-WHOLE).
         result.status = WriteResult::Status::Failed;
+        if (folderHasLessRoomThan(folder, targetInfo.size()))
+            result.problems = QStringList(
+                QStringLiteral("the copy for the save could not be made: the disk is full"));
         return result;
     }
     // NM-SCRATCH-HOLD, WS-KILLED: the copy is held from here until it replaces the original or is

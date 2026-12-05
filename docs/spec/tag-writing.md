@@ -605,6 +605,11 @@ of the APEv2 tag could not be read`, untrue where the tag library reads
 every item; and with `pictures` set it took such a tag out, naming
 nothing).
 
+**LOCK-WHOLE: a tag of pictures only stays as it is.** An APEv2 tag
+whose every item is a picture item is what Remove all wants already,
+in whatever form it is (no header, an older version): its bytes are kept
+as they are and the file is not written for it.
+
 **W-PUTBACK-ID3.** A put-back (UN-PUTBACK) to a WAV or an MP3 writes the
 ID3v2 tag from what the ID3v2 tag holds, not from what the reader shows
 (2g-byvalue; the review of 2g-rating-txxx round 2, item 1). Where the ID3v2
@@ -645,7 +650,9 @@ linuxbeectl tags write [--set NAME=VALUE]... [--clear NAME]...
 - `Ok` prints `saved`; `Unchanged` prints `unchanged`; both exit 0.
 - `InvalidChange`: the problem lines on standard error, exit 2.
 - `NotFound`: `not found: FILE`. `NotAudio`: `not a music file: FILE`.
-  `NotWritable`: `not writable: FILE`. `Failed`: `could not save: FILE`.
+  `NotWritable`: `not writable: FILE`. `Failed`: `could not save: FILE`,
+  and, where the save gave words, `: ` and the first of them (LOCK-WHOLE
+  round 2).
   All on standard error, exit 3.
 - A usage mistake: a message on standard error, exit 2.
 

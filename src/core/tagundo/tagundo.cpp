@@ -723,6 +723,9 @@ TagUndo::Outcome TagUndo::undo(const Writer &writer)
             }
         } else {
             outcome.failed.append(file.path);
+            // LOCK-WHOLE: a write that gave words says the first of them.
+            if (!result.problems.isEmpty())
+                outcome.reasons.insert(file.path, result.problems.first());
             left.files.append(file);
         }
     }

@@ -55,6 +55,9 @@ bool apeTagStandsBehindTheLast(const QString &path);
 // neither as text nor as a picture (tag-reading.md). 0 for a file with none; a part of the tag that
 // cannot be read at all counts as one item.
 int apeItemsUnread(const QString &path);
+// R-HIDDEN, LOCK-WHOLE round 2: the same for a whole APEv2 tag's bytes; `keyLooks` (when given) is
+// set to the number of times a key was compared with another or looked up in a set of keys.
+int apeItemsUnreadOf(const QByteArray &tag, qint64 *keyLooks = nullptr);
 int infoItemsUnread(const QString &path);
 
 // w02, a file that had no ID3v2 tag has none after Undo: whether the file may hold an ID3v2 tag

@@ -1,4 +1,6 @@
 #pragma once
+
+#include <QMap>
 #include <QHash>
 #include <QObject>
 #include <QString>
@@ -52,6 +54,8 @@ public:
         QStringList failed; // the files that could not be written
         // UN-SAME: the files that are no longer the file that was edited, and were left alone
         QStringList changed;
+        // LOCK-WHOLE: a failed file whose write gave words -> the first of them.
+        QMap<QString, QString> reasons;
     };
     Outcome undo(const Writer &writer = { });
 

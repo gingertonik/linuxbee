@@ -253,8 +253,10 @@ All take `--dry-run`.
    For each file whose change asks for its APEv2 tag or INFO chunk to go
    and for which `hiddenWholeTag` names one (tag-reading.md, R-HIDDEN),
    worked out before any file is saved, a line goes to standard error.
-   With `--dry-run`, in order, after the change lines: `note: FILE: Remove
-   all would delete its KIND, which linuxBee does not show (WORDS)`.
+   With `--dry-run`, in order, after the change lines: `note: FILE: unless
+   its save is refused, Remove all would delete its KIND, which linuxBee
+   does not show (WORDS)` (LOCK-WHOLE: a dry run makes no save, and some
+   refusals are found only on the save's copy).
    Otherwise right after that file's own save, and only when the save was
    made (`Ok`): `note: FILE: Remove all deleted its KIND, which linuxBee
    did not show (WORDS)`; a file whose save failed gets its `failed:`

@@ -465,6 +465,15 @@ struct ToolsShell::Private {
             text += QCoreApplication::translate(
                 "linuxbee::ui::ToolsShell", "; %1 could not be put back (Undo tries again)")
                         .arg(outcome.failed.size());
+        // LOCK-WHOLE: the first failed file, in the order of `failed`, whose write gave words.
+        for (const QString &path : outcome.failed) {
+            const auto why = outcome.reasons.constFind(path);
+            if (why == outcome.reasons.constEnd())
+                continue;
+            text += QCoreApplication::translate("linuxbee::ui::ToolsShell", ": %1 (%2)")
+                        .arg(QFileInfo(path).fileName(), why.value());
+            break;
+        }
         // UN-SAME: with nothing failed, the files changed since are all that is left, and trying
         // again will not put them back.
         if (outcome.failed.isEmpty() && !outcome.changed.isEmpty())
