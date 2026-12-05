@@ -1462,18 +1462,21 @@ WriteResult writeTags(
     // items cannot be read it is not taken out at all.
     QByteArray apeWanted = changes.apeTag.value_or(QByteArray());
     bool apeUnreadable = false;
-    if (changes.apeTag && changes.apeTag->isEmpty() && !changes.putBack && !changes.pictures
+    QString apeNotKept;
+    if (changes.apeTag && changes.apeTag->isEmpty() && !changes.putBack
         && read.tags.format == QLatin1String("mp3")) {
         const tags::KeptWhole now = tags::keepApeTag(filePath);
-        if (now.ok) {
+        if (!now.ok) {
+            // W-WHOLE-OUT round 4: a tag the keep cannot place is not taken out, with the pictures
+            // or without them (review of round 4), and the words say why, as Undo's keep does.
+            apeUnreadable = true;
+            apeNotKept = now.problem;
+        } else if (!changes.pictures) {
             const std::optional<QByteArray> only = tags::apePicturesOnly(now.bytes);
             if (only)
                 apeWanted = *only;
             else
                 apeUnreadable = true;
-        } else {
-            // A tag that cannot be kept cannot have its items read either (review of round 3).
-            apeUnreadable = true;
         }
     }
     // W-WHOLE-OUT: empty bytes count the same way outside a put-back.
@@ -1630,8 +1633,12 @@ WriteResult writeTags(
     if (changes.putBack || wholeAsked) {
         QString problem;
         if (changes.apeTag && read.tags.format == QLatin1String("mp3")) {
-            problem = apeUnreadable ? QStringLiteral("the items of the APEv2 tag could not be read")
-                                    : tags::putApeTag(copyPath, apeWanted);
+            if (!apeNotKept.isEmpty())
+                problem = QStringLiteral("the APEv2 tag could not be kept: ") + apeNotKept;
+            else if (apeUnreadable)
+                problem = QStringLiteral("the items of the APEv2 tag could not be read");
+            else
+                problem = tags::putApeTag(copyPath, apeWanted);
         }
         if (problem.isEmpty() && changes.infoChunk && read.tags.format == QLatin1String("wav"))
             problem = tags::putInfoChunk(copyPath, *changes.infoChunk, changes.infoBefore);
