@@ -422,7 +422,18 @@ middle (Qt's `elidedText`, `Qt::ElideMiddle`), and its tail kept whole:
 for a line with a second path, ` (beside ` the second path `)`, where the
 first path is shortened to half of what W leaves after the two spaces,
 ` (beside ` and `)`, and the second to the rest (fix-u2c; item 4: the
-middle elision had cut a kept line's `(beside PATH)`). The scan's
+middle elision had cut a kept line's `(beside PATH)`). **Every line of
+either tooltip is at most W wide** (2g-window; the review of fix-u2c, item
+16: one unfitted line makes the whole tooltip wrap): the start tooltip's
+step line too is shortened in its middle to W, so the step's words at
+each end and the path's tail stay; a line that fits is said whole.
+
+**The line cap counts the screen's height** (2g-window; item 17): where
+these rules say 40 lines, the cap is the smaller of 40 and (the primary
+screen's available height less 100 px) divided by the line spacing of
+the tooltip's font, never fewer than 5; the `and N more` line is one of
+them. It is `ui::detailsLineCap()`, and the rule alone
+`ui::detailsLineCapFor(height, lineSpacing)`, in the same header. The scan's
 tooltip is `ui::scanDetails()`, in the same header. The tooltip goes when any other line takes the status
 bar, the shell's own or another's, and a scan with nothing for these
 clauses has none.

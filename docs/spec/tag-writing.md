@@ -515,7 +515,10 @@ then each other tag, that differs:
 
 - `NAME` when the value is not there at all;
 - `NAME: MEANT became IS` when it is there but different; several
-  values are joined with `; `.
+  values are joined with `; `;
+- `NAME: a repeated value is not kept (IS)` when it holds the values
+  meant, in their order, each once, and a value was meant more than once
+  (2g-window; before, `Year: 2007; 2007 became 2007`).
 
 A value the save meant to be empty (a field the change removes, or one
 the file never had) is never named: only a value the file was meant to

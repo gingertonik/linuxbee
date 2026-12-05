@@ -18,7 +18,9 @@ namespace linuxbee::ui {
 namespace {
 
 constexpr qsizetype kListed = 20; // a part names at most this many paths
-constexpr qsizetype kWholeCap = 40; // lines in all
+constexpr int kMostLines = 40; // lines in all, on a screen tall enough
+constexpr int kLeastLines = 5;
+constexpr int kRoomKept = 100; // px of the screen's height left to the rest of the desktop
 
 QString say(const char *text)
 {
@@ -119,9 +121,10 @@ QStringList linesOfParts(const QList<Part> &parts, qsizetype already)
         return lines;
     };
     qsizetype unnamed = 0;
-    QStringList lines = build(kWholeCap - already, &unnamed);
+    const qsizetype cap = detailsLineCap();
+    QStringList lines = build(cap - already, &unnamed);
     if (unnamed > 0) {
-        lines = build(kWholeCap - already - 1, &unnamed);
+        lines = build(cap - already - 1, &unnamed);
         lines << elide(say("and %1 more").arg(unnamed));
     }
     return lines;
@@ -197,9 +200,26 @@ QString startDetails(const QString &stepNotice, const StartLeftovers &left)
         plains(left.removedBesideLibrary + left.removedAmongPlaylists));
     QStringList lines;
     if (!stepNotice.isEmpty())
-        lines << stepNotice;
+        lines << QFontMetrics(QToolTip::font())
+                     .elidedText(stepNotice, Qt::ElideMiddle, detailsWidth());
     lines << linesOfParts(parts, lines.size());
     return lines.join(QLatin1Char('\n'));
+}
+
+int detailsLineCapFor(int availableHeight, int lineSpacing)
+{
+    if (lineSpacing <= 0)
+        return kMostLines;
+    return std::clamp((availableHeight - kRoomKept) / lineSpacing, kLeastLines, kMostLines);
+}
+
+int detailsLineCap()
+{
+    const QScreen *screen = QGuiApplication::primaryScreen();
+    if (!screen)
+        return kMostLines;
+    return detailsLineCapFor(
+        screen->availableGeometry().height(), QFontMetrics(QToolTip::font()).lineSpacing());
 }
 
 int detailsWidth()
