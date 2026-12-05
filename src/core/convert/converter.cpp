@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <QByteArray>
 #include <QDir>
@@ -50,7 +51,8 @@ QString partPathFor(const QString &destination)
 // C-CLEAN: removes what an earlier conversion of this destination left when it
 // was killed: files in the folder named exactly like a part file above. Nothing
 // else is removed, and not a file somebody holds (NM-SCRATCH-HOLD: that is a
-// conversion at work), nor a link. The names are compared by hand: a music
+// conversion at work), nor a link, a file with another name too, or another user's file
+// (CONV-SWEEP, as the save's sweep). The names are compared by hand: a music
 // file's name carries [ ] * ? , which a name filter takes for wildcards.
 void clearLeftovers(const QString &folder, const QString &fileName)
 {
@@ -67,7 +69,13 @@ void clearLeftovers(const QString &folder, const QString &fileName)
                     || (c.unicode() >= u'0' && c.unicode() <= u'9');
             }))
             continue;
-        removeIfFree(folder + name); // a leftover nobody holds; no age
+        // CONV-SWEEP: a file of another user's is not taken. sweepIfFreeBytes (no age) leaves one
+        // that is not regular or has another name (a hard link), and one that is held.
+        const QByteArray full = QFile::encodeName(folder + name);
+        struct stat seen { };
+        if (::lstat(full.constData(), &seen) != 0 || seen.st_uid != ::geteuid())
+            continue;
+        sweepIfFreeBytes(full);
     }
 }
 
