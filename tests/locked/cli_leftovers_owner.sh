@@ -6,7 +6,7 @@
 # (convert.md, C-CLEAN, CONV-SWEEP). Our own leftover beside it goes, so the sweep is seen to run.
 # Another user's file is made without root: `unshare` maps this user to 0 and the subordinate ids of
 # /etc/subuid and /etc/subgid to 1 and up, and chowns the file to 1. Where that cannot be done (no
-# subordinate ids, no newuidmap), the test answers 77: skipped, and says why.
+# subordinate ids, no newuidmap, no user namespaces), the test answers 77: skipped, and says why.
 # Everything happens in a temporary folder, on copies, with folders of its own for the program.
 set -u
 bin="$1"
@@ -25,9 +25,19 @@ me=$(id -u); my=$(id -un)
 sub=$(grep -E "^($my|$me):" /etc/subuid 2>/dev/null | head -1 | cut -d: -f2)
 subg=$(grep -E "^($my|$me):" /etc/subgid 2>/dev/null | head -1 | cut -d: -f2)
 # Makes the file another user's: uid and gid 1 inside the namespace are $sub and $subg outside.
+# OWNER-HANG (CI run 47571132057): where user namespaces are refused, unshare fails and leaves its
+# map helper alive with the test's output open, and ctest waits for that output to end. So it runs
+# in a session of its own, with nothing of the test's open, for at most 10 s, and every process of
+# that session is killed after it.
 other() {
-    unshare --map-users="0:$me:1" --map-users="1:$sub:1" --map-groups="0:$(id -g):1" \
-        --map-groups="1:$subg:1" --setuid 0 --setgid 0 chown 1:1 "$1" 2>/dev/null
+    rm -f "$work/pg"
+    setsid -w sh -c 'echo $$ > "$1"; shift; exec "$@"' sh "$work/pg" \
+        timeout -k 2 10 unshare --map-users="0:$me:1" --map-users="1:$sub:1" \
+        --map-groups="0:$(id -g):1" --map-groups="1:$subg:1" --setuid 0 --setgid 0 \
+        chown 1:1 "$1" </dev/null >/dev/null 2>&1
+    made=$?
+    [ -s "$work/pg" ] && kill -KILL -- "-$(cat "$work/pg")" 2>/dev/null
+    return $made
 }
 mkdir -p "$work/probe"; : > "$work/probe/x"
 if [ -z "$sub" ] || [ -z "$subg" ] || [ "$me" = 0 ] || ! other "$work/probe/x" \
