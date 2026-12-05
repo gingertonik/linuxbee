@@ -1105,8 +1105,15 @@ QStringList whatIsNotKept(const QString &copyPath, const TrackTags &after)
         // A value nobody asked for is not a value that was lost.
         if (meant.isEmpty() || meant == is)
             return;
+        QStringList once; // meant, with its repeats dropped
+        for (const QString &value : meant)
+            if (!once.contains(value))
+                once.append(value);
         if (is.isEmpty())
             lines.append(name);
+        else if (once == is && once != meant) // ID3v2.3 holds a value once
+            lines.append(name + QStringLiteral(": a repeated value is not kept (")
+                + is.join(QStringLiteral("; ")) + QLatin1Char(')'));
         else
             lines.append(name + QStringLiteral(": ") + meant.join(QStringLiteral("; "))
                 + QStringLiteral(" became ") + is.join(QStringLiteral("; ")));
