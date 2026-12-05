@@ -20,6 +20,7 @@ struct CopyIo {
     std::function<int(const char *path, struct stat *info)> lstat;
     std::function<int(const char *path)> unlink;
     std::function<int(int fd)> close;
+    std::function<int(int fd, mode_t mode)> fchmod; // SAFE-COPY-2
 
     CopyIo(); // the real calls
 };

@@ -29,7 +29,10 @@ that there is something to write:
    Where the copy cannot be made and the folder has less room than the
    file, the save is `Failed` with the one problem line
    `the copy for the save could not be made: the disk is full`
-   (LOCK-WHOLE); otherwise `Failed` with none, as before. Nothing at the
+   (LOCK-WHOLE); otherwise `Failed` with the one problem line
+   `the copy for the save could not be made: ` and the copy's own words
+   (SAFE-COPY-2): `another file is at the copy's name` when the name was
+   taken, or `the copy could not be made`. Nothing at the
    copy's name is removed after a failed copy: the copy takes away its own
    partial file, so whatever is at the name then is another program's
    (LOCK-WHOLE round 2).
@@ -52,7 +55,11 @@ Undo is tried on, tag-undo.md, UN-WHOLE-TAG round 5) is a new file made
 by the save alone: it is created with `O_CREAT | O_EXCL | O_NOFOLLOW`,
 so anything already at the name (a file, a link, a link to nothing)
 refuses the copy and is not opened, written or removed. It is created
-with the permission bits of the file it copies (WS-KEEP gives the rest).
+with the permission bits of the file it copies, exactly: they are set
+on the new file (`fchmod`) before any byte goes into it, since the mode
+given when a file is made passes through the umask (SAFE-COPY-2; a 0664
+file's copy was 0644 while the save ran). A mode that cannot be set
+never fails the copy. WS-KEEP gives the rest.
 The disk is asked to share the bytes first (`ioctl(FICLONE)`; btrfs and
 XFS do it at once, whatever the size); where it cannot, the bytes are
 copied. A copy that fails takes away the file it made, and only that
@@ -324,7 +331,11 @@ A process that dies between steps 2 and 6 leaves the original whole and
 its copy behind. The next save of that same file removes, at step 1,
 every file in the folder whose name is exactly `.lbsave-`, six
 characters, `-` and the file's name. Files of any other name are not
-touched, including the leftovers of other files. A leftover somebody
+touched, including the leftovers of other files. Nor is such a file
+taken when it is not a regular file, when it has more than one name (a
+hard link: taking the name would take a name of another file), or when
+it belongs to another user (SAFE-COPY-2; the review of SAFE-COPY, item 4:
+another program's hard link at such a name lost that name). A leftover somebody
 holds (NM-SCRATCH-HOLD) is a save at work and is not removed; the copy
 is held by its save from when it is made until it replaces the original
 or is removed, and at the second look of WS-SAME it must still be the

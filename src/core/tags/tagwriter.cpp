@@ -1186,7 +1186,13 @@ void clearLeftovers(const QString &folder, const QString &fileName)
                     || (c.unicode() >= u'0' && c.unicode() <= u'9');
             }))
             continue;
-        removeIfFree(folder + QLatin1Char('/') + name); // held: left; no age
+        // SAFE-COPY-2: a file of another user's is not taken. sweepIfFreeBytes (no age) leaves one
+        // that is not regular or has another name (a hard link), and one that is held.
+        const QByteArray full = QFile::encodeName(folder + QLatin1Char('/') + name);
+        struct stat seen { };
+        if (::lstat(full.constData(), &seen) != 0 || seen.st_uid != ::geteuid())
+            continue;
+        sweepIfFreeBytes(full);
     }
 }
 
@@ -1571,15 +1577,17 @@ WriteResult writeTags(
     do
         copyPath = folder + QLatin1Char('/') + scratchName(targetInfo.fileName());
     while (QFile::exists(copyPath));
-    if (!tags::copyToNewFile(target, copyPath, tags::saveCopyIo()).isEmpty()) {
+    const QString copyWords = tags::copyToNewFile(target, copyPath, tags::saveCopyIo());
+    if (!copyWords.isEmpty()) {
         // LOCK-WHOLE, WS-ORDER 2, WS-COPY: nothing is removed here. copyToNewFile makes the copy
         // exclusively and takes away its own file on every failure, checked by device and inode;
         // whatever stands at the name after a failed copy was put there by another program (the
         // review of LOCK-WHOLE).
         result.status = WriteResult::Status::Failed;
-        if (folderHasLessRoomThan(folder, targetInfo.size()))
-            result.problems = QStringList(
-                QStringLiteral("the copy for the save could not be made: the disk is full"));
+        // SAFE-COPY-2: the copy's own words, or the disk is full where the folder has less room.
+        result.problems = QStringList(QStringLiteral("the copy for the save could not be made: ")
+            + (folderHasLessRoomThan(folder, targetInfo.size()) ? QStringLiteral("the disk is full")
+                                                                : copyWords));
         return result;
     }
     // NM-SCRATCH-HOLD, WS-KILLED: the copy is held from here until it replaces the original or is
