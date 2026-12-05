@@ -12,6 +12,7 @@ QList<PreparedValue> TrackListModel::Private::prepareKeys(const LibraryTrack &tr
     if (givenOrder)
         return keys;
     const LibraryFieldSource source(track);
+    ++keysPrepared;
     for (const SortKey &key : sortKeys)
         keys.append(prepareFieldValue(key.field, source.value(key.field).value_or(QString())));
     return keys;

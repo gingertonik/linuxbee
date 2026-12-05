@@ -84,6 +84,21 @@ bool TrackListModel::Private::allPrepared() const
     return true;
 }
 
+qint64 TrackListModel::keysPrepared() const
+{
+    return d->keysPrepared;
+}
+
+int TrackListModel::keptLists() const
+{
+    return int(d->kept.size());
+}
+
+void TrackListModel::letGoUnheld()
+{
+    d->kept.removeIf([](const Private::Kept &k) { return k.list.isDetached(); });
+}
+
 bool TrackListModel::searchPrepared() const
 {
     return d->allPrepared();
@@ -183,7 +198,42 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
     d->refilterPending = false; // reorder() below works the rows out the way now in force
     for (const LibraryTrack &track : tracks)
         d->put(track, false);
-    d->reorder();
+    // T-REUSE: the very same list (same data, same size) under the same sort: take the keys and
+    // the order kept; only the filter is applied again.
+    int match = -1;
+    for (int i = 0; i < d->kept.size() && !tracks.isEmpty(); ++i) {
+        const Private::Kept &k = d->kept.at(i);
+        if (k.list.constData() == tracks.constData() && k.list.size() == tracks.size()
+            && k.sortFields == d->sortFields && k.givenOrder == d->givenOrder
+            && k.keys.size() == d->held.size() && k.order.size() == d->slotOf.size()) {
+            match = i;
+            break;
+        }
+    }
+    if (match >= 0) {
+        d->kept.move(match, 0);
+        const Private::Kept &k = d->kept.first();
+        for (int slot = 0; slot < d->held.size(); ++slot)
+            d->held[slot].keys = k.keys.at(slot);
+        d->order = k.order;
+        d->refilter();
+    } else {
+        d->reorder();
+        if (!tracks.isEmpty()) {
+            Private::Kept k;
+            k.list = tracks;
+            k.sortFields = d->sortFields;
+            k.givenOrder = d->givenOrder;
+            k.keys.reserve(d->held.size());
+            for (const Private::Entry &entry : std::as_const(d->held))
+                k.keys.append(entry.keys);
+            k.order = d->order;
+            d->kept.prepend(std::move(k));
+            while (d->kept.size() > Private::kKept)
+                d->kept.removeLast();
+        }
+    }
+    letGoUnheld(); // T-REUSE round 2: only lists somebody else holds stay
     endResetModel();
     emit summaryChanged();
     // After the call's own work: each track's search value is made later, in pieces.

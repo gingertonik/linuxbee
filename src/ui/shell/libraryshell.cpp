@@ -16,6 +16,7 @@
 #include <QFontMetrics>
 #include <QHash>
 #include <QList>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSettings>
 #include <QSplitter>
@@ -338,7 +339,7 @@ void LibraryShell::Private::showKept()
         return;
     }
     QList<LibraryTrack> shown;
-    for (const LibraryTrack &track : kept) {
+    for (const LibraryTrack &track : std::as_const(kept)) {
         if (narrowing(track))
             shown.append(track);
     }
@@ -462,6 +463,7 @@ QList<LibraryTrack> LibraryShell::readNodeTracks() const
         // SH-KEEP: what was kept for the section goes before the read, so that two lists of it are
         // never held at once.
         d->keptSections.remove(section);
+        d->model->letGoUnheld(); // T-REUSE: and the model's copy of it, before the read too
         const auto read = d->library->readTracks(section);
         if (read.failed()) {
             d->keptSections.remove(section);
@@ -544,6 +546,9 @@ void LibraryShell::onLibraryChanged(const QList<qint64> &ids)
     // SH-KEEP: a write by this program leaves every kept section stale: they go now, with the
     // write, and not in the next switch.
     d->keptSections.clear();
+    // T-REUSE: the lists the model kept that only it holds now go with them, at the end of this
+    // change (the list on show is let go when the live delta below replaces it).
+    const auto letGo = qScopeGuard([this] { d->model->letGoUnheld(); });
     refreshCounts(); // SH-COUNTS: kept up to date on every library change
     // SH-EXTEND: a node a source answers for is read again on every change
     // of the library. Sources are asked with a real list pointer — a source
