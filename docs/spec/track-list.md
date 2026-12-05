@@ -289,6 +289,20 @@ freed there and not inside a later switch (round 2; the review of G3-1b:
 the model held 358 MB against `main`'s 183 after six Music lists made by
 writes, and freed its oldest list inside a switch, 23 to 27 ms over
 `main`). `keptLists()` is how many it keeps now.
+
+**Search values** (G3-2; the probe at 17,000 rows: a first key at once
+after a switch took 98 ms, 3.6 ms once the search values were made).
+What "Prepared ahead" made for a list while it was on show goes with
+the list's kept entry when another list is given, and comes back with
+it: the first key after a switch back folds nothing that was made
+before. A value made another way of folding than the one now in force
+is made again, in the pieces of "Prepared ahead". A list that changed
+on show (a track replaced, added or removed) is no longer the list
+given, and nothing made for it is kept.
+
+Known: the first visit to a list is as before: a key pressed before
+"Prepared ahead" has finished folds what is not made yet (about 98 ms
+at 17,000 rows, at once after the switch).
 `keysPrepared()` counts the tracks whose sort keys have been prepared
 since the model was made (none in the given order).
 
