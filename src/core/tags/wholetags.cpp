@@ -1117,4 +1117,13 @@ QString lostOutsideTheTags(const QString &before, const QString &after, const QB
     return waveA ? lostFromWav(a, b, before, after, kept) : lostFromMp3(a, b, kept);
 }
 
+int apeItemsUnreadOf(const QByteArray &tag, qint64 *keyLooks)
+{
+    // STUB (LOCK-WHOLE round 2): counts nothing.
+    Q_UNUSED(tag);
+    if (keyLooks)
+        *keyLooks = 0;
+    return 0;
+}
+
 }

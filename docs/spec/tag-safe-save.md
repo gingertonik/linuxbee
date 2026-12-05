@@ -28,7 +28,10 @@ that there is something to write:
    Where the copy cannot be made and the folder has less room than the
    file, the save is `Failed` with the one problem line
    `the copy for the save could not be made: the disk is full`
-   (LOCK-WHOLE); otherwise `Failed` with none, as before.
+   (LOCK-WHOLE); otherwise `Failed` with none, as before. Nothing at the
+   copy's name is removed after a failed copy: the copy takes away its own
+   partial file, so whatever is at the name then is another program's
+   (LOCK-WHOLE round 2).
 3. The changes are saved into the copy.
 4. The copy is given what the original had (WS-KEEP), and its contents
    are forced to the disk (`fsync`).

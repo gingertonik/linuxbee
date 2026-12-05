@@ -650,7 +650,9 @@ linuxbeectl tags write [--set NAME=VALUE]... [--clear NAME]...
 - `Ok` prints `saved`; `Unchanged` prints `unchanged`; both exit 0.
 - `InvalidChange`: the problem lines on standard error, exit 2.
 - `NotFound`: `not found: FILE`. `NotAudio`: `not a music file: FILE`.
-  `NotWritable`: `not writable: FILE`. `Failed`: `could not save: FILE`.
+  `NotWritable`: `not writable: FILE`. `Failed`: `could not save: FILE`,
+  and, where the save gave words, `: ` and the first of them (LOCK-WHOLE
+  round 2).
   All on standard error, exit 3.
 - A usage mistake: a message on standard error, exit 2.
 
