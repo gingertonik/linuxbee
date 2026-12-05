@@ -1,6 +1,7 @@
 #include "tagwriter.h"
 
 #include "files/names.h"
+#include "tags/savecopy.h"
 #include "tags/tagwriter_p.h"
 
 #include <algorithm>
@@ -1563,11 +1564,11 @@ WriteResult writeTags(
     do
         copyPath = folder + QLatin1Char('/') + scratchName(targetInfo.fileName());
     while (QFile::exists(copyPath));
-    if (!QFile::copy(target, copyPath)) {
-        // LOCK-WHOLE, WS-ORDER 2: nothing is removed here. QFile::copy (Qt 6) writes through
-        // QSaveFile and takes its own partial copy away on every failure (an unnamed O_TMPFILE, a
-        // temporary name, or the direct write's file); whatever stands at the name after a failed
-        // copy was put there by another program (the review of LOCK-WHOLE).
+    if (!tags::copyToNewFile(target, copyPath, tags::saveCopyIo()).isEmpty()) {
+        // LOCK-WHOLE, WS-ORDER 2, WS-COPY: nothing is removed here. copyToNewFile makes the copy
+        // exclusively and takes away its own file on every failure, checked by device and inode;
+        // whatever stands at the name after a failed copy was put there by another program (the
+        // review of LOCK-WHOLE).
         result.status = WriteResult::Status::Failed;
         if (folderHasLessRoomThan(folder, targetInfo.size()))
             result.problems = QStringList(
@@ -1796,7 +1797,7 @@ QString tryThePutBack(const QString &copy, const QString &original, const TagCha
             spare.clear();
             return QStringLiteral("no free name was left for the copy to try Undo on");
         }
-        if (!QFile::copy(copy, spare)) {
+        if (!tags::copyToNewFile(copy, spare, tags::saveCopyIo()).isEmpty()) {
             spare.clear(); // not made here, so not removed here
             return QStringLiteral("the copy to try Undo on could not be made")
                 + (folderHasLessRoomThan(folder, QFileInfo(copy).size())
