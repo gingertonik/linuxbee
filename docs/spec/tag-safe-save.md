@@ -24,7 +24,8 @@ that there is something to write:
 
 1. The path is resolved (WS-LINK). Leftovers of an earlier, killed save
    of this file are removed (WS-KILLED).
-2. The file is copied to a new file in the same folder (WS-NAME).
+2. The file is copied to a new file in the same folder (WS-NAME), made
+   as WS-COPY says.
    Where the copy cannot be made and the folder has less room than the
    file, the save is `Failed` with the one problem line
    `the copy for the save could not be made: the disk is full`
@@ -38,6 +39,26 @@ that there is something to write:
 5. The hook is called (WS-HOOK).
 6. The copy is renamed over the original. The folder is then forced to
    the disk as well.
+
+### WS-COPY
+
+(SAFE-COPY. Found by the review of LOCK-WHOLE: `QFile::copy` looks for a
+file at the copy's name and then opens it, not as one step, so a link
+put there between the two had the music file written through it, over
+the file it led to; a plain file put there was written over.)
+
+Every copy a save makes (the save's own copy, and the spare the trial of
+Undo is tried on, tag-undo.md, UN-WHOLE-TAG round 5) is a new file made
+by the save alone: it is created with `O_CREAT | O_EXCL | O_NOFOLLOW`,
+so anything already at the name (a file, a link, a link to nothing)
+refuses the copy and is not opened, written or removed. It is created
+with the permission bits of the file it copies (WS-KEEP gives the rest).
+The disk is asked to share the bytes first (`ioctl(FICLONE)`; btrfs and
+XFS do it at once, whatever the size); where it cannot, the bytes are
+copied. A copy that fails takes away the file it made, and only that
+file: the name is removed only while it still leads to the very file
+made (same device and inode). Nothing else ever writes a save's copy:
+`QFile::copy` is not used for it.
 
 Until step 6 the original is byte for byte what it was. After step 6 it
 is the complete new version. There is no moment at which the path holds
