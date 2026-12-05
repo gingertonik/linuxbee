@@ -242,7 +242,10 @@ int runWrite(const QStringList &arguments)
         err << "not writable: " << path << '\n';
         break;
     case linuxbee::WriteResult::Status::Failed:
-        err << "could not save: " << path << '\n';
+        err << "could not save: " << path;
+        if (!result.problems.isEmpty())
+            err << ": " << result.problems.first();
+        err << '\n';
         break;
     case linuxbee::WriteResult::Status::HardLinked:
     case linuxbee::WriteResult::Status::ChangedOnDisk:

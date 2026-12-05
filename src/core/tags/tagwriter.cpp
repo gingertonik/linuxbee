@@ -1564,11 +1564,10 @@ WriteResult writeTags(
         copyPath = folder + QLatin1Char('/') + scratchName(targetInfo.fileName());
     while (QFile::exists(copyPath));
     if (!QFile::copy(target, copyPath)) {
-        // LOCK-WHOLE, WS-ORDER 2: a partial copy is taken out, but only a plain file: the name
-        // was free when it was chosen, and a link now at it is not the copy made here.
-        const QFileInfo partial(copyPath);
-        if (partial.isFile() && !partial.isSymLink())
-            QFile::remove(copyPath);
+        // LOCK-WHOLE, WS-ORDER 2: nothing is removed here. QFile::copy (Qt 6) writes through
+        // QSaveFile and takes its own partial copy away on every failure (an unnamed O_TMPFILE, a
+        // temporary name, or the direct write's file); whatever stands at the name after a failed
+        // copy was put there by another program (the review of LOCK-WHOLE).
         result.status = WriteResult::Status::Failed;
         if (folderHasLessRoomThan(folder, targetInfo.size()))
             result.problems = QStringList(

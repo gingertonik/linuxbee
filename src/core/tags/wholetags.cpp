@@ -705,30 +705,7 @@ int apeItemsUnread(const QString &path)
     // item as unread (R-HIDDEN).
     if (!kept.ok)
         return 0;
-    if (kept.bytes.isEmpty())
-        return 0;
-    QList<ApeItem> items;
-    if (!apeItemsOf(kept.bytes, &items))
-        return 1;
-    // LOCK-WHOLE: the tag library reads at most 50,000 items (MAX_APE_ITEM_COUNT); each item
-    // past them is unread. Of the others, walked from the last back to the first with the
-    // upper-case keys seen so far (one pass, linear), a text item whose key a later item
-    // has is unread: the library keeps the later one.
-    constexpr qsizetype maxItems = 50000;
-    int unread = 0;
-    if (items.size() > maxItems)
-        unread += int(items.size() - maxItems);
-    QSet<QByteArray> seen;
-    for (qsizetype i = std::min(items.size(), maxItems) - 1; i >= 0; --i) {
-        const ApeItem &item = items.at(i);
-        // `insert` on a set gives no answer of its own, so ask first.
-        const QByteArray upper = item.key.toUpper();
-        const bool later = seen.contains(upper);
-        seen.insert(upper);
-        if (later ? item.type == 0 : (!isApePicture(item) && !isApeReadText(item)))
-            ++unread;
-    }
-    return unread;
+    return apeItemsUnreadOf(kept.bytes);
 }
 
 namespace {
@@ -1119,11 +1096,35 @@ QString lostOutsideTheTags(const QString &before, const QString &after, const QB
 
 int apeItemsUnreadOf(const QByteArray &tag, qint64 *keyLooks)
 {
-    // STUB (LOCK-WHOLE round 2): counts nothing.
-    Q_UNUSED(tag);
+    if (tag.isEmpty())
+        return 0;
+    QList<ApeItem> items;
+    if (!apeItemsOf(tag, &items))
+        return 1;
+    // LOCK-WHOLE: the tag library reads at most 50,000 items (MAX_APE_ITEM_COUNT); each item
+    // past them is unread. Of the others, walked from the last back to the first with the
+    // upper-case keys seen so far (one pass, linear), a text item whose key a later item
+    // has is unread: the library keeps the later one.
+    constexpr qsizetype maxItems = 50000;
+    int unread = 0;
+    qint64 looks = 0;
+    if (items.size() > maxItems)
+        unread += int(items.size() - maxItems);
+    QSet<QByteArray> seen;
+    for (qsizetype i = std::min(items.size(), maxItems) - 1; i >= 0; --i) {
+        const ApeItem &item = items.at(i);
+        // `insert` on a set gives no answer of its own, so ask first.
+        const QByteArray upper = item.key.toUpper();
+        const bool later = seen.contains(upper);
+        ++looks;
+        seen.insert(upper);
+        // An item unread before LOCK-WHOLE stays unread when a later key is equal (review).
+        if ((later && item.type == 0) || (!isApePicture(item) && !isApeReadText(item)))
+            ++unread;
+    }
     if (keyLooks)
-        *keyLooks = 0;
-    return 0;
+        *keyLooks = looks;
+    return unread;
 }
 
 }
