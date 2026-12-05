@@ -269,6 +269,10 @@ bool isApeReadText(const ApeItem &item)
 {
     if (item.type != 0 || item.key.size() < 2 || item.key.size() > 255)
         return false;
+    // LOCK-WHOLE: the tag library refuses these keys, in any case (apetag.cpp `isKeyValid`).
+    const QByteArray upper = item.key.toUpper();
+    if (upper == "ID3" || upper == "TAG" || upper == "OGGS" || upper == "MP+")
+        return false;
     return std::all_of(item.key.cbegin(), item.key.cend(),
         [](char c) { return quint8(c) >= 0x20 && quint8(c) <= 0x7e; });
 }
@@ -669,6 +673,9 @@ std::optional<QByteArray> apePicturesOnly(const QByteArray &tag)
     }
     if (pictures == 0)
         return QByteArray();
+    // LOCK-WHOLE: a tag of pictures only is kept as it is, in whatever form it has.
+    if (qsizetype(pictures) == items.size())
+        return tag;
     const quint32 size = quint32(body.size() + 32);
     const auto edge = [&](quint32 flags) {
         return QByteArray("APETAGEX") + le32(2000) + le32(size) + le32(pictures) + le32(flags)
@@ -703,9 +710,22 @@ int apeItemsUnread(const QString &path)
     QList<ApeItem> items;
     if (!apeItemsOf(kept.bytes, &items))
         return 1;
+    // LOCK-WHOLE: the tag library reads at most 50,000 items (MAX_APE_ITEM_COUNT); each item
+    // past them is unread. Of the others, walked from the last back to the first with the
+    // upper-case keys seen so far (one pass, linear), a text item whose key a later item
+    // has is unread: the library keeps the later one.
+    constexpr qsizetype maxItems = 50000;
     int unread = 0;
-    for (const ApeItem &item : std::as_const(items)) {
-        if (!isApePicture(item) && !isApeReadText(item))
+    if (items.size() > maxItems)
+        unread += int(items.size() - maxItems);
+    QSet<QByteArray> seen;
+    for (qsizetype i = std::min(items.size(), maxItems) - 1; i >= 0; --i) {
+        const ApeItem &item = items.at(i);
+        // `insert` on a set gives no answer of its own, so ask first.
+        const QByteArray upper = item.key.toUpper();
+        const bool later = seen.contains(upper);
+        seen.insert(upper);
+        if (later ? item.type == 0 : (!isApePicture(item) && !isApeReadText(item)))
             ++unread;
     }
     return unread;
@@ -1012,7 +1032,10 @@ QString lostFromWav(const Open &a, const Open &b, const QString &before, const Q
     // Round 6: as a set. The tag library takes `bext` and `iXML` out at every save and puts them
     // back at the end, so a chunk is matched wherever it stands: each chunk of the file before
     // takes one unmatched chunk of the file after with the same ID, span and bytes.
+    // LOCK-WHOLE: only `bext` and `iXML` may move. The place in the file after of each matched
+    // chunk with another ID may not be lower than that of the one matched before it.
     QList<bool> taken(outsideB.size(), false);
+    qsizetype lastPlace = -1;
     for (qsizetype i = 0; i < outsideA.size(); ++i) {
         const Chunk &x = outsideA.at(i);
         bool found = false;
@@ -1023,6 +1046,11 @@ QString lostFromWav(const Open &a, const Open &b, const QString &before, const Q
                 continue;
             taken[j] = true;
             found = true;
+            if (x.id != "bext" && x.id != "iXML") {
+                if (j < lastPlace)
+                    return QStringLiteral("the chunks outside the tags are not in their order");
+                lastPlace = j;
+            }
         }
         if (!found) {
             return QStringLiteral("the chunk %1 (number %2 outside the tags) is not as it was")

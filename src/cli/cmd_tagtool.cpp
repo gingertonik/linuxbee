@@ -341,9 +341,13 @@ int runTagtool(const QStringList &arguments)
     }
     const auto noteOf = [&](qsizetype i, const char *verb, const char *shown) {
         const linuxbee::HiddenWholeTag &hidden = *hiddenOf.at(i);
-        err << "note: " << files.at(i) << ": Remove all " << verb << " its " << hidden.kind
-            << ", which linuxBee " << shown << " (" << linuxbee::hiddenWholeTagWords(hidden)
-            << ")\n";
+        // LOCK-WHOLE: a dry run makes no save, and some refusals are found only on the save's
+        // copy, so what it says is conditional.
+        const char *lead
+            = parser.isSet(QStringLiteral("dry-run")) ? "unless its save is refused, " : "";
+        err << "note: " << files.at(i) << ": " << lead << "Remove all " << verb << " its "
+            << hidden.kind << ", which linuxBee " << shown << " ("
+            << linuxbee::hiddenWholeTagWords(hidden) << ")\n";
     };
     if (parser.isSet(QStringLiteral("dry-run"))) {
         for (qsizetype i = 0; i < files.size(); ++i) {
