@@ -66,6 +66,7 @@ public:
 
     // SH-EXTEND: for the plans that add to what the shell shows.
     QList<LibraryTrack> nodeTracks() const; // what the node holds, before narrowing and search
+    int keptSectionCount() const; // SH-KEEP: how many sections' tracks are kept now
     // Only tracks for which `keep` answers true are listed. Empty: all of them.
     void setNarrowing(std::function<bool(const LibraryTrack &)> keep);
     // A widget shown to the left of the track list. The shell owns it from

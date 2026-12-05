@@ -314,6 +314,11 @@ QList<LibraryTrack> LibraryShell::nodeTracks() const
     return d->kept; // SH-EXTEND: as last read; the library is not touched
 }
 
+int LibraryShell::keptSectionCount() const
+{
+    return int(d->keptSections.size()); // SH-KEEP
+}
+
 void LibraryShell::Private::switchOrder()
 {
     // SH-NODE: the model's given order is switched here and nowhere else: on

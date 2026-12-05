@@ -86,6 +86,24 @@ way the node is read again read it as before. Playlists, `playing` and
 a node a source answers for are read as before. The list still sorts
 the tracks, and the album view still fills, as on any switch.
 
+**Round 2: never two lists at once** (the review of G3-1: after a write
+the switch back was slower than on `main`, because the stale list was
+freed inside it). A section's kept tracks go before the section is read
+again, so two lists of it are never held. A library change this program
+makes or hears of (the library's `tracksUpdated`, `tracksRemoved`,
+`pathsMoved`) lets every kept section go at once, with the change, and
+not in the next switch. `keptSectionCount()` is how many sections are
+kept now. The stamp is read before the tracks, so a write that lands
+during the read reads the section again next time (by reading the
+code; no row can time that).
+
+Known: after another program's write, which the program hears of only
+at the next switch, the switch back frees the stale list itself, about
+12 ms over `main` at 17,000 rows; the switch away is about 14 ms under,
+so the round trip equals `main`'s. G3-1 alone takes a repeat switch to
+about 157 ms (the review's figure), not under 150: the model's sort
+(about 41 ms) is the next package.
+
 ## SH-COUNTS
 
 The navigator shows, for every section of `Library::categories()`, how
