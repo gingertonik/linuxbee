@@ -202,6 +202,20 @@ QString startDetails(const QString &stepNotice, const StartLeftovers &left)
     return lines.join(QLatin1Char('\n'));
 }
 
+int detailsLineCapFor(int availableHeight, int lineSpacing)
+{
+    // STUB (2g-window): as main.
+    (void)availableHeight;
+    (void)lineSpacing;
+    return 40;
+}
+
+int detailsLineCap()
+{
+    // STUB (2g-window): as main.
+    return 40;
+}
+
 int detailsWidth()
 {
     const QScreen *screen = QGuiApplication::primaryScreen();

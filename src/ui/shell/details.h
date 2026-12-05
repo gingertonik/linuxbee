@@ -18,4 +18,10 @@ QString startDetails(const QString &stepNotice, const StartLeftovers &left);
 // SH-SCAN-DETAILS (fix-u2c): the width, in px at the tooltip's font, a line is fitted to.
 int detailsWidth();
 
+// SH-SCAN-DETAILS (2g-window): the most lines either tooltip has, `and N more` included: the
+// smaller of 40 and (available height - 100) / line spacing, never fewer than 5. The first is for
+// the primary screen and the tooltip's font.
+int detailsLineCap();
+int detailsLineCapFor(int availableHeight, int lineSpacing);
+
 }
