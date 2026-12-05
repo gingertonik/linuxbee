@@ -392,7 +392,9 @@ void LibraryShell::onNodeSelected(const QString &nodeId)
     d->page->setSearchText(QString()); // SH-NODE: a new node starts with an empty search
     d->node = nodeId;
     d->switchOrder(); // SH-NODE: a node is chosen
+    d->mayUseKept = true; // SH-KEEP: only a node chosen may be shown from the kept tracks
     showNode();
+    d->mayUseKept = false;
 }
 
 void LibraryShell::showNode()
@@ -444,8 +446,24 @@ QList<LibraryTrack> LibraryShell::readNodeTracks() const
     if (const QString section = sectionOf(d->node); !section.isEmpty()) {
         // SH-NODE, L-READFAIL 3: a list that cannot be read gives none; showNode() sees the
         // failed answer and keeps the list on show.
+        // SH-KEEP: the stamp first; a node chosen again while it stands is shown from the kept
+        // tracks and the library is not read. A stamp that cannot be read keeps nothing.
+        const auto stamp = d->library->readChangeStamp();
+        if (!stamp.failed() && d->mayUseKept) {
+            const auto kept = d->keptSections.constFind(section);
+            if (kept != d->keptSections.constEnd() && kept->stamp == stamp.value())
+                return kept->tracks;
+        }
         const auto read = d->library->readTracks(section);
-        return read.failed() ? QList<LibraryTrack>() : read.value();
+        if (read.failed()) {
+            d->keptSections.remove(section);
+            return QList<LibraryTrack>();
+        }
+        if (stamp.failed())
+            d->keptSections.remove(section);
+        else
+            d->keptSections.insert(section, { read.value(), stamp.value() });
+        return read.value();
     }
     if (const QString playlist = playlistOf(d->node); !playlist.isEmpty())
         return playlistTracks(playlist);

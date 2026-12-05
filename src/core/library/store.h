@@ -53,6 +53,8 @@ public:
     // L-READFAIL 3: how many tracks are stored, the missing ones included, or that the read failed.
     // A count with no row is a failed read.
     LibraryRead<int> readCount() const;
+    // L-STAMP (G3-1): PRAGMA data_version and this connection's total_changes(). Reads no track.
+    LibraryRead<Library::ChangeStamp> readChangeStamp() const;
     // L-COUNT, L-READFAIL 3: how many tracks each category holds, the missing ones included, from
     // one counting query. Reads no track. All or nothing; a category with no track has no entry.
     LibraryRead<QMap<QString, int>> readCategoryCounts() const;
