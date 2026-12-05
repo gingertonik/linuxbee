@@ -46,7 +46,7 @@ struct TrackListModel::Private {
         QList<QList<PreparedValue>> keys; // by slot
         QList<int> order; // slots
     };
-    static constexpr int kKept = 4;
+    static constexpr int kKept = 16;
     QList<Kept> kept; // most recently used first
     mutable qint64 keysPrepared = 0;
 

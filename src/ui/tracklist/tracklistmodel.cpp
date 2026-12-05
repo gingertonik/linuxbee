@@ -96,7 +96,7 @@ int TrackListModel::keptLists() const
 
 void TrackListModel::letGoUnheld()
 {
-    // STUB (G3-1b round 2): lets nothing go.
+    d->kept.removeIf([](const Private::Kept &k) { return k.list.isDetached(); });
 }
 
 bool TrackListModel::searchPrepared() const
@@ -233,6 +233,7 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
                 d->kept.removeLast();
         }
     }
+    letGoUnheld(); // T-REUSE round 2: only lists somebody else holds stay
     endResetModel();
     emit summaryChanged();
     // After the call's own work: each track's search value is made later, in pieces.
