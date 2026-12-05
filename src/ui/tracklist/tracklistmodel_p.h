@@ -37,6 +37,19 @@ struct TrackListModel::Private {
         qint64 seq;
     };
 
+    // T-REUSE: what one list given to setTracks was made into, kept so that the very same list,
+    // given again under the same sort, is neither prepared nor sorted again.
+    struct Kept {
+        QList<LibraryTrack> list; // held, so its data cannot change; compared by data pointer
+        QStringList sortFields;
+        bool givenOrder = false;
+        QList<QList<PreparedValue>> keys; // by slot
+        QList<int> order; // slots
+    };
+    static constexpr int kKept = 4;
+    QList<Kept> kept; // most recently used first
+    mutable qint64 keysPrepared = 0;
+
     // Tracks live in `held` at numbers (slots) that do not change while the
     // track is held, so a removal moves no other track's slot and rebuilds
     // no index.
