@@ -126,6 +126,16 @@ Artist. An unknown field name gives no changes at all.
   and rates nothing. (Ruled 2026-11-19: "all" means all. Naming
   Rating in `fields` takes the rating out and no more.)
 
+  **REMOVE-WHOLE** (the owner's ruling, 12-02: "Remove them too"). Where
+  the track is an MP3 (`format` `mp3`) and `tagTypes` names `APEv2`, the
+  change also carries `apeTag` as empty bytes; where it is a WAV and
+  `tagTypes` names `RIFF Info`, `infoChunk` as empty bytes. Writing it
+  takes that tag or chunk out whole (tag-writing.md, W-WHOLE-OUT), so the
+  file then shows no field from it. Undo gives it back byte for byte
+  (tag-undo.md, UN-WHOLE-TAG). As for the rating frames, `tagTypes` is
+  asked and not the file: a track whose tags do not name one gets no such
+  request, and a track with no tag at all still gets an empty change.
+
   Whether the file has such a frame is the writer's to see, not this
   function's: it is given tags, often the library's, and those do not
   say. So a track with an ID3v2 tag that holds nothing to remove gets
@@ -234,8 +244,24 @@ All take `--dry-run`.
    Values are joined with `; `. A file with nothing to change prints
    nothing.
 4. Unless `--dry-run`, each file's changes are saved with `writeTags`. A
-   save that fails prints `failed: FILE: ...` on standard error; the run
-   goes on and exits 3. Otherwise exit 0.
+   save that fails prints `failed: FILE: REASON` on standard error; the
+   run goes on and exits 3. Otherwise exit 0. For a save that failed
+   with words (`Failed` with `problems`; a removal that could not be
+   made among them, tag-writing.md, W-WHOLE-OUT), REASON is the first
+   line; with none it is `could not save`.
+
+   For each file whose change asks for its APEv2 tag or INFO chunk to go
+   and for which `hiddenWholeTag` names one (tag-reading.md, R-HIDDEN),
+   worked out before any file is saved, a line goes to standard error.
+   With `--dry-run`, in order, after the change lines: `note: FILE: Remove
+   all would delete its KIND, which linuxBee does not show (WORDS)`.
+   Otherwise right after that file's own save, and only when the save was
+   made (`Ok`): `note: FILE: Remove all deleted its KIND, which linuxBee
+   did not show (WORDS)`; a file whose save failed gets its `failed:`
+   line and no note (round 3: the note no longer says what does not
+   happen). WORDS is what `hiddenWholeTagWords` says. The exit code is
+   not changed by it. (The owner's ruling, option 2: the command line has
+   no confirm, and no Undo.)
 
 `infer` fills blank fields only unless `--overwrite`. `renumber` numbers
 the files in the order given.

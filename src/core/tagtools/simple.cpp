@@ -31,6 +31,13 @@ TagChanges removeTags(const TrackTags &tags, const RemoveOptions &options)
             if (!it.value().isEmpty())
                 changes.other.insert(it.key(), QStringList());
         }
+        // G-REMOVE, REMOVE-WHOLE: the whole APEv2 tag of an MP3 and the whole INFO chunk of a WAV
+        // go too. `tagTypes` is asked, not the file.
+        if (tags.format == QLatin1String("mp3") && tags.tagTypes.contains(QStringLiteral("APEv2")))
+            changes.apeTag = QByteArray();
+        if (tags.format == QLatin1String("wav")
+            && tags.tagTypes.contains(QStringLiteral("RIFF Info")))
+            changes.infoChunk = QByteArray();
     }
     for (const QString &name : options.fields) {
         const QString field = canonicalField(name);

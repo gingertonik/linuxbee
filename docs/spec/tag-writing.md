@@ -550,11 +550,60 @@ MP3 only. With `writeId3v1` true (MusicBee's default, W-TP), the file ends
 with an ID3v1 tag holding what ID3v1 can hold of the current values; one is
 added if the file had none. With it false, an existing ID3v1 tag is
 removed. An APEv2 tag in an MP3 is left as it is: no save writes into
-it, a save of pictures included.
+it, a save of pictures included; only a change that takes it out whole
+(W-WHOLE-OUT) or Undo's put-back (UN-WHOLE-TAG) touches it.
 
 ### W-WAV
 
 A WAV file's tags are saved in its ID3 chunk. No RIFF Info chunk is created.
+
+### W-WHOLE-OUT
+
+A plain change (not Undo's put-back) may carry `apeTag` or `infoChunk`
+only as empty bytes: it then takes the MP3's APEv2 tag, or every RIFF
+INFO chunk of the WAV, out of the copy before the copy replaces the file,
+with the RIFF size set (Remove Tags with All tags does: tagging-tools.md,
+G-REMOVE, REMOVE-WHOLE). A file that has none is not written for it
+(W-UNCHANGED). Any other bytes outside a put-back refuse the change,
+`InvalidChange`, with the one problem line
+`a whole APEv2 tag or INFO chunk is written only by Undo`, and nothing
+is written. Whether the file holds such a tag, before the save and in its
+copy after the tag is taken out, is judged as Undo's keep judges it
+(UN-WHOLE-TAG): an INFO chunk that runs past the end of the file is
+still there, though a walk of the chunks stops before it. A removal is
+made only when the copy then holds none; otherwise it is `Failed` with
+the words below (round 2: the command line called the writer with no
+keep, and such a WAV was `Ok` with every INFO field still shown). Where the tag or chunk cannot be taken out (a second APEv2
+tag behind it, among others), the change is `Failed` with words that
+begin `the APEv2 tag or INFO chunk could not be taken out: `, and the
+file is as it was. Like any first write of a step that keeps such a tag
+whole, the save is made only when its Undo, tried first, gives back
+what the file showed and loses nothing outside its tags (tag-undo.md,
+UN-WHOLE-TAG, round 5).
+
+**Round 3: the pictures stay.** An APEv2 tag's cover art is an embedded
+picture (tag-reading.md, R-PICTURES), and Remove Tags says "Embedded
+pictures stay". So, outside a put-back, when the change does not set
+`pictures`, the MP3's APEv2 tag is not taken out whole but made again
+with only its picture items (each binary item whose key begins
+`Cover Art`, in any case, byte for byte, in order), with a header and a
+footer; with no such item it goes whole as before. A file whose APEv2
+tag is already that is not written for it (W-UNCHANGED). A change that
+sets `pictures` (Remove Tags with `Embedded pictures` ticked as well)
+takes the tag out whole. An APEv2 tag whose items cannot be read is not
+taken out: the change is `Failed`, with the words above.
+
+**Round 4.** Nor is an APEv2 tag that Undo's keep cannot place (its
+header not where its footer says, a tag reaching into the ID3v2 tag,
+among others), even where the tag library reads it: the change is
+`Failed`, with the words above, and the file is as it was. (Round 3 took
+such a tag out whole, its cover art with it, through the command line.)
+**Round 5:** this holds whether or not the change sets `pictures`, and
+the words after the prefix are `the APEv2 tag could not be kept: ` and
+the keep's own reason, as Undo's keep says it (round 4 said `the items
+of the APEv2 tag could not be read`, untrue where the tag library reads
+every item; and with `pictures` set it took such a tag out, naming
+nothing).
 
 **W-PUTBACK-ID3.** A put-back (UN-PUTBACK) to a WAV or an MP3 writes the
 ID3v2 tag from what the ID3v2 tag holds, not from what the reader shows

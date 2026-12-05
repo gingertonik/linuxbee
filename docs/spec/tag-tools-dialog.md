@@ -185,6 +185,26 @@ each track.
 | `Embedded pictures`, not `All tags` (with or without rows) | `Remove the embedded pictures from N? Undo brings them back, until the next tag change or until the program closes.` |
 | rows of the list only | none: a field can be typed in again |
 
+**What linuxBee does not show (REMOVE-WHOLE round 2; the owner's ruling,
+option 2).** Remove all also deletes an MP3's APEv2 tag and a WAV's RIFF
+INFO chunk (tagging-tools.md, G-REMOVE), and some hold values the file
+does not show; after the program closes, Undo cannot give them back. So,
+with `All tags` ticked, Apply asks the panel `warning(tracks, targets)`,
+`targets` being the files that would change, in order (the panel's
+default answer is `warning(tracks)`). Where any of them asks for such a
+tag to go and `hiddenWholeTag` (tag-reading.md, R-HIDDEN) names one, the
+warning begins with
+
+`Remove all also deletes tags linuxBee does not show: ITEM; ITEM.`
+
+and a blank line (two line feeds) before the warning above. ITEM is
+`FILE, its KIND (WORDS)`, FILE the file's name and WORDS what
+`hiddenWholeTagWords` says (eight keys at most, then what cannot be
+read: tag-reading.md, R-HIDDEN, round 3), for the first five
+such files in order; with more, `; and 1 more file` or `; and N more
+files` (a comma between thousands) follows the fifth, before the full
+stop. With nothing hidden the warning is as above, word for word.
+
 Nothing is remembered: `load` reads nothing and `save` writes nothing,
 so that what was removed from one selection is never ticked already for
 the next. No key under `tagtools/remove` is written.

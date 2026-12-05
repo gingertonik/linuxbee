@@ -1384,6 +1384,17 @@ WriteResult writeTags(
         return result;
     }
 
+    // W-WHOLE-OUT: outside a put-back, a whole APEv2 tag or INFO chunk is given only as empty
+    // bytes (it takes the tag out). Other bytes are refused before anything is written.
+    if (!changes.putBack
+        && ((changes.apeTag && !changes.apeTag->isEmpty())
+            || (changes.infoChunk && !changes.infoChunk->isEmpty()))) {
+        result.status = WriteResult::Status::InvalidChange;
+        result.problems = QStringList { QStringLiteral(
+            "a whole APEv2 tag or INFO chunk is written only by Undo") };
+        return result;
+    }
+
     // W-INVALID (2g-tags): a plain change takes out a key a field is read from only where the
     // reader shows that key in `other`. Otherwise the key is the field's home, and taking it out
     // is changing the field. A putBack change is exempt.
@@ -1446,11 +1457,41 @@ WriteResult writeTags(
     // W-UNCHANGED, UN-WHOLE-TAG: a file whose APEv2 tag or INFO chunk is not the kept one is a
     // change, though the reader shows the same. A kept tag means nothing for another kind of file.
     bool wholeAsAre = true;
-    if (changes.putBack && changes.apeTag && read.tags.format == QLatin1String("mp3"))
-        wholeAsAre = tags::apeTagIs(filePath, *changes.apeTag);
-    if (changes.putBack && changes.infoChunk && read.tags.format == QLatin1String("wav"))
-        wholeAsAre
-            = wholeAsAre && tags::infoChunkIs(filePath, *changes.infoChunk, changes.infoBefore);
+    // W-WHOLE-OUT round 3: outside a put-back, when the change does not set `pictures`, an MP3's
+    // APEv2 tag is not taken out whole but made again with only its picture items. Where its
+    // items cannot be read it is not taken out at all.
+    QByteArray apeWanted = changes.apeTag.value_or(QByteArray());
+    bool apeUnreadable = false;
+    QString apeNotKept;
+    if (changes.apeTag && changes.apeTag->isEmpty() && !changes.putBack
+        && read.tags.format == QLatin1String("mp3")) {
+        const tags::KeptWhole now = tags::keepApeTag(filePath);
+        if (!now.ok) {
+            // W-WHOLE-OUT round 4: a tag the keep cannot place is not taken out, with the pictures
+            // or without them (review of round 4), and the words say why, as Undo's keep does.
+            apeUnreadable = true;
+            apeNotKept = now.problem;
+        } else if (!changes.pictures) {
+            const std::optional<QByteArray> only = tags::apePicturesOnly(now.bytes);
+            if (only)
+                apeWanted = *only;
+            else
+                apeUnreadable = true;
+        }
+    }
+    // W-WHOLE-OUT: empty bytes count the same way outside a put-back.
+    if (changes.apeTag && read.tags.format == QLatin1String("mp3"))
+        wholeAsAre = !apeUnreadable && tags::apeTagIs(filePath, apeWanted);
+    if (changes.infoChunk && read.tags.format == QLatin1String("wav")) {
+        // W-WHOLE-OUT: outside a put-back, an INFO chunk the walk cannot see whole (one that runs
+        // past the end of the file) is still there: judged as Undo's keep judges it.
+        const tags::KeptWhole left
+            = changes.putBack ? tags::KeptWhole { } : tags::keepInfoChunk(filePath);
+        wholeAsAre = wholeAsAre
+            && (changes.putBack
+                    ? tags::infoChunkIs(filePath, *changes.infoChunk, changes.infoBefore)
+                    : left.ok && left.bytes.isEmpty());
+    }
     // W-UNCHANGED, w02: a put-back is not unchanged while an ID3v2 tag the file did not have is
     // there.
     const bool mp3OrWav
@@ -1587,15 +1628,42 @@ WriteResult writeTags(
     // UN-WHOLE-TAG: on the copy, before it is synced and swapped, the APEv2 tag or the INFO chunk
     // becomes exactly the kept bytes. Where that cannot be done the copy goes and the original is
     // as it was.
-    if (changes.putBack) {
+    const bool wholeAsked = (changes.apeTag && read.tags.format == QLatin1String("mp3"))
+        || (changes.infoChunk && read.tags.format == QLatin1String("wav"));
+    if (changes.putBack || wholeAsked) {
         QString problem;
-        if (changes.apeTag && read.tags.format == QLatin1String("mp3"))
-            problem = tags::putApeTag(copyPath, *changes.apeTag);
+        if (changes.apeTag && read.tags.format == QLatin1String("mp3")) {
+            if (!apeNotKept.isEmpty())
+                problem = QStringLiteral("the APEv2 tag could not be kept: ") + apeNotKept;
+            else if (apeUnreadable)
+                problem = QStringLiteral("the items of the APEv2 tag could not be read");
+            else
+                problem = tags::putApeTag(copyPath, apeWanted);
+        }
         if (problem.isEmpty() && changes.infoChunk && read.tags.format == QLatin1String("wav"))
             problem = tags::putInfoChunk(copyPath, *changes.infoChunk, changes.infoBefore);
+        // W-WHOLE-OUT: outside a put-back, the tag is out only when the copy holds none, as Undo's
+        // keep sees it (an INFO chunk that runs past the end is still one).
+        if (problem.isEmpty() && !changes.putBack) {
+            const tags::KeptWhole left = read.tags.format == QLatin1String("mp3")
+                ? tags::keepApeTag(copyPath)
+                : tags::keepInfoChunk(copyPath);
+            const bool apeOut = read.tags.format == QLatin1String("mp3");
+            const QByteArray wanted = apeOut ? apeWanted : QByteArray();
+            if (!left.ok)
+                problem = left.problem;
+            else if (left.bytes != wanted)
+                problem = QStringLiteral("one is still in the copy");
+            else if (apeOut && !wanted.isEmpty() && tags::apeTagStandsBehindTheLast(copyPath))
+                problem = QStringLiteral("a second APEv2 tag is still in the copy");
+        }
+        // W-WHOLE-OUT: outside a put-back, the words say the tag could not be taken out.
+        if (!problem.isEmpty() && !changes.putBack)
+            problem
+                = QStringLiteral("the APEv2 tag or INFO chunk could not be taken out: ") + problem;
         // w02: the file had no ID3v2 tag, so the one the change made goes, after the kept tag is
         // back and the RIFF size is set.
-        if (problem.isEmpty() && changes.noId3v2 && mp3OrWav)
+        if (problem.isEmpty() && changes.putBack && changes.noId3v2 && mp3OrWav)
             problem = tags::takeOutId3v2(copyPath);
         if (!problem.isEmpty()) {
             dropCopy();

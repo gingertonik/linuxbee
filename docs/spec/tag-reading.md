@@ -64,6 +64,39 @@ is recognised by its content when TagLib can do so.
 `Vorbis`, `MP4`, `RIFF Info`. Ogg Vorbis, Opus and FLAC comments are all
 `Vorbis`.
 
+### R-HIDDEN
+
+`hiddenWholeTag(path)` (REMOVE-WHOLE round 2; the owner's ruling,
+option 2, 12-03): for an MP3 with an APEv2 tag, or a WAV with a RIFF
+INFO chunk, that tag is read alone, as `readTags` reads a file, and set
+against the file as `readTags` reads it. A key is hidden when it has
+values in the tag alone and the file shows other values for it, or
+none. The result names the tag (`kind`: `APEv2 tag` or `RIFF INFO
+chunk`) and the hidden keys: the fields in catalogue order (R-CATALOGUE),
+then the other keys in code-point order. There is no result when the
+file has no such tag, when nothing in it is hidden (an MP3 read from its
+APEv2 tag alone; a tag whose values are what the file shows; a tag with
+no item), or when the file cannot be read. Nothing is written.
+
+**Round 3: what cannot be read is counted.** The result also gives
+`unread`: the items of the tag the reader takes neither as text nor as a
+picture. For an APEv2 tag, every item but a text item whose key is 2 to
+255 characters of printable ASCII and a picture item (R-PICTURES): a
+binary item, a link (an external locator), a key outside ASCII. For a
+WAV, every item of every INFO chunk but the first, and the items of the
+first whose ID the tag library does not read or whose value is not
+UTF-8 (a Latin-1 value from an old Windows tool). A tag with such items
+has a result even when no key is hidden. An APEv2 tag that Undo's keep
+cannot place counts no item as unread (round 4): its items may all be
+read, and Remove all refuses such a file (tag-writing.md, W-WHOLE-OUT).
+
+`hiddenWholeTagWords(hidden)` says what is hidden, in this order: at
+most the first eight keys, joined with `, `; with more, `, and N more`;
+then, where `unread` is not 0, `; ` (none when no key was named) and
+`1 item linuxBee cannot read` or `N items linuxBee cannot read`. Keys
+are compared as the reader names them (an APEv2 item `Rip Date` beside a
+`TXXX` frame `RIP DATE` of the same value is not hidden).
+
 ### R-AUDIO
 
 `durationMs`, `bitrateKbps`, `sampleRateHz` and `channels` are what TagLib

@@ -30,6 +30,13 @@ public:
         Q_UNUSED(tracks);
         return QString();
     }
+    // TT-REMOVE, REMOVE-WHOLE round 2: the same, told which files would change (in order). The
+    // default answer is warning(tracks).
+    virtual QString warning(int tracks, const QList<EditTarget> &targets) const
+    {
+        Q_UNUSED(targets);
+        return warning(tracks);
+    }
 
 signals:
     void optionsChanged(); // whenever an option changed, by the user or by load()

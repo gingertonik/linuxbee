@@ -128,8 +128,13 @@ is changed whole or not at all.
   WAV with an INFO chunk are kept by name too (UN-RAW). A key the reader shows
   only from the APEv2 tag or the INFO chunk keeps "no entries" in the ID3v2 tag,
   so the put-back does not write it there.
+- **REMOVE-WHOLE.** Remove Tags (All tags) takes these out (tag-writing.md,
+  W-WHOLE-OUT), and its Undo is the put-back above. Before it, Remove all left
+  them: the file kept showing their fields, and on a WAV whose only tag was its
+  INFO chunk the save was `Ok` and changed nothing.
 - Known and left: an APEv2 tag at the start of an MP3, a Lyrics3 block between
-  the APEv2 and ID3v1 tags (the tag is then not found, and is kept as none).
+  the APEv2 and ID3v1 tags (the tag is then not found, and is kept as none;
+  Remove all leaves it, and its fields still show).
   A second INFO chunk is refused at the first write (round 2).
   The ID3v1 tag is not kept: it is a copy of the ID3v2 tag that every save writes
   (W-ID3V1), the put-back too.

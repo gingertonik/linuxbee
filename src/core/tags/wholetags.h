@@ -2,6 +2,8 @@
 #include <QByteArray>
 #include <QString>
 
+#include <optional>
+
 // UN-WHOLE-TAG: an MP3's APEv2 tag and a WAV's RIFF INFO chunk, kept and given back by their
 // bytes, outside the tag library. Qt types only.
 // Contract: docs/spec/tag-undo.md (UN-WHOLE-TAG).
@@ -38,6 +40,22 @@ bool infoChunkIs(const QString &path, const QByteArray &kept, const QByteArray &
 // the words for the refusal, and the file may be half-written, so it is for a copy only.
 QString putApeTag(const QString &copy, const QByteArray &kept);
 QString putInfoChunk(const QString &copy, const QByteArray &kept, const QByteArray &before);
+
+// W-WHOLE-OUT round 3: the pictures stay. An APEv2 tag, given whole (with its header and footer, or
+// empty for none), made again with only its picture items: each binary item whose key begins
+// `Cover Art`, in any case, byte for byte and in order, with a header (version 2000, flags
+// 0xA0000000) and a footer (0x80000000). Empty bytes when it has no such item; nullopt when its
+// items cannot be read.
+std::optional<QByteArray> apePicturesOnly(const QByteArray &tag);
+
+// Whether another APEv2 tag stands right in front of the file's last one (true on any doubt).
+bool apeTagStandsBehindTheLast(const QString &path);
+
+// R-HIDDEN round 3: the items of the file's APEv2 tag, or of its INFO chunks, that the reader takes
+// neither as text nor as a picture (tag-reading.md). 0 for a file with none; a part of the tag that
+// cannot be read at all counts as one item.
+int apeItemsUnread(const QString &path);
+int infoItemsUnread(const QString &path);
 
 // w02, a file that had no ID3v2 tag has none after Undo: whether the file may hold an ID3v2 tag
 // (an MP3's at its start, a WAV's ID3 chunk); true on any doubt. And the copy's ID3v2 tag taken
