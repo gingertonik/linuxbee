@@ -86,10 +86,24 @@ is not running, and begins to move samples.
 
 ## AE-POSITION
 
-The position is the place playback started from, plus the samples handed
-to the sink since. `positionChanged(ms)` is emitted as it advances: not
-more often than once per 100 ms of music, always rising between seeks, and
-once more with the final position just before `ended()`.
+The position is the place playback started from, plus the samples the
+sink has played since: those handed to it, less those it still holds
+(AE-QUEUED). (G-1b, design-13 §8: on the owner's machine Qt's device
+buffer is 250 ms, so a position of what was handed ran a quarter of a second
+ahead of what is heard.) `positionChanged(ms)` is emitted as it
+advances, also while nothing is handed (the sink playing out what it
+holds, as at the end of a file): not more often than once per 100 ms of
+music, only once something was handed since the start or the last seek,
+always rising between seeks, and once more with the final position just
+before `ended()`.
+
+## AE-QUEUED
+
+A sink says how much of what it was written it still holds unplayed
+(`queuedBytes()`, whole frames). A sink that does not say holds nothing,
+and positions are then what was handed, as before G-1b. Stopping the
+sink (AE-SEEK, AE-STOP) drops what it held, so positions after a seek
+start from the target.
 
 ## AE-END
 
