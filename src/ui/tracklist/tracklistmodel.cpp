@@ -567,6 +567,11 @@ void TrackListModel::setFilter(const SearchQuery &query)
     d->refilter(); // the kept order stays: a keystroke sorts nothing
     endResetModel();
     emit summaryChanged();
+    // G3-LOCK: the quiet window runs from the end of the key's work as well as from its start.
+    // Only the bound (mustFree) frees sooner.
+    d->lastKey.restart();
+    if (!d->waiting.isEmpty() && !d->mustFree())
+        d->freeTimer->start(Private::kQuietMs);
 }
 
 bool TrackListModel::searchIgnoresAccents() const
