@@ -322,6 +322,12 @@ freeing the kept values inside it):
   key (`setFilter`): a turn that frees an entry (about 23 ms for a list
   of 17,000 tracks) never carries a key; the freeing waits for a pause
   in the typing.
+- **The hold is bounded** (round 4; the review of round 3: with keys
+  coming steadily, 263 entries waited after two minutes). When more than
+  4 entries wait, or freeing has been held back for 2 s, one entry is
+  freed on the next turn, inside the quiet window too: during sustained
+  typing a turn of about 23 ms now and then (the orchestrator's ruling
+  of 12-06).
 - **A list that comes back with every value made**, the way and for the
   fields now in force, is not queued for "Prepared ahead" again (round
   3): nothing of it is looked at after the call.
@@ -340,6 +346,13 @@ measured at 17,000 rows) against 82 ms saved on the first key after a
 switch back; a switch back, settled, equals `main`'s. And the entries
 let go are freed in the turns after a write, up to about 23 ms each,
 while no key is being typed.
+
+Known (round 4; the orchestrator's rulings of 12-06 on the review of
+round 3, at 17,000 rows, the default panel, on the branch without
+AV-FILL): the first key after the window's own write is 68 ms against
+60 on `d0a271b`, though the write and that key together are 80 against
+166; no entry is freed on it. The `:` of `title:` is 9.5 ms over
+`d0a271b`, 37.5 ms on the merge with AV-FILL.
 `keysPrepared()` counts the tracks whose sort keys have been prepared
 since the model was made (none in the given order).
 
