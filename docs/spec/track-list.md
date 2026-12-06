@@ -300,6 +300,24 @@ is made again, in the pieces of "Prepared ahead". A list that changed
 on show (a track replaced, added or removed) is no longer the list
 given, and nothing made for it is kept.
 
+Round 2 (the review of G3-2: memory 713 MB against `main`'s 456 with five
+sections searched, and the window's own write 140 ms against 103,
+freeing the kept values inside it):
+- **What is kept** is what "Prepared ahead" makes, each track's joined
+  value with the way and the fields it was made for, and not the folds
+  of single fields. A term naming a field (`title:`) after a switch back
+  folds that field when asked, as on a first visit.
+- **Only the very list kept** takes its values back. Another list of the
+  same size (a section read again after an edit is one) takes none.
+- **Values let go are freed later.** When a list is let go
+  (`letGoUnheld()`), its kept values are set aside and freed one list a
+  turn of the event loop, not inside the call: a write lets every kept
+  section go, and its own time is not to grow by the freeing.
+  `searchListsWaitingToGo()` is how many lists wait.
+- **A list changed on show** keeping nothing is defence in depth: the
+  shell's live delta gives the model a list of its own (SH-KEEP), so no
+  path of the window gives a changed list back with the same data.
+
 Known: the first visit to a list is as before: a key pressed before
 "Prepared ahead" has finished folds what is not made yet (about 98 ms
 at 17,000 rows, at once after the switch).

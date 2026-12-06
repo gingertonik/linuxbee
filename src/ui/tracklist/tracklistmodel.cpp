@@ -99,6 +99,11 @@ void TrackListModel::letGoUnheld()
     d->kept.removeIf([](const Private::Kept &k) { return k.list.isDetached(); });
 }
 
+int TrackListModel::searchListsWaitingToGo() const
+{
+    return 0; // STUB (G3-2 round 2)
+}
+
 bool TrackListModel::searchPrepared() const
 {
     return d->allPrepared();
