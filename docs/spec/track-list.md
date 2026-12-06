@@ -322,6 +322,11 @@ freeing the kept values inside it):
   key (`setFilter`): a turn that frees an entry (about 23 ms for a list
   of 17,000 tracks) never carries a key; the freeing waits for a pause
   in the typing.
+- **The window runs from the end of a key's work** as well as from its
+  start (the lock package; the review of round 4: the first key after a
+  switch to a section read again took 322 ms against `main`'s 258 during
+  sustained typing, its own work outlasting the window, so ordinary
+  frees landed in it). Only the bound below frees sooner.
 - **The hold is bounded** (round 4; the review of round 3: with keys
   coming steadily, 263 entries waited after two minutes). When more than
   4 entries wait, or freeing has been held back for 2 s, one entry is
@@ -353,6 +358,19 @@ AV-FILL): the first key after the window's own write is 68 ms against
 60 on `d0a271b`, though the write and that key together are 80 against
 166; no entry is freed on it. The `:` of `title:` is 9.5 ms over
 `d0a271b`, 37.5 ms on the merge with AV-FILL.
+
+Known (the lock package; the orchestrator's rulings of 12-06 on the
+review of round 4, at 17,000 rows, on the merge with AV-FILL):
+- **One call can overshoot the bound for a moment.** A write that lets
+  every unheld kept list go (up to 16) sets them all aside in the one
+  call; more than 4 then wait until they are freed, one a turn (the
+  review's harness: 9 at most; with five sections, 4). Freeing them
+  inside the call would put the cost round 3 took out of the write back
+  into it.
+- **The key after the window's own write** is 36.9 ms against 32.6 on
+  `main` (+4.3), under 50. **The `:` of `title:`** is 36.0 against 27.0.
+- **Memory** is 25 to 35 MB over `main` with five sections searched, and
+  flat while typing.
 `keysPrepared()` counts the tracks whose sort keys have been prepared
 since the model was made (none in the given order).
 
