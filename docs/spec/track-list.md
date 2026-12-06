@@ -331,17 +331,23 @@ freeing the kept values inside it):
   diagnostic: a whole entry of 17,000 tracks took 28 to 39 ms to free in
   one turn, and under steady typing the bound below put that turn on
   ordinary keys, three of which went over 50 ms). A turn that frees frees
-  at most 2,000 tracks of the first waiting entry, with their keys and
-  search values; the entry waits until nothing of it is left.
+  at most 500 tracks of the first waiting entry, with their keys and
+  search values; the entry waits until nothing of it is left. (Round 2,
+  the review of round 1: slices of 2,000 gave an ordinary key of 54.7 ms,
+  the count bound below freeing one in each of its 4 turns. So a key's 4
+  turns together free at most 2,000 tracks.)
   `tracksWaitingToGo()` is how many tracks the waiting entries still
   hold. A list somebody else still holds is let go whole: that frees
   none of it and copies none of it.
 - **The hold is bounded** (round 4; the review of round 3: with keys
   coming steadily, 263 entries waited after two minutes). When more than
   4 entries wait, or freeing has been held back for 2 s, one entry is
-  freed on the next turn, inside the quiet window too: during sustained
-  typing a turn of about 23 ms now and then (the orchestrator's ruling
-  of 12-06).
+  freed from the next turn on, a slice a turn, inside the quiet window
+  too (the orchestrator's ruling of 12-06). The hold ends only when that
+  whole entry has gone, not at each slice (round 2: ended at each slice,
+  the hold freed one slice per 2 s, and 4 entries, 68,000 tracks, waited
+  as long as typing lasted). So the waiting entries drain while keys
+  keep coming: about one entry each 2 s.
 - **A list that comes back with every value made**, the way and for the
   fields now in force, is not queued for "Prepared ahead" again (round
   3): nothing of it is looked at after the call.
