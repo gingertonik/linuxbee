@@ -211,6 +211,23 @@ step, not one by one. `fills()` is the number of times `setTracks` has
 built the rows. (Measured in review, not locked: about 4,900 tracks in
 1,300 albums fill in about a quarter of a second.)
 
+**A narrowing** (AV-FILL; the probe of a key in the default panel at
+17,000 tracks: the view built every album again on each key that took
+tracks away, about 44 ms of the key's 55). The list the tree was last
+built from in full is kept with its rows. A call of `setTracks` whose
+tracks are a narrowing of it builds nothing: each of the tracks is one of
+that list, in its order, with the same id, path, tags, format and length;
+each album of the tracks lies within one album of that list; and no two
+lie within the same one. Its rows are taken out of the tree and those
+shown are put back, with each heading's text made for the album as it is
+now (its tracks, its length) and a disc row only where `discStarts` puts
+one. Anything else is a fill as above, from the list in full. Either way
+the tree after the call reads, row for row, as one filled afresh with the
+same tracks, and the selection is kept as before. A narrowing adds 0 to
+`albumsBuilt()`, and so does widening again to any part of the list built
+in full, the whole of it included. (Two runs of one album that a narrowing
+puts side by side are one album in a fresh fill: that is a fill.)
+
 ## AV-SELECT
 
 Several rows can be selected. `selectedTrackIds()` is, in the order
@@ -283,6 +300,12 @@ the library, which reaches this object as several signals, costs one
 fill, and so does a run of changes made in one turn. A change of mode
 fills (or empties) at once. In mode `tracks` the view is emptied once
 and nothing makes it stale.
+
+The node is sorted once (AV-FILL). The node's tracks are put in the
+order of the view when the node's list is another one than at the last
+fill, and each fill takes, in that order, the tracks the list holds:
+AV-ORDER is total, so that is what sorting them alone gives. A key that
+narrows the list sorts nothing.
 
 The same tracks fill nothing. When a stale view is to be filled and the
 list holds the same track ids as when the view was
