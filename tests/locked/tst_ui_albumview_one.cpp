@@ -529,7 +529,9 @@ void AlbumViewOneTest::theViewBuildsWhatDiffers()
     QCOMPARE(treeOf(v)->topLevelItemCount(), 0);
     QCOMPARE(more(), 0);
     v.setTracks(moved);
-    QCOMPARE(more(), int(v.groups().size()));
+    // Relocked in AV-FILL: all again is a widening to the list built in full (AV-VIEW, "A
+    // narrowing"), and builds no album; it was every album.
+    QCOMPARE(more(), 0);
     QCOMPARE(asAfresh(v, moved), QString());
 }
 

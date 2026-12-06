@@ -105,6 +105,10 @@ private:
 // that the same picture is not set twice.
 constexpr int PictureRole = Qt::UserRole + 1;
 
+// AV-VIEW, A narrowing: the id of the first track of the album a heading shows now, so that a
+// heading whose album begins with another track does not keep the picture of the first one.
+constexpr int FirstRole = Qt::UserRole + 2;
+
 // AV-COVER, The cover's space: with a cache, the first column of every
 // heading (a top-level row) has a decoration as wide and as high as a cover,
 // whether or not it has a picture, so Qt lays the text out after that space
@@ -147,6 +151,19 @@ struct AlbumTracksView::Private {
     QList<qint64> announced; // selectedTrackIds() as the listeners last heard it
     int built = 0; // AV-VIEW: the headings built
     int fills = 0; // AV-VIEW: the calls of setTracks, each of which built the rows
+    // AV-VIEW, A narrowing: the list the tree was last built from in full, with its rows. A
+    // narrowing takes the rows out of the tree and puts back those shown; the rows and headings
+    // of the list in full stay alive here, in the tree or out of it, until they are put back.
+    bool haveWhole = false;
+    bool parked = false; // the tree holds a narrowing, not the list in full
+    QList<LibraryTrack> whole;
+    QList<AlbumGroup> wholeGroups;
+    QList<qsizetype> wholeAt; // where each group's first track stands in `whole`
+    QList<int> wholeAlbumOf; // the group of each track of `whole`
+    QList<QTreeWidgetItem *> wholeRows; // the row of each track of `whole`
+    QList<QTreeWidgetItem *> wholeHeadings; // one per group of `whole`
+    QList<QList<QTreeWidgetItem *>> wholeKids; // each heading's rows as built: discs and tracks
+    QList<QTreeWidgetItem *> extraDiscs; // disc rows made by a narrowing, not part of `wholeKids`
     // True while the view itself moves the selection, so that the tree's
     // signal is not read back as the user's choice.
     bool quiet = false;
@@ -261,8 +278,7 @@ struct AlbumTracksView::Private {
     void dropCovers()
     {
         space->setCache(nullptr);
-        for (int g = 0; g < tree->topLevelItemCount(); ++g) {
-            QTreeWidgetItem *heading = tree->topLevelItem(g);
+        for (QTreeWidgetItem *heading : headingItems()) {
             heading->setIcon(0, QIcon());
             heading->setData(0, PictureRole, QVariant());
         }
@@ -332,6 +348,34 @@ struct AlbumTracksView::Private {
         }
     }
 
+    // Where each album's first track stands in a list of groups.
+    static QList<qsizetype> startsOf(const QList<AlbumGroup> &list)
+    {
+        QList<qsizetype> at;
+        at.reserve(list.size());
+        qsizetype first = 0;
+        for (const AlbumGroup &group : list) {
+            at.append(first);
+            first += group.trackIds.size();
+        }
+        return at;
+    }
+
+    static QString headingText(const AlbumGroup &group)
+    {
+        return albumHeading(group) + QLatin1Char('\n') + albumDetail(group);
+    }
+
+    // A disc row, before the track that begins the disc.
+    static QTreeWidgetItem *discRow(const LibraryTrack &track)
+    {
+        auto *disc = new QTreeWidgetItem;
+        disc->setText(
+            0, AlbumTracksView::tr("Disc %1").arg(firstValue(track, QStringLiteral("Disc#"))));
+        disc->setFlags(Qt::ItemIsEnabled); // it cannot be selected
+        return disc;
+    }
+
     // The rows of one album: its heading with the disc and track rows under
     // it, not yet in the tree. The disc and heading rows are added to `spanned`.
     QTreeWidgetItem *albumRows(const AlbumGroup &group, const QList<LibraryTrack> &tracks,
@@ -339,7 +383,8 @@ struct AlbumTracksView::Private {
     {
         auto *heading = new QTreeWidgetItem;
         ++built;
-        heading->setText(0, albumHeading(group) + QLatin1Char('\n') + albumDetail(group));
+        heading->setText(0, headingText(group));
+        heading->setData(0, FirstRole, group.trackIds.value(0));
         heading->setFont(0, headingFont);
         if (const int height = headingHeight(headingFont))
             heading->setSizeHint(0, QSize(0, height));
@@ -351,10 +396,7 @@ struct AlbumTracksView::Private {
         for (int i = 0; i < group.trackIds.size(); ++i) {
             const LibraryTrack &track = tracks.at(first + i);
             if (nextDisc < group.discStarts.size() && group.discStarts.at(nextDisc) == i) {
-                auto *disc = new QTreeWidgetItem;
-                disc->setText(0,
-                    AlbumTracksView::tr("Disc %1").arg(firstValue(track, QStringLiteral("Disc#"))));
-                disc->setFlags(Qt::ItemIsEnabled); // it cannot be selected
+                QTreeWidgetItem *disc = discRow(track);
                 children.append(disc);
                 spanned->append(disc);
                 ++nextDisc;
@@ -367,10 +409,200 @@ struct AlbumTracksView::Private {
         return heading;
     }
 
+    // A heading shown for an album as it is now: its text, and no picture left over from another
+    // first track (the cache gives the right one at the next ask).
+    static void remakeHeading(QTreeWidgetItem *heading, const AlbumGroup &group)
+    {
+        heading->setText(0, headingText(group));
+        const qint64 first = group.trackIds.value(0);
+        if (heading->data(0, FirstRole).toLongLong() != first) {
+            heading->setIcon(0, QIcon());
+            heading->setData(0, PictureRole, QVariant());
+            heading->setData(0, FirstRole, first);
+        }
+    }
+
+    // Every heading there is, in the tree or out of it.
+    QList<QTreeWidgetItem *> headingItems() const
+    {
+        if (haveWhole)
+            return wholeHeadings;
+        QList<QTreeWidgetItem *> headings;
+        for (int g = 0; g < tree->topLevelItemCount(); ++g)
+            headings.append(tree->topLevelItem(g));
+        return headings;
+    }
+
+    // AV-VIEW, A narrowing: the tree has just been filled in full: its rows are noted.
+    void noteWhole(const QList<LibraryTrack> &tracks)
+    {
+        haveWhole = false;
+        parked = false;
+        extraDiscs.clear();
+        whole = tracks;
+        wholeGroups = groups;
+        wholeAt = firstAt;
+        wholeAlbumOf.clear();
+        wholeRows.clear();
+        wholeHeadings.clear();
+        wholeKids.clear();
+        wholeAlbumOf.reserve(tracks.size());
+        wholeRows.reserve(tracks.size());
+        if (tree->topLevelItemCount() != groups.size())
+            return;
+        for (int g = 0; g < groups.size(); ++g) {
+            QTreeWidgetItem *heading = tree->topLevelItem(g);
+            QList<QTreeWidgetItem *> kids;
+            kids.reserve(heading->childCount());
+            for (int c = 0; c < heading->childCount(); ++c) {
+                QTreeWidgetItem *child = heading->child(c);
+                kids.append(child);
+                if (child->flags() & Qt::ItemIsSelectable) {
+                    wholeRows.append(child);
+                    wholeAlbumOf.append(g);
+                }
+            }
+            wholeHeadings.append(heading);
+            wholeKids.append(kids);
+        }
+        if (wholeRows.size() != tracks.size())
+            return; // not as built: no narrowing is tried
+        haveWhole = true;
+    }
+
+    // Puts every row back: the tree holds the list in full as it was built. With `decorate`, the
+    // spans and the expanded headings are made again too (they do not outlive a row out of the
+    // tree); the destructor does not need them.
+    void putBack(bool decorate)
+    {
+        if (!parked)
+            return;
+        tree->invisibleRootItem()->takeChildren();
+        qDeleteAll(extraDiscs);
+        extraDiscs.clear();
+        for (qsizetype g = 0; g < wholeHeadings.size(); ++g) {
+            QTreeWidgetItem *heading = wholeHeadings.at(g);
+            heading->takeChildren();
+            heading->addChildren(wholeKids.at(g));
+            remakeHeading(heading, wholeGroups.at(g));
+        }
+        tree->insertTopLevelItems(0, wholeHeadings);
+        if (decorate) {
+            for (qsizetype g = 0; g < wholeHeadings.size(); ++g) {
+                wholeHeadings.at(g)->setFirstColumnSpanned(true);
+                for (QTreeWidgetItem *kid : std::as_const(wholeKids.at(g))) {
+                    if (!(kid->flags() & Qt::ItemIsSelectable))
+                        kid->setFirstColumnSpanned(true);
+                }
+            }
+            tree->expandAll();
+        }
+        groups = wholeGroups;
+        shown = whole;
+        firstAt = wholeAt;
+        trackRows.clear();
+        for (qsizetype i = 0; i < whole.size(); ++i)
+            trackRows.insert(whole.at(i).id, wholeRows.at(i));
+        parked = false;
+    }
+
+    // AV-VIEW, A narrowing: when these tracks are a narrowing of the list built in full, the rows
+    // are taken out of the tree and those shown are put back, and nothing is built. All three
+    // conditions are checked before the tree is touched; false: nothing was done.
+    bool narrow(const QList<LibraryTrack> &tracks)
+    {
+        if (!haveWhole)
+            return false;
+        // Each track is one of the list in full, in its order, as it was.
+        QList<qsizetype> at;
+        at.reserve(tracks.size());
+        qsizetype j = 0;
+        for (const LibraryTrack &track : tracks) {
+            while (j < whole.size() && whole.at(j).id != track.id)
+                ++j;
+            if (j == whole.size() || !sameRows(whole.at(j), track))
+                return false;
+            at.append(j++);
+        }
+        // Each album lies within one album of the list in full, and no two within the same one.
+        const QList<AlbumGroup> next = albumGroups(tracks);
+        QList<int> albumOf;
+        albumOf.reserve(next.size());
+        qsizetype k = 0;
+        for (const AlbumGroup &group : next) {
+            const int album = k < at.size() ? wholeAlbumOf.at(at.at(k)) : -1;
+            if (album < 0 || (!albumOf.isEmpty() && albumOf.constLast() == album))
+                return false;
+            for (qsizetype i = 0; i < group.trackIds.size(); ++i) {
+                if (k + i >= at.size() || wholeAlbumOf.at(at.at(k + i)) != album)
+                    return false;
+            }
+            albumOf.append(album);
+            k += group.trackIds.size();
+        }
+        if (k != tracks.size())
+            return false;
+
+        // Every row out of the tree; the headings and rows stay alive in `whole*`.
+        tree->invisibleRootItem()->takeChildren();
+        qDeleteAll(extraDiscs);
+        extraDiscs.clear();
+        trackRows.clear();
+        QList<QTreeWidgetItem *> spanned;
+        QList<QTreeWidgetItem *> headings;
+        headings.reserve(next.size());
+        k = 0;
+        for (qsizetype g = 0; g < next.size(); ++g) {
+            const AlbumGroup &group = next.at(g);
+            QTreeWidgetItem *heading = wholeHeadings.at(albumOf.at(g));
+            heading->takeChildren();
+            remakeHeading(heading, group);
+            QList<QTreeWidgetItem *> kids;
+            kids.reserve(group.trackIds.size() + group.discStarts.size());
+            int nextDisc = 0;
+            for (int i = 0; i < group.trackIds.size(); ++i) {
+                if (nextDisc < group.discStarts.size() && group.discStarts.at(nextDisc) == i) {
+                    QTreeWidgetItem *disc = discRow(tracks.at(k + i));
+                    extraDiscs.append(disc);
+                    kids.append(disc);
+                    spanned.append(disc);
+                    ++nextDisc;
+                }
+                QTreeWidgetItem *row = wholeRows.at(at.at(k + i));
+                trackRows.insert(tracks.at(k + i).id, row);
+                kids.append(row);
+            }
+            heading->addChildren(kids);
+            spanned.append(heading);
+            headings.append(heading);
+            k += group.trackIds.size();
+        }
+        tree->insertTopLevelItems(0, headings);
+        for (QTreeWidgetItem *item : std::as_const(spanned))
+            item->setFirstColumnSpanned(true);
+        tree->expandAll();
+        groups = next;
+        shown = tracks;
+        firstAt = startsOf(next);
+        parked = true;
+        return true;
+    }
+
+    // AV-VIEW: the tree, from the groups of these tracks: a narrowing of the list built in full
+    // builds nothing; anything else is a fill from the list in full.
+    void fill(const QList<LibraryTrack> &tracks)
+    {
+        if (narrow(tracks))
+            return;
+        putBack(true);
+        fillFull(tracks);
+        noteWhole(tracks);
+    }
+
     // AV-VIEW: the tree, from the groups of these tracks. The albums at the
     // head and at the tail that are as they were keep their rows; the albums
     // between are taken out and built again.
-    void fill(const QList<LibraryTrack> &tracks)
+    void fillFull(const QList<LibraryTrack> &tracks)
     {
         const QList<AlbumGroup> oldGroups = groups;
         const QList<LibraryTrack> oldTracks = shown;
@@ -378,18 +610,8 @@ struct AlbumTracksView::Private {
         shown = tracks;
 
         // Where each album's first track stands in the old and the new list.
-        const auto starts = [](const QList<AlbumGroup> &list) {
-            QList<qsizetype> at;
-            at.reserve(list.size());
-            qsizetype first = 0;
-            for (const AlbumGroup &group : list) {
-                at.append(first);
-                first += group.trackIds.size();
-            }
-            return at;
-        };
-        const QList<qsizetype> oldAt = starts(oldGroups);
-        const QList<qsizetype> newAt = starts(groups);
+        const QList<qsizetype> oldAt = startsOf(oldGroups);
+        const QList<qsizetype> newAt = startsOf(groups);
         firstAt = newAt;
         const auto same = [&](qsizetype o, qsizetype n) {
             if (oldGroups.at(o) != groups.at(n))
@@ -545,6 +767,8 @@ AlbumTracksView::~AlbumTracksView()
 {
     // The tree is destroyed after this body: it must not reach `d` any more.
     QObject::disconnect(d->tree, nullptr, this, nullptr);
+    // AV-VIEW, A narrowing: the rows that are out of the tree go back, so that it destroys them.
+    d->putBack(false);
     delete d;
 }
 
@@ -587,8 +811,8 @@ void AlbumTracksView::setCoverCache(CoverCache *cache)
     QFont headingFont = d->tree->font();
     headingFont.setBold(true);
     const int height = d->headingHeight(headingFont);
-    for (int g = 0; g < d->tree->topLevelItemCount(); ++g)
-        d->tree->topLevelItem(g)->setSizeHint(0, QSize(0, height));
+    for (QTreeWidgetItem *heading : d->headingItems())
+        heading->setSizeHint(0, QSize(0, height));
     // AV-COVER: a file the cache has now kept: the headings are looked at again.
     connect(cache, &CoverCache::loaded, this, [this]() { d->askSoon(); });
     d->askSoon();
