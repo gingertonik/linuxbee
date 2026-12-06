@@ -51,6 +51,25 @@ bool sameTracks(const QList<qint64> &now, const QList<qint64> &before)
     return QSet<qint64>(now.begin(), now.end()) == QSet<qint64>(before.begin(), before.end());
 }
 
+// AV-FILL: the same list of tracks, as far as the view reads them. Lists that share their data
+// are the same at once; others are compared track by track.
+bool sameNode(const QList<LibraryTrack> &a, const QList<LibraryTrack> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    if (a.constData() == b.constData())
+        return true;
+    for (qsizetype i = 0; i < a.size(); ++i) {
+        const LibraryTrack &x = a.at(i);
+        const LibraryTrack &y = b.at(i);
+        if (x.id != y.id || x.path != y.path || x.modified != y.modified
+            || x.tags.fields != y.tags.fields || x.tags.format != y.tags.format
+            || x.tags.audio.durationMs != y.tags.audio.durationMs)
+            return false;
+    }
+    return true;
+}
+
 }
 
 struct AlbumViewing::Private {
@@ -75,6 +94,10 @@ struct AlbumViewing::Private {
     // filled and differs in neither is left as it is.
     QList<qint64> filledIds;
     bool nodeChanged = false;
+    // AV-FILL: the node's list at the last sort, and that list in the order of the view. The node
+    // is sorted once: again only when the node's list is another one.
+    QList<LibraryTrack> sortedFrom;
+    QList<LibraryTrack> sortedNode;
     // True while the selection is carried from one side to the other, so that
     // the signal of the side that was written to is not read back as a choice.
     bool syncing = false;
@@ -133,21 +156,26 @@ void AlbumViewing::Private::refill()
     }
     filledIds = listIds();
     // The rows of the list say which tracks and how many; the shell's kept
-    // tracks say what they are.
+    // tracks say what they are. The node is put in the order of the view only when its list is
+    // another one than at the last fill; AV-ORDER is total, so the tracks the list holds, taken
+    // from that order, are the same as sorting them alone.
     const QList<LibraryTrack> node = shell->nodeTracks();
-    QHash<qint64, qsizetype> at;
-    at.reserve(node.size());
-    for (qsizetype i = 0; i < node.size(); ++i)
-        at.insert(node.at(i).id, i);
-    const TrackListModel *model = shell->model();
-    QList<LibraryTrack> shown;
-    shown.reserve(model->rowCount());
-    for (int row = 0; row < model->rowCount(); ++row) {
-        const auto found = at.constFind(model->trackId(row));
-        if (found != at.cend())
-            shown.append(node.at(found.value()));
+    if (!sameNode(node, sortedFrom)) {
+        sortedNode = order.sorted(node);
+        sortedFrom = node;
     }
-    view->setTracks(order.sorted(shown));
+    const TrackListModel *model = shell->model();
+    QSet<qint64> held;
+    held.reserve(model->rowCount());
+    for (int row = 0; row < model->rowCount(); ++row)
+        held.insert(model->trackId(row));
+    QList<LibraryTrack> shown;
+    shown.reserve(held.size());
+    for (const LibraryTrack &track : std::as_const(sortedNode)) {
+        if (held.contains(track.id))
+            shown.append(track);
+    }
+    view->setTracks(shown);
 }
 
 void AlbumViewing::Private::markStale()
