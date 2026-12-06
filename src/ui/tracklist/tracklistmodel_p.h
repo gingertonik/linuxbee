@@ -85,6 +85,10 @@ struct TrackListModel::Private {
     }
     // Moves a kept entry being let go to `waiting`, and starts `freeTimer`.
     void putAside(Kept &k);
+    // FREE-SLICES: a turn frees at most kSlice tracks of the first waiting entry (with their keys
+    // and search values). Answers true when nothing of the entry is left.
+    static constexpr qsizetype kSlice = 2000;
+    bool freeSlice(Kept &k);
     mutable qint64 keysPrepared = 0;
     // T-REUSE "Search values": the list on show (its data and size; not held here, so that
     // letGoUnheld still sees who holds it) and whether it is still the list as given.
