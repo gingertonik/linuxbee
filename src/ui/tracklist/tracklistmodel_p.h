@@ -4,6 +4,7 @@
 #include "sort/fieldsort.h"
 #include "tracklist/tracklistmodel.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QSet>
 
@@ -46,15 +47,33 @@ struct TrackListModel::Private {
         QList<QList<PreparedValue>> keys; // by slot
         QList<int> order; // slots
         QList<SearchCache> searches; // by slot: what "Prepared ahead" made while it was on show
+        // T-REUSE round 3: whether every live track's search value was made, for the fields and
+        // the way of folding named here, when the values were kept. Such a list that comes back
+        // is not queued for "Prepared ahead" again.
+        bool allMade = false;
+        QStringList madeFields;
+        bool madeHeedingAccents = false;
     };
     static constexpr int kKept = 16;
     QList<Kept> kept; // most recently used first
-    // T-REUSE "Search values", round 2: the kept search values of lists let go, moved here (not
-    // copied) and freed one list for each pass of `freeTimer` (the model's child), on the UI
-    // thread, never inside the call that let them go.
-    QList<QList<SearchCache>> waiting;
+    // T-REUSE "Search values", round 2: the kept entries of lists let go (the tracks, their keys,
+    // the order and the search values), moved here (not copied) and freed one entry for each pass
+    // of `freeTimer` (the model's child), on the UI thread, never inside the call that let them go.
+    QList<Kept> waiting;
     QTimer *freeTimer = nullptr;
-    // Moves the kept search values of a list being let go to `waiting`, and starts `freeTimer`.
+    // T-REUSE round 3: nothing is freed within kQuietMs of a key (`setFilter`), so a turn that
+    // frees an entry never carries a key.
+    static constexpr int kQuietMs = 250;
+    QElapsedTimer lastKey; // restarted by every `setFilter`; not valid before the first key
+    // Milliseconds of the quiet window left, 0 when it is over (or there was no key).
+    int quietLeft() const
+    {
+        if (!lastKey.isValid())
+            return 0;
+        const qint64 spent = lastKey.elapsed();
+        return spent >= kQuietMs ? 0 : int(kQuietMs - spent);
+    }
+    // Moves a kept entry being let go to `waiting`, and starts `freeTimer`.
     void putAside(Kept &k);
     mutable qint64 keysPrepared = 0;
     // T-REUSE "Search values": the list on show (its data and size; not held here, so that

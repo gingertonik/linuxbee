@@ -42,6 +42,12 @@ TrackListModel::TrackListModel(QObject *parent)
     d->freeTimer = new QTimer(this);
     d->freeTimer->setInterval(0);
     connect(d->freeTimer, &QTimer::timeout, this, [this]() {
+        // T-REUSE round 3: inside the quiet window after a key nothing is freed; wait out the rest.
+        if (const int left = d->quietLeft(); left > 0 && !d->waiting.isEmpty()) {
+            d->freeTimer->start(left);
+            return;
+        }
+        d->freeTimer->setInterval(0);
         if (!d->waiting.isEmpty())
             d->waiting.removeFirst();
         if (d->waiting.isEmpty())
@@ -51,11 +57,14 @@ TrackListModel::TrackListModel(QObject *parent)
 
 void TrackListModel::Private::putAside(Kept &k)
 {
-    if (k.searches.isEmpty())
-        return;
-    waiting.append(std::move(k.searches));
-    if (!freeTimer->isActive())
-        freeTimer->start();
+    waiting.append(std::move(k));
+    if (!freeTimer->isActive()) {
+        const int left = quietLeft();
+        if (left > 0)
+            freeTimer->start(left);
+        else
+            freeTimer->start();
+    }
 }
 
 void TrackListModel::Private::enqueue(int slot)
@@ -114,12 +123,14 @@ int TrackListModel::keptLists() const
 
 void TrackListModel::letGoUnheld()
 {
-    // Only a list nobody else holds goes; its values are moved aside and freed on a later turn.
-    for (Private::Kept &k : d->kept) {
-        if (k.list.isDetached())
-            d->putAside(k);
+    // Only a list nobody else holds goes; its kept entry (the tracks, keys, order and values) is
+    // moved aside and freed on a later turn.
+    for (qsizetype i = d->kept.size() - 1; i >= 0; --i) {
+        if (d->kept.at(i).list.isDetached()) {
+            d->putAside(d->kept[i]);
+            d->kept.removeAt(i);
+        }
     }
-    d->kept.removeIf([](const Private::Kept &k) { return k.list.isDetached(); });
 }
 
 int TrackListModel::searchListsWaitingToGo() const
@@ -224,7 +235,12 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
             // again when asked, as on a first visit. One string a track, not one entry a field.
             k.searches.clear();
             k.searches.reserve(d->held.size());
+            k.allMade = true;
+            k.madeFields = d->options.fields;
+            k.madeHeedingAccents = !d->options.ignoreAccents;
             for (const Private::Entry &entry : std::as_const(d->held)) {
+                if (entry.live && !d->madeFor(entry.cache, d->options.fields))
+                    k.allMade = false;
                 SearchCache made;
                 made.accentsHeeded = entry.cache.accentsHeeded;
                 made.joinedMade = entry.cache.joinedMade;
@@ -262,9 +278,13 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
             break;
         }
     }
+    bool allMade = false; // T-REUSE round 3: every value comes back made: nothing is queued
     if (match >= 0) {
         d->kept.move(match, 0);
         const Private::Kept &k = d->kept.first();
+        allMade = k.allMade && k.searches.size() == d->held.size()
+            && k.madeFields == d->options.fields
+            && k.madeHeedingAccents == !d->options.ignoreAccents;
         for (int slot = 0; slot < d->held.size(); ++slot)
             d->held[slot].keys = k.keys.at(slot);
         if (k.searches.size() == d->held.size()) {
@@ -300,6 +320,8 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
     endResetModel();
     emit summaryChanged();
     // After the call's own work: each track's search value is made later, in pieces.
+    if (allMade)
+        return;
     d->todo.reserve(d->held.size());
     for (int slot = 0; slot < d->held.size(); ++slot) {
         if (d->held.at(slot).live)
@@ -523,6 +545,9 @@ void TrackListModel::removeTracks(const QList<qint64> &ids)
 
 void TrackListModel::setFilter(const SearchQuery &query)
 {
+    d->lastKey.restart(); // T-REUSE round 3: nothing is freed for the next kQuietMs
+    if (!d->waiting.isEmpty())
+        d->freeTimer->start(Private::kQuietMs);
     if (query == d->filter)
         return;
     beginResetModel();
