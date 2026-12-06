@@ -49,6 +49,13 @@ struct TrackListModel::Private {
     };
     static constexpr int kKept = 16;
     QList<Kept> kept; // most recently used first
+    // T-REUSE "Search values", round 2: the kept search values of lists let go, moved here (not
+    // copied) and freed one list for each pass of `freeTimer` (the model's child), on the UI
+    // thread, never inside the call that let them go.
+    QList<QList<SearchCache>> waiting;
+    QTimer *freeTimer = nullptr;
+    // Moves the kept search values of a list being let go to `waiting`, and starts `freeTimer`.
+    void putAside(Kept &k);
     mutable qint64 keysPrepared = 0;
     // T-REUSE "Search values": the list on show (its data and size; not held here, so that
     // letGoUnheld still sees who holds it) and whether it is still the list as given.

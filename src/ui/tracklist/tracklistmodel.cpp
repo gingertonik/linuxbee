@@ -38,6 +38,24 @@ TrackListModel::TrackListModel(QObject *parent)
         endResetModel();
         emit summaryChanged();
     });
+    // T-REUSE "Search values", round 2: one list of let-go values is freed for each pass.
+    d->freeTimer = new QTimer(this);
+    d->freeTimer->setInterval(0);
+    connect(d->freeTimer, &QTimer::timeout, this, [this]() {
+        if (!d->waiting.isEmpty())
+            d->waiting.removeFirst();
+        if (d->waiting.isEmpty())
+            d->freeTimer->stop();
+    });
+}
+
+void TrackListModel::Private::putAside(Kept &k)
+{
+    if (k.searches.isEmpty())
+        return;
+    waiting.append(std::move(k.searches));
+    if (!freeTimer->isActive())
+        freeTimer->start();
 }
 
 void TrackListModel::Private::enqueue(int slot)
@@ -96,12 +114,17 @@ int TrackListModel::keptLists() const
 
 void TrackListModel::letGoUnheld()
 {
+    // Only a list nobody else holds goes; its values are moved aside and freed on a later turn.
+    for (Private::Kept &k : d->kept) {
+        if (k.list.isDetached())
+            d->putAside(k);
+    }
     d->kept.removeIf([](const Private::Kept &k) { return k.list.isDetached(); });
 }
 
 int TrackListModel::searchListsWaitingToGo() const
 {
-    return 0; // STUB (G3-2 round 2)
+    return int(d->waiting.size());
 }
 
 bool TrackListModel::searchPrepared() const
@@ -196,10 +219,19 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
             if (k.list.constData() != d->shownData || k.list.size() != d->shownSize
                 || k.keys.size() != d->held.size())
                 continue;
+            // Only what "Prepared ahead" made (the joined value, with the way and the fields it was
+            // made for) is kept, not the per-field folds: a field-qualified term folds its field
+            // again when asked, as on a first visit. One string a track, not one entry a field.
             k.searches.clear();
             k.searches.reserve(d->held.size());
-            for (const Private::Entry &entry : std::as_const(d->held))
-                k.searches.append(entry.cache);
+            for (const Private::Entry &entry : std::as_const(d->held)) {
+                SearchCache made;
+                made.accentsHeeded = entry.cache.accentsHeeded;
+                made.joinedMade = entry.cache.joinedMade;
+                made.joinedFor = entry.cache.joinedFor;
+                made.joined = entry.cache.joined;
+                k.searches.append(std::move(made));
+            }
         }
     }
     d->shownData = nullptr;
@@ -253,8 +285,10 @@ void TrackListModel::setTracks(const QList<LibraryTrack> &tracks)
                 k.keys.append(entry.keys);
             k.order = d->order;
             d->kept.prepend(std::move(k));
-            while (d->kept.size() > Private::kKept)
+            while (d->kept.size() > Private::kKept) {
+                d->putAside(d->kept.last());
                 d->kept.removeLast();
+            }
         }
     }
     if (!tracks.isEmpty()) {
