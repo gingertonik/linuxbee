@@ -28,8 +28,25 @@ public:
     virtual void stop() = 0; // lets go of the file
     virtual void seek(qint64 ms) = 0;
     virtual void setVolume(double linear) = 0; // 0 to 1
+    // AE-NEXT (G-1, gapless): the file to follow the loaded one, its own gain and a token naming
+    // it. A backend that does not join keeps these defaults: it ignores them, never emits
+    // advanced(), and ends each file with ended() as before.
+    virtual void setNext(const QString &path, double gain, quint64 token)
+    {
+        Q_UNUSED(path);
+        Q_UNUSED(gain);
+        Q_UNUSED(token);
+    }
+    virtual void clearNext() { }
+    virtual void setGain(double gain) { Q_UNUSED(gain); } // AE-VOLUME: the loaded file's own factor
+    virtual void setNextGain(double gain)
+    {
+        Q_UNUSED(gain);
+    } // the next file's, with its token kept
 
 signals:
+    // AE-HEARD: the file given by setNext is now the one playing, and being heard.
+    void advanced(quint64 token);
     void positionChanged(qint64 ms);
     void durationChanged(qint64 ms);
     void ended(); // the file played to its end

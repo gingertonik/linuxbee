@@ -54,6 +54,11 @@ public:
     void stop() override;
     void seek(qint64 ms) override;
     void setVolume(double linear) override;
+    // AE-NEXT, AE-VOLUME (G-1): the file to follow, and each file's own gain.
+    void setNext(const QString &path, double gain, quint64 token) override;
+    void clearNext() override;
+    void setGain(double gain) override;
+    void setNextGain(double gain) override;
 
 private:
     struct Private;
