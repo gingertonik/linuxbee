@@ -147,6 +147,14 @@ int TrackListModel::searchListsWaitingToGo() const
     return int(d->waiting.size());
 }
 
+qsizetype TrackListModel::tracksWaitingToGo() const
+{
+    qsizetype held = 0;
+    for (const Private::Kept &k : std::as_const(d->waiting))
+        held += std::max({ k.list.size(), k.keys.size(), k.searches.size() });
+    return held;
+}
+
 bool TrackListModel::searchPrepared() const
 {
     return d->allPrepared();

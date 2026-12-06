@@ -327,6 +327,15 @@ freeing the kept values inside it):
   switch to a section read again took 322 ms against `main`'s 258 during
   sustained typing, its own work outlasting the window, so ordinary
   frees landed in it). Only the bound below frees sooner.
+- **An entry is freed a slice at a time** (FREE-SLICES; the G3-LOCK
+  diagnostic: a whole entry of 17,000 tracks took 28 to 39 ms to free in
+  one turn, and under steady typing the bound below put that turn on
+  ordinary keys, three of which went over 50 ms). A turn that frees frees
+  at most 2,000 tracks of the first waiting entry, with their keys and
+  search values; the entry waits until nothing of it is left.
+  `tracksWaitingToGo()` is how many tracks the waiting entries still
+  hold. A list somebody else still holds is let go whole: that frees
+  none of it and copies none of it.
 - **The hold is bounded** (round 4; the review of round 3: with keys
   coming steadily, 263 entries waited after two minutes). When more than
   4 entries wait, or freeing has been held back for 2 s, one entry is
