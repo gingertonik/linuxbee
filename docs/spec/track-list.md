@@ -309,11 +309,22 @@ freeing the kept values inside it):
   folds that field when asked, as on a first visit.
 - **Only the very list kept** takes its values back. Another list of the
   same size (a section read again after an edit is one) takes none.
-- **Values let go are freed later.** When a list is let go
-  (`letGoUnheld()`), its kept values are set aside and freed one list a
-  turn of the event loop, not inside the call: a write lets every kept
+- **Whole entries let go are freed later** (round 3; the review of round
+  2: the window's own write with five sections kept took 112 ms against
+  `main`'s 103, the kept track lists still freed inside it). When a list
+  is let go (`letGoUnheld()`, and a list past the 16), its whole kept
+  entry (the tracks, their keys, the order and the values, whether it
+  has values or not) is set aside, not copied, and freed one entry a
+  turn of the event loop, never inside the call: a write lets every kept
   section go, and its own time is not to grow by the freeing.
-  `searchListsWaitingToGo()` is how many lists wait.
+  `searchListsWaitingToGo()` is how many entries wait.
+- **No freeing on a key** (round 3). Nothing is freed within 250 ms of a
+  key (`setFilter`): a turn that frees an entry (about 23 ms for a list
+  of 17,000 tracks) never carries a key; the freeing waits for a pause
+  in the typing.
+- **A list that comes back with every value made**, the way and for the
+  fields now in force, is not queued for "Prepared ahead" again (round
+  3): nothing of it is looked at after the call.
 - **A list changed on show** keeping nothing is defence in depth: the
   shell's live delta gives the model a list of its own (SH-KEEP), so no
   path of the window gives a changed list back with the same data.
@@ -321,6 +332,14 @@ freeing the kept values inside it):
 Known: the first visit to a list is as before: a key pressed before
 "Prepared ahead" has finished folds what is not made yet (about 98 ms
 at 17,000 rows, at once after the switch).
+
+Known (round 3; the orchestrator's ruling of 12-05 on the review of
+round 2): keeping the values costs a little on some switches (+4.9 ms on
+the first turn of a switch back, +0.6 to +2.4 ms in the artist browser,
+measured at 17,000 rows) against 82 ms saved on the first key after a
+switch back; a switch back, settled, equals `main`'s. And the entries
+let go are freed in the turns after a write, up to about 23 ms each,
+while no key is being typed.
 `keysPrepared()` counts the tracks whose sort keys have been prepared
 since the model was made (none in the given order).
 

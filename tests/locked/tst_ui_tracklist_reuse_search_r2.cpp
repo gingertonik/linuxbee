@@ -1,6 +1,7 @@
 // LOCKED ACCEPTANCE TEST (G3-2 round 2: a list of the same size that is not the list kept takes none
-// of its search values; the values of lists let go are freed later, not inside the call that lets
-// them go). Written by the planner, not the builder. The builder makes these pass by changing src/,
+// of its search values; the kept entries of lists let go, their tracks, keys, order and values, are
+// freed later, not inside the call that lets them go. Reworded in round 3; no check changed).
+// Written by the planner, not the builder. The builder makes these pass by changing src/,
 // never by editing this file. A test believed to be wrong is reported, with the reason, and left
 // alone.
 //
@@ -85,7 +86,7 @@ void TrackListReuseSearchRound2Test::theValuesOfListsLetGoAreFreedLater()
     } // nobody but the model holds a now
     model.letGoUnheld();
     QCOMPARE(model.keptLists(), 1);
-    QCOMPARE(model.searchListsWaitingToGo(), 1); // not freed inside the call
+    QCOMPARE(model.searchListsWaitingToGo(), 1); // the whole entry, not freed inside the call
     QTRY_COMPARE(model.searchListsWaitingToGo(), 0); // freed on a later turn of the event loop
     model.setTracks(b);
     QTRY_VERIFY(model.searchPrepared());
