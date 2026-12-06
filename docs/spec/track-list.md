@@ -289,6 +289,70 @@ freed there and not inside a later switch (round 2; the review of G3-1b:
 the model held 358 MB against `main`'s 183 after six Music lists made by
 writes, and freed its oldest list inside a switch, 23 to 27 ms over
 `main`). `keptLists()` is how many it keeps now.
+
+**Search values** (G3-2; the probe at 17,000 rows: a first key at once
+after a switch took 98 ms, 3.6 ms once the search values were made).
+What "Prepared ahead" made for a list while it was on show goes with
+the list's kept entry when another list is given, and comes back with
+it: the first key after a switch back folds nothing that was made
+before. A value made another way of folding than the one now in force
+is made again, in the pieces of "Prepared ahead". A list that changed
+on show (a track replaced, added or removed) is no longer the list
+given, and nothing made for it is kept.
+
+Round 2 (the review of G3-2: memory 713 MB against `main`'s 456 with five
+sections searched, and the window's own write 140 ms against 103,
+freeing the kept values inside it):
+- **What is kept** is what "Prepared ahead" makes, each track's joined
+  value with the way and the fields it was made for, and not the folds
+  of single fields. A term naming a field (`title:`) after a switch back
+  folds that field when asked, as on a first visit.
+- **Only the very list kept** takes its values back. Another list of the
+  same size (a section read again after an edit is one) takes none.
+- **Whole entries let go are freed later** (round 3; the review of round
+  2: the window's own write with five sections kept took 112 ms against
+  `main`'s 103, the kept track lists still freed inside it). When a list
+  is let go (`letGoUnheld()`, and a list past the 16), its whole kept
+  entry (the tracks, their keys, the order and the values, whether it
+  has values or not) is set aside, not copied, and freed one entry a
+  turn of the event loop, never inside the call: a write lets every kept
+  section go, and its own time is not to grow by the freeing.
+  `searchListsWaitingToGo()` is how many entries wait.
+- **No freeing on a key** (round 3). Nothing is freed within 250 ms of a
+  key (`setFilter`): a turn that frees an entry (about 23 ms for a list
+  of 17,000 tracks) never carries a key; the freeing waits for a pause
+  in the typing.
+- **The hold is bounded** (round 4; the review of round 3: with keys
+  coming steadily, 263 entries waited after two minutes). When more than
+  4 entries wait, or freeing has been held back for 2 s, one entry is
+  freed on the next turn, inside the quiet window too: during sustained
+  typing a turn of about 23 ms now and then (the orchestrator's ruling
+  of 12-06).
+- **A list that comes back with every value made**, the way and for the
+  fields now in force, is not queued for "Prepared ahead" again (round
+  3): nothing of it is looked at after the call.
+- **A list changed on show** keeping nothing is defence in depth: the
+  shell's live delta gives the model a list of its own (SH-KEEP), so no
+  path of the window gives a changed list back with the same data.
+
+Known: the first visit to a list is as before: a key pressed before
+"Prepared ahead" has finished folds what is not made yet (about 98 ms
+at 17,000 rows, at once after the switch).
+
+Known (round 3; the orchestrator's ruling of 12-05 on the review of
+round 2): keeping the values costs a little on some switches (+4.9 ms on
+the first turn of a switch back, +0.6 to +2.4 ms in the artist browser,
+measured at 17,000 rows) against 82 ms saved on the first key after a
+switch back; a switch back, settled, equals `main`'s. And the entries
+let go are freed in the turns after a write, up to about 23 ms each,
+while no key is being typed.
+
+Known (round 4; the orchestrator's rulings of 12-06 on the review of
+round 3, at 17,000 rows, the default panel, on the branch without
+AV-FILL): the first key after the window's own write is 68 ms against
+60 on `d0a271b`, though the write and that key together are 80 against
+166; no entry is freed on it. The `:` of `title:` is 9.5 ms over
+`d0a271b`, 37.5 ms on the merge with AV-FILL.
 `keysPrepared()` counts the tracks whose sort keys have been prepared
 since the model was made (none in the given order).
 
