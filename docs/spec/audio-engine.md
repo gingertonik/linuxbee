@@ -128,11 +128,76 @@ continue from the target. A paused engine stays paused. A seek before
 
 A seek to the very end leads to `ended()`, not to an error.
 
+A seek keeps the next file (AE-NEXT). A seek between the join and the
+moment it is heard (AE-HEARD) belongs to the file being heard: it plays
+from the target, and the next file begins again from its first sample.
+A seek after a join is taken back (AE-REVOKE) drops the next file.
+
 ## AE-VOLUME
 
 `setVolume(linear)` takes 0 to 1, pulling other values into range, and
 applies to samples handed over from then on. The engine never amplifies.
 At 0 the file is still played, as silence.
+
+Each file has a gain of its own (G-1; design-13 §8, change 1): 1 when it
+is loaded, `setGain(g)` for the file loaded, and the one given with
+`setNext` or by `setNextGain(g)` for the next. A sample is multiplied by
+the volume times its own file's gain, the product held between 0 and 1,
+so at a join the factor changes at the join's sample. A change of volume
+or gain never changes the next file or its token.
+
+## AE-NEXT
+
+`setNext(path, gain, token)` names the file to follow the loaded one
+(gapless; design-13). It replaces an earlier one, and does nothing when
+no file is loaded. `clearNext()` forgets it. `load` and `stop` forget it
+too; `seek` keeps it (AE-SEEK).
+
+- The next file's tags are read on a thread of their own, so a file that
+  cannot be read at once (a slow or dead mount) does not hold back the
+  one playing. `setNext` returns at once.
+- Its ffmpeg starts when the loaded file's ffmpeg has exited without an
+  error, not before.
+- It is dropped, without a report, when it cannot follow: its sample rate
+  or channels (AE-FORMAT) differ from the loaded file's, it is not found
+  or not a music file, or its ffmpeg fails or gives no audio. The loaded
+  file then ends with `ended()` as before (AE-END), and the player loads
+  the next one the ordinary way, which reports what is wrong with it.
+- A backend that does not join (the default of `AudioBackend`) ignores
+  all of this and never emits `advanced`.
+
+## AE-JOIN
+
+When all of the loaded file's samples have been handed to the sink and
+the next file's ffmpeg gives samples, they follow in the same session of
+the sink: no stop, no start, no wait for the sink to be idle. The bytes
+across the join are the two files' decodes end to end, each scaled by
+its own gain (AE-VOLUME).
+
+## AE-HEARD
+
+The join is heard when the sink has played the loaded file's last sample
+(AE-QUEUED: it holds no more than the next file's head). Then, in this
+order: `advanced(token)` with the next file's token, `durationChanged`
+with its length, and its positions from 0. Until then the positions are
+the loaded file's, and the next file can be taken back (AE-REVOKE).
+
+## AE-REVOKE
+
+Between the join and the moment it is heard, `clearNext()`, or a
+`setNext` of another path, takes the join back: no more of the next file
+is handed over, and when the sink has played the loaded file's last
+sample it is stopped, dropping the next file's head, the final position
+is reported, and `ended()` comes, not `advanced`. A `setNext` of the same
+path keeps the join, with its new token and gain.
+
+## AE-BOUND
+
+When the loaded file has been played out (AE-END) and a next file has
+given no sample yet, the session waits for it at most 500 ms. If its
+samples come in time they are joined in the same session (a gap of the
+wait's length); otherwise it is dropped and the loaded file ends with
+`ended()`.
 
 ## AE-STOP
 
@@ -165,7 +230,9 @@ cannot be played. The sink is stopped and the engine is ready for the next
 
 ## Not in this version
 
-- Gapless playback and crossfade: one decoder, one file.
+- Crossfade, and removing or adding silence at a join (gapless is in:
+  AE-NEXT to AE-BOUND).
+- The next file at another sample rate: no join (AE-NEXT).
 - Volume above 1 (a pre-amp), an equaliser, other effects.
 - Streams and anything that is not a local file.
 - Choosing the output device (the sink's business).
