@@ -29,6 +29,9 @@ public:
     virtual qint64 bytesFree() const = 0; // how much write() would take now
     virtual qint64 write(const char *data, qint64 bytes) = 0; // returns what it took
     virtual bool idle() const = 0; // everything written has been heard
+    // AE-QUEUED (G-1b): how much of what was written the sink still holds unplayed, in whole
+    // frames. A sink that does not say holds nothing.
+    virtual qint64 queuedBytes() const { return 0; }
 };
 
 // AE-FORMAT

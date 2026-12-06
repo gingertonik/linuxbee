@@ -132,6 +132,11 @@ bool DeviceSink::idle() const
     return d->sink->bytesFree() >= d->sink->bufferSize();
 }
 
+qint64 DeviceSink::queuedBytes() const
+{
+    return 0; // G-1b stub: the builder replaces this (AD-QUEUED)
+}
+
 bool DeviceSink::isStarted() const
 {
     return d->sink != nullptr;

@@ -62,6 +62,16 @@ nothing.
 `idle()` is true when the device has played everything it was given (its
 buffer is empty), and always when there is no session.
 
+## AD-QUEUED
+
+`queuedBytes()` is what the session's buffer holds: its size less what
+it would take now, in whole frames; 0 when there is no session. A paused
+session still holds it (nothing is played while paused). It is what has
+not yet left Qt's buffer for the sound server, which is
+`processedUSecs()`'s lag behind what was written (the gapless consult,
+measured on 564 of 564 samples). The sound server's own latency after
+that (about one quantum and the device's period here) is not in it.
+
 ## AD-STOP
 
 `stop()` ends the session at once and drops what was buffered. Destroying
