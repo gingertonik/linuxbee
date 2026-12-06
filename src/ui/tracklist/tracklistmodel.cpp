@@ -54,9 +54,10 @@ TrackListModel::TrackListModel(QObject *parent)
             return;
         }
         d->freeTimer->setInterval(0);
-        if (!d->waiting.isEmpty() && d->freeSlice(d->waiting.first()))
+        if (!d->waiting.isEmpty() && d->freeSlice(d->waiting.first())) {
             d->waiting.removeFirst();
-        d->holdSince.invalidate();
+            d->holdSince.invalidate();
+        }
         if (d->waiting.isEmpty())
             d->freeTimer->stop();
     });
