@@ -4,6 +4,8 @@
 #include <QTimer>
 #include <QScopeGuard>
 
+#include <algorithm>
+
 // Contract: docs/spec/track-list.md (T-MODEL). Sorting and filtering are in tracklistorder.cpp.
 namespace linuxbee::ui {
 
@@ -43,13 +45,18 @@ TrackListModel::TrackListModel(QObject *parent)
     d->freeTimer->setInterval(0);
     connect(d->freeTimer, &QTimer::timeout, this, [this]() {
         // T-REUSE round 3: inside the quiet window after a key nothing is freed; wait out the rest.
-        if (const int left = d->quietLeft(); left > 0 && !d->waiting.isEmpty()) {
-            d->freeTimer->start(left);
+        // T-REUSE round 4: unless the hold must end (too many waiting, or put off for kHoldMaxMs).
+        if (const int left = d->quietLeft(); left > 0 && !d->waiting.isEmpty() && !d->mustFree()) {
+            if (!d->holdSince.isValid())
+                d->holdSince.start();
+            const int holdLeft = std::max(0, Private::kHoldMaxMs - int(d->holdSince.elapsed()));
+            d->freeTimer->start(std::min(left, holdLeft));
             return;
         }
         d->freeTimer->setInterval(0);
         if (!d->waiting.isEmpty())
             d->waiting.removeFirst();
+        d->holdSince.invalidate();
         if (d->waiting.isEmpty())
             d->freeTimer->stop();
     });
@@ -58,7 +65,9 @@ TrackListModel::TrackListModel(QObject *parent)
 void TrackListModel::Private::putAside(Kept &k)
 {
     waiting.append(std::move(k));
-    if (!freeTimer->isActive()) {
+    if (mustFree()) {
+        freeTimer->start(0);
+    } else if (!freeTimer->isActive()) {
         const int left = quietLeft();
         if (left > 0)
             freeTimer->start(left);
@@ -546,8 +555,11 @@ void TrackListModel::removeTracks(const QList<qint64> &ids)
 void TrackListModel::setFilter(const SearchQuery &query)
 {
     d->lastKey.restart(); // T-REUSE round 3: nothing is freed for the next kQuietMs
-    if (!d->waiting.isEmpty())
-        d->freeTimer->start(Private::kQuietMs);
+    if (!d->waiting.isEmpty()) {
+        if (!d->holdSince.isValid())
+            d->holdSince.start();
+        d->freeTimer->start(d->mustFree() ? 0 : Private::kQuietMs);
+    }
     if (query == d->filter)
         return;
     beginResetModel();

@@ -73,6 +73,16 @@ struct TrackListModel::Private {
         const qint64 spent = lastKey.elapsed();
         return spent >= kQuietMs ? 0 : int(kQuietMs - spent);
     }
+    // T-REUSE round 4: the hold is bounded. More than kMaxWaiting entries waiting, or freeing put
+    // off for kHoldMaxMs, frees one entry on the next turn, inside the quiet window too.
+    static constexpr int kMaxWaiting = 4;
+    static constexpr int kHoldMaxMs = 2000;
+    QElapsedTimer holdSince; // started at the first put-off, invalidated by any free
+    bool mustFree() const
+    {
+        return waiting.size() > kMaxWaiting
+            || (holdSince.isValid() && holdSince.elapsed() >= kHoldMaxMs);
+    }
     // Moves a kept entry being let go to `waiting`, and starts `freeTimer`.
     void putAside(Kept &k);
     mutable qint64 keysPrepared = 0;
