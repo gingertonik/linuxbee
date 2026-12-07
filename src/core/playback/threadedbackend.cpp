@@ -43,6 +43,8 @@ public:
     AudioBackend *inner = nullptr; // audio thread only: made, used and deleted there
     quint64 handledLoad = 0; // audio thread only: number of the last load or stop handled
     quint64 handledSeek = 0; // audio thread only: number of the last seek handled
+    quint64 joins = 0; // audio thread only: advanced reports the inner backend has made since the
+                       // last load or stop handled (AT-JOIN)
 };
 
 }
@@ -54,12 +56,15 @@ public:
 //               behind, and never freed.
 //   loadCount   caller's thread only: number of load and stop calls made so far.
 //   seekCount   caller's thread only: number of seek calls made so far.
+//   joinCount   caller's thread only: advanced reports emitted since the last load or stop call
+//               (AT-JOIN); it goes across by value with each seek.
 //   endWait     caller's thread only: how long the destructor waits.
 // A number crosses over only by value, inside a posted event. The one lock is Engine::lock.
 struct ThreadedAudioBackend::Private {
     Engine *engine = nullptr;
     quint64 loadCount = 0;
     quint64 seekCount = 0;
+    quint64 joinCount = 0;
     std::chrono::milliseconds endWait { 3000 };
 };
 
@@ -109,6 +114,16 @@ ThreadedAudioBackend::ThreadedAudioBackend(Factory factory, QObject *parent)
             };
             QObject::connect(inner, &AudioBackend::positionChanged, side, [post](qint64 ms) {
                 post(true, [ms](ThreadedAudioBackend *o) { emit o->positionChanged(ms); });
+            });
+            // AT-NEXT, AT-JOIN: counted over there as it is made, and again here as it is emitted.
+            // A report from before a load or stop is dropped on arrival (AT-STALE) and does not
+            // count here; both counts start again with the load or stop.
+            QObject::connect(inner, &AudioBackend::advanced, side, [side, post](quint64 token) {
+                ++side->joins;
+                post(false, [token](ThreadedAudioBackend *o) {
+                    ++o->d->joinCount;
+                    emit o->advanced(token);
+                });
             });
             QObject::connect(inner, &AudioBackend::durationChanged, side, [post](qint64 ms) {
                 post(false, [ms](ThreadedAudioBackend *o) { emit o->durationChanged(ms); });
@@ -171,11 +186,13 @@ void ThreadedAudioBackend::setEndWait(std::chrono::milliseconds wait)
 void ThreadedAudioBackend::load(const QString &path)
 {
     const quint64 n = ++d->loadCount;
+    d->joinCount = 0;
     AudioSide *side = d->engine->side;
     QMetaObject::invokeMethod(
         side,
         [side, n, path] {
             side->handledLoad = n;
+            side->joins = 0;
             if (side->inner)
                 side->inner->load(path);
         },
@@ -209,11 +226,13 @@ void ThreadedAudioBackend::pause()
 void ThreadedAudioBackend::stop()
 {
     const quint64 n = ++d->loadCount;
+    d->joinCount = 0;
     AudioSide *side = d->engine->side;
     QMetaObject::invokeMethod(
         side,
         [side, n] {
             side->handledLoad = n;
+            side->joins = 0;
             if (side->inner)
                 side->inner->stop();
         },
@@ -223,11 +242,16 @@ void ThreadedAudioBackend::stop()
 void ThreadedAudioBackend::seek(qint64 ms)
 {
     const quint64 n = ++d->seekCount;
+    const quint64 joined = d->joinCount;
     AudioSide *side = d->engine->side;
     QMetaObject::invokeMethod(
         side,
-        [side, n, ms] {
-            side->handledSeek = n;
+        [side, n, joined, ms] {
+            side->handledSeek = n; // AT-SEEK: recorded even when the seek is dropped below
+            // AT-JOIN: a join this side has not yet reported made the next file the one playing;
+            // the seek was meant for the file before it.
+            if (joined < side->joins)
+                return;
             if (side->inner)
                 side->inner->seek(ms);
         },
@@ -246,26 +270,53 @@ void ThreadedAudioBackend::setVolume(double linear)
         Qt::QueuedConnection);
 }
 
-// G-2 stub: these do nothing yet; the builder makes them go across (AT-NEXT).
+// AT-NEXT: the next file's calls go across like the others, in the order they were made.
 void ThreadedAudioBackend::setNext(const QString &path, double gain, quint64 token)
 {
-    Q_UNUSED(path);
-    Q_UNUSED(gain);
-    Q_UNUSED(token);
+    AudioSide *side = d->engine->side;
+    QMetaObject::invokeMethod(
+        side,
+        [side, path, gain, token] {
+            if (side->inner)
+                side->inner->setNext(path, gain, token);
+        },
+        Qt::QueuedConnection);
 }
 
 void ThreadedAudioBackend::clearNext()
 {
+    AudioSide *side = d->engine->side;
+    QMetaObject::invokeMethod(
+        side,
+        [side] {
+            if (side->inner)
+                side->inner->clearNext();
+        },
+        Qt::QueuedConnection);
 }
 
 void ThreadedAudioBackend::setGain(double gain)
 {
-    Q_UNUSED(gain);
+    AudioSide *side = d->engine->side;
+    QMetaObject::invokeMethod(
+        side,
+        [side, gain] {
+            if (side->inner)
+                side->inner->setGain(gain);
+        },
+        Qt::QueuedConnection);
 }
 
 void ThreadedAudioBackend::setNextGain(double gain)
 {
-    Q_UNUSED(gain);
+    AudioSide *side = d->engine->side;
+    QMetaObject::invokeMethod(
+        side,
+        [side, gain] {
+            if (side->inner)
+                side->inner->setNextGain(gain);
+        },
+        Qt::QueuedConnection);
 }
 
 }

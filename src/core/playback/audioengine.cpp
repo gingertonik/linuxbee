@@ -229,7 +229,8 @@ struct FfmpegAudioBackend::Private {
             stopDecoder(*next->dec);
         next.reset();
         ++nextSerial;
-        boundRunning = false;
+        // AE-BOUND: the wait for a late next file runs once; forgetting the next file does not
+        // start it again (stop, load, seek, play and join do, where they clear boundRunning).
     }
 
     // AE-SEEK: the next file begins again from its first sample: its ffmpeg is ended and made

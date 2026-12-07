@@ -1,6 +1,7 @@
 #pragma once
 #include "playback/player.h"
 
+#include <optional>
 #include <utility>
 
 // The state the player keeps, shared by player.cpp (the state machine) and
@@ -39,6 +40,12 @@ struct Player::Private : public QObject {
     qint64 heardMs = 0; // X-LISTEN: time heard of the current play
     bool accounted = false; // X-COUNT: the current play has been counted or refused
     int failedInRow = 0; // X-ERROR: tracks in a row that could not be played
+    // X-JOIN: what the backend has been told is next. namedEntryId is 0 when none is named (after a
+    // load, a stop or a clearNext); lastToken stays after a clearNext, so a join that crossed it
+    // is still known.
+    qint64 namedEntryId = 0;
+    QString namedPath;
+    quint64 lastToken = 0; // the token of the last setNext; fresh ones count up from 1
 
     void setState(State next)
     {
@@ -72,15 +79,61 @@ struct Player::Private : public QObject {
             setDuration(ms);
     }
 
-    // X-VOLUME: the backend gets 0 when muted, else the volume times the
-    // track's factor (a factor below 0 counts as 0), held between 0 and 1.
-    // With no track there is no factor to ask about, so it is 1.
+    // X-VOLUME: the factor of a path (a factor below 0 counts as 0); 1 with no function.
+    double factorOf(const QString &of) const
+    {
+        return trackVolume ? qMax(0.0, trackVolume(of)) : 1.0;
+    }
+
+    // X-VOLUME, split (G-2): the backend gets the user's volume (0 when muted) and, apart, the
+    // playing track's factor; it multiplies them. With no track there is no factor to ask about,
+    // so it is 1. Only the playing track is asked: the next track's factor goes with setNext, and
+    // by setNextGain when the factor function changes (setTrackVolume).
     void applyVolume()
     {
-        double factor = 1.0;
-        if (trackVolume && !path.isEmpty())
-            factor = qMax(0.0, trackVolume(path));
-        backend->setVolume(muted ? 0.0 : qBound(0.0, volume * factor, 1.0));
+        const double factor = path.isEmpty() ? 1.0 : factorOf(path);
+        backend->setVolume(muted ? 0.0 : volume);
+        backend->setGain(factor);
+    }
+
+    // The entry the queue is on now, 0 for none.
+    qint64 queueCurrentId() const
+    {
+        const int index = queue->currentIndex();
+        return index < 0 ? 0 : queue->entries().at(index).entryId;
+    }
+
+    // X-JOIN: name what the queue would play next by itself, or take the naming back. It acts
+    // only when the queue is on the track playing (while the player itself moves the queue,
+    // nextChanged comes before the new track has started), and tells the backend only when the
+    // answer is another entry than the one named, unless `force`.
+    void nameNext(bool force)
+    {
+        if (ownQueueMove || entryId == 0 || queueCurrentId() != entryId)
+            return;
+        std::optional<PlayQueue::Entry> peek;
+        if (!stopAfterCurrentOn)
+            peek = queue->peekNext(true);
+        if (!peek) {
+            if (namedEntryId != 0) {
+                backend->clearNext();
+                namedEntryId = 0;
+                namedPath.clear();
+            }
+            return;
+        }
+        if (!force && peek->entryId == namedEntryId)
+            return;
+        namedEntryId = peek->entryId;
+        namedPath = peek->path;
+        backend->setNext(peek->path, factorOf(peek->path), ++lastToken);
+    }
+
+    // The queue's nextChanged, and a change of stop after current: only with a track playing.
+    void updateNext()
+    {
+        if (state != State::Stopped)
+            nameNext(false);
     }
 
     // X-STATE: load the file, set the volume, play. Position and duration
@@ -97,7 +150,10 @@ struct Player::Private : public QObject {
         setPosition(0);
         setDuration(0);
         backend->load(path);
+        namedEntryId = 0; // X-JOIN: a load forgets the next file named
+        namedPath.clear();
         applyVolume();
+        nameNext(true); // X-JOIN, X-VOLUME: after the load, before it sounds
         backend->play();
         setState(State::Playing);
         if (newTrack)
@@ -205,6 +261,47 @@ struct Player::Private : public QObject {
         startEntry(entries.at(index));
     }
 
+    // X-JOIN: the backend went on to the next file by itself. X-END's steps without a load.
+    // A token that is not the last named is a crossed edit: as ended(), the queue's own next is
+    // loaded. While stopped, ignored.
+    void onAdvanced(quint64 token)
+    {
+        if (state == State::Stopped)
+            return;
+        if (token != lastToken) {
+            onEnded();
+            return;
+        }
+        failedInRow = 0;
+        countStretchToEnd();
+        accountCurrent(false);
+        const int index = nextFromQueue(true);
+        if (stopAfterCurrentOn) {
+            stopAfterCurrentOn = false;
+            emit q->stopAfterCurrentChanged(false);
+            stop();
+            return;
+        }
+        if (index < 0) {
+            stop();
+            return;
+        }
+        const PlayQueue::Entry entry = queue->entries().at(index);
+        heardMs = 0;
+        accounted = false;
+        const bool newTrack = entry.entryId != entryId;
+        entryId = entry.entryId;
+        path = entry.path;
+        namedEntryId = 0; // the file named is the one playing now
+        namedPath.clear();
+        setPosition(0);
+        setDuration(0);
+        applyVolume();
+        nameNext(true);
+        if (newTrack)
+            emit q->trackChanged(path);
+    }
+
     // X-END steps 1, 2 and 3. The file played to its end: it is counted, and
     // a file that plays to its end breaks any run of failures.
     void onEnded()
@@ -280,6 +377,8 @@ struct Player::Private : public QObject {
             return;
         accountCurrent(true);
         backend->stop();
+        namedEntryId = 0; // X-JOIN: a stop forgets the next file named
+        namedPath.clear();
         setPosition(0);
         setState(State::Stopped);
     }
@@ -309,6 +408,9 @@ struct Player::Private : public QObject {
     {
         trackVolume = std::move(factor);
         applyVolume();
+        // X-VOLUME: the next track's factor by setNextGain; it is not named again (X-JOIN).
+        if (namedEntryId != 0)
+            backend->setNextGain(factorOf(namedPath));
     }
 
     // X-END step 2: the flag applies once, and is announced when it clears.
@@ -318,6 +420,7 @@ struct Player::Private : public QObject {
             return;
         stopAfterCurrentOn = on;
         emit q->stopAfterCurrentChanged(on);
+        updateNext(); // X-JOIN: on takes the next back, off names it again
     }
 
     // Defined in playeraccounting.cpp (X-LISTEN, X-COUNT).
