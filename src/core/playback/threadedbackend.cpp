@@ -246,4 +246,26 @@ void ThreadedAudioBackend::setVolume(double linear)
         Qt::QueuedConnection);
 }
 
+// G-2 stub: these do nothing yet; the builder makes them go across (AT-NEXT).
+void ThreadedAudioBackend::setNext(const QString &path, double gain, quint64 token)
+{
+    Q_UNUSED(path);
+    Q_UNUSED(gain);
+    Q_UNUSED(token);
+}
+
+void ThreadedAudioBackend::clearNext()
+{
+}
+
+void ThreadedAudioBackend::setGain(double gain)
+{
+    Q_UNUSED(gain);
+}
+
+void ThreadedAudioBackend::setNextGain(double gain)
+{
+    Q_UNUSED(gain);
+}
+
 }

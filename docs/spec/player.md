@@ -115,13 +115,51 @@ after a stop) are ignored.
 `setVolume` takes 0 to 1, pulling other values into range. `setMuted`
 silences without forgetting the volume.
 
-The backend's volume is 0 when muted, and otherwise the volume times the
-track's factor, held between 0 and 1. The factor comes from the function
-given to `setTrackVolume` (volume levelling), asked with the track's
-path; a factor below 0 counts as 0; with no function it is 1.
+The backend plays at the volume times the track's factor, held between 0
+and 1, and at 0 when muted. The factor comes from the function given to
+`setTrackVolume` (volume levelling), asked with the track's path; a
+factor below 0 counts as 0; with no function it is 1.
+
+The two go to the backend apart (G-2; design-13 §8, change 1):
+`setVolume` with the user's volume (0 when muted), and `setGain` with
+the playing track's factor (1 with no track). The next track's factor
+goes with `setNext`, and by `setNextGain` when the factor function
+changes; a change of volume or mute asks no factor of a track not
+playing (X-JOIN). The backend multiplies them.
 
 The backend is told whenever the volume, the mute or the factor function
-changes, and for every track after it is loaded and before it plays.
+changes, and for every track after it is loaded and before it plays. A
+change of volume, mute or factor function never names the next track
+again (X-JOIN): a fresh token in the moment between a join being handed
+over and being heard would start the next track over.
+
+## X-JOIN
+
+Gapless (G-2; design-13, G-PLAYER). While a track plays, the player
+tells the backend what the queue would play next by itself
+(`peekNext(true)`):
+
+- With such an entry, and stop after current off: `setNext` with its
+  path, its factor (X-VOLUME) and a fresh token. It is named for every
+  track started, after its load and before it plays, and again only when
+  the queue's answer becomes another
+  entry (a queue edit, a change of repeat or shuffle). With none, or
+  with stop after current on: `clearNext()`, once.
+- `advanced(token)` with the token of the last `setNext`: X-END's steps
+  without a load. The track that was playing is counted as played to its
+  end (X-LISTEN's stretch to the end, then X-COUNT), the queue moves on
+  as at a track's end, and with stop after current on the flag is
+  cleared and the player stops. Otherwise the entry the queue moved to
+  becomes the track playing: position 0, duration 0 until the backend
+  says, `trackChanged` for a different entry, the volume and factor told
+  again, and the entry after it named.
+- `advanced` with another token (a `setNext` that crossed the join on
+  the way to the backend): as `ended()`, so the queue's own next entry
+  is loaded and played (a gap, but the right track).
+- `advanced` while stopped is ignored.
+
+A backend that does not join never emits `advanced`, and the player
+works as before.
 
 ## X-RENAME
 

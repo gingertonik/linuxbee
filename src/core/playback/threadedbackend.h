@@ -32,6 +32,11 @@ public:
     void stop() override;
     void seek(qint64 ms) override;
     void setVolume(double linear) override;
+    // AT-NEXT (G-2)
+    void setNext(const QString &path, double gain, quint64 token) override;
+    void clearNext() override;
+    void setGain(double gain) override;
+    void setNextGain(double gain) override;
 
 private:
     struct Private;
