@@ -413,6 +413,26 @@ struct FfmpegAudioBackend::Private {
             forgetNext();
     }
 
+    // AE-LOST: the sink's session has failed. It is stopped and a new one is started in the same
+    // format (ffmpeg goes on writing that format, so there is no other to ask for); what the failed
+    // session held is lost, and nothing is decoded again. A join made and not yet heard counts as
+    // heard, since the loaded file's end was in what was lost; one taken back ends there. When no
+    // session can be started the file fails, with the words of a load that finds no device.
+    void sessionLost()
+    {
+        sink->stop();
+        if (!sink->start(format)) {
+            failLater(QStringLiteral("No audio device could be opened."));
+            return;
+        }
+        if (nextHanded() > 0) {
+            if (next->revoked)
+                endAtJoin();
+            else
+                joinHeard();
+        }
+    }
+
     void pump()
     {
         if (!playing)
@@ -426,6 +446,14 @@ struct FfmpegAudioBackend::Private {
         }
         if (paused)
             return;
+        // AE-LOST: the session failed; a new one takes over in the same format.
+        if (sink->failed()) {
+            sessionLost();
+            return;
+        }
+        // AE-MOVED: the system plays elsewhere now; no join is made onto this session.
+        if (sink->moved() && next && nextHanded() == 0)
+            forgetNext();
         handOver(*cur);
         const bool curHanded = handedAll(*cur);
         startNextIfDue();
