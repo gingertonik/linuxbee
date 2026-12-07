@@ -144,6 +144,17 @@ qint64 DeviceSink::queuedBytes() const
     return frame > 0 ? held - held % frame : 0;
 }
 
+// G-1c stub: the builder replaces these two (AD-LOST, AD-MOVED).
+bool DeviceSink::failed() const
+{
+    return false;
+}
+
+bool DeviceSink::moved() const
+{
+    return false;
+}
+
 bool DeviceSink::isStarted() const
 {
     return d->sink != nullptr;

@@ -32,6 +32,11 @@ public:
     // AE-QUEUED (G-1b): how much of what was written the sink still holds unplayed, in whole
     // frames. A sink that does not say holds nothing.
     virtual qint64 queuedBytes() const { return 0; }
+    // AE-LOST (G-1c): the session failed (its device went away, or it stalled). A sink that does
+    // not say never fails.
+    virtual bool failed() const { return false; }
+    // AE-MOVED (G-1c): the system plays to another device than this session's.
+    virtual bool moved() const { return false; }
 };
 
 // AE-FORMAT

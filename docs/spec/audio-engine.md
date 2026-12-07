@@ -199,6 +199,28 @@ samples come in time they are joined in the same session (a gap of the
 wait's length); otherwise it is dropped and the loaded file ends with
 `ended()`.
 
+## AE-LOST
+
+With gapless (AE-JOIN) one session of the sink lasts a whole queue, and
+the system's stream does not reconnect itself (design-13 §8, the
+consult's risk 2). So when the sink says its session has failed
+(`failed()`: its device went away, or it stalled) while playing, the
+engine stops it and starts a new one in the same format, and goes on
+handing over from where it was: nothing is decoded again or skipped,
+and what the failed session held is lost. A join made and not yet heard
+counts as heard (`advanced`), since the loaded file's end was in what was
+lost; one taken back ends there (AE-REVOKE). When no new session can be
+started, the file fails with "No audio device could be opened.", not
+silence. A sink that does not say never fails.
+
+## AE-MOVED
+
+When the sink says the system now plays to another device than its
+session's (`moved()`), no new join is made: a next file with nothing
+handed over yet is dropped, the loaded file ends with `ended()`, and the
+player's ordinary load opens a session on the new device. A join already
+made goes on.
+
 ## AE-STOP
 
 `stop()` ends ffmpeg, stops the sink and forgets the file, at once. The

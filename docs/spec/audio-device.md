@@ -72,6 +72,19 @@ not yet left Qt's buffer for the sound server, which is
 measured on 564 of 564 samples). The sound server's own latency after
 that (about one quantum and the device's period here) is not in it.
 
+## AD-LOST
+
+`failed()` is true while a session is running and either Qt reports an
+error of it (an I/O or fatal error), or it has played nothing for 3 s
+while it held something to play and was not paused (a stall). False with
+no session, and for a session that has nothing to play.
+
+## AD-MOVED
+
+`moved()` is true while a session is running and the system's default
+output is no longer the device it was started on (Qt says when the
+outputs change). False with no session.
+
 ## AD-STOP
 
 `stop()` ends the session at once and drops what was buffered. Destroying
