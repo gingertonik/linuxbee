@@ -134,7 +134,15 @@ bool DeviceSink::idle() const
 
 qint64 DeviceSink::queuedBytes() const
 {
-    return 0; // G-1b stub: the builder replaces this (AD-QUEUED)
+    // AD-QUEUED: the session's buffer size less what it would take now, in whole
+    // frames; 0 with no session. The raw values, not bytesFree(): that answers 0
+    // while paused, and a paused session still holds what it holds.
+    if (!d->sink)
+        return 0;
+    const qint64 frame = d->format.bytesPerFrame();
+    qint64 held = d->sink->bufferSize() - d->sink->bytesFree();
+    held = qMax<qint64>(0, held);
+    return held - held % frame;
 }
 
 bool DeviceSink::isStarted() const

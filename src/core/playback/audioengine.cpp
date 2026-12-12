@@ -76,11 +76,13 @@ struct FfmpegAudioBackend::Private {
     qint64 reportedMs = -1; // last positionChanged value; -1 after a load or seek
     int generation = 0; // counts loads, stops and failures; late callbacks check it
 
-    // AE-POSITION: where playback started, plus what the sink has been given.
+    // AE-POSITION: where playback started, plus what the sink has played: what it
+    // was handed less what it still holds (AE-QUEUED), never below 0.
     qint64 positionMs() const
     {
         const qint64 bytesPerFrame = format.bytesPerFrame();
-        return startMs + (handedBytes / bytesPerFrame) * 1000 / format.sampleRate;
+        const qint64 played = qMax<qint64>(0, handedBytes - sink->queuedBytes());
+        return startMs + (played / bytesPerFrame) * 1000 / format.sampleRate;
     }
 
     // A pid of 0 or less would reach a whole process group, so it is never signalled.
@@ -226,11 +228,15 @@ struct FfmpegAudioBackend::Private {
             if (wrote > 0) {
                 pending.remove(0, wrote);
                 handedBytes += wrote;
-                const qint64 ms = positionMs();
-                if (reportedMs < 0 || ms - reportedMs >= kPositionStepMs) {
-                    reportedMs = ms;
-                    emit owner->positionChanged(ms);
-                }
+            }
+        }
+        // AE-POSITION: reported also while nothing is handed, as the sink plays out
+        // what it holds; only once something was handed since the start or the last seek.
+        if (handedBytes > 0) {
+            const qint64 ms = positionMs();
+            if (reportedMs < 0 || ms - reportedMs >= kPositionStepMs) {
+                reportedMs = ms;
+                emit owner->positionChanged(ms);
             }
         }
         // AE-END: all decoded audio is with the sink and the sink has played it.
