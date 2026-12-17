@@ -278,19 +278,21 @@ void RemoteSyncTest::aRefusedKeyIsNotTriedAgain()
 
 void RemoteSyncTest::anotherHostIsRefusedBeforeAnyConnection()
 {
-    // RM-ONLY: 100.64.0.9 is a tailnet address, so RM-HTTP would let it through; only RM-ONLY stops it,
+    // RM-ONLY: https to 192.0.2.1 (TEST-NET-1, assigned to no machine): RM-HTTP lets it through; only
+    // RM-ONLY stops it (AMENDED by N-1 round 2: it was a tailnet address, which a broken RM-ONLY would
+    // have reached for),
     // and it must stop it at once, before a connection is tried (which would take its timeout).
     Catalogue catalogue;
     QVERIFY(catalogue.open(freshPath(), QStringLiteral("k1"), nullptr));
     QElapsedTimer t;
     t.start();
-    const auto report = syncOnce({ QStringLiteral("k1"), QUrl(QStringLiteral("http://100.64.0.9:4040")),
+    const auto report = syncOnce({ QStringLiteral("k1"), QUrl(QStringLiteral("https://192.0.2.1")),
                                      QStringLiteral("nds_AnyKey000000000000000000") },
         catalogue, 0, 5000);
     QVERIFY(report.has_value());
     QVERIFY(t.elapsed() < 1000);
     QVERIFY(!report->completed);
-    QVERIFY2(report->refused.contains(QStringLiteral("100.64.0.9")), qPrintable(report->refused));
+    QVERIFY2(report->refused.contains(QStringLiteral("192.0.2.1")), qPrintable(report->refused));
 }
 
 void RemoteSyncTest::plainHttpOnlyOnLoopbackAndTheTailnet()
@@ -301,7 +303,8 @@ void RemoteSyncTest::plainHttpOnlyOnLoopbackAndTheTailnet()
     QVERIFY(httpAllowed(QUrl(QStringLiteral("http://localhost:4533"))));
     QVERIFY(httpAllowed(QUrl(QStringLiteral("http://100.101.102.103:4533"))));
     QVERIFY(httpAllowed(QUrl(QStringLiteral("http://[fd7a:115c:a1e0::1]:4533"))));
-    QVERIFY(httpAllowed(QUrl(QStringLiteral("http://music.example-tail.ts.net:4533"))));
+    // AMENDED by N-1 round 2: a name needs https, *.ts.net included (a name can resolve anywhere).
+    QVERIFY(!httpAllowed(QUrl(QStringLiteral("http://music.example-tail.ts.net:4533"))));
     QVERIFY(httpAllowed(QUrl(QStringLiteral("https://music.example.org"))));
     QVERIFY(!httpAllowed(QUrl(QStringLiteral("http://music.example.org:4533"))));
     QVERIFY(!httpAllowed(QUrl(QStringLiteral("http://192.0.2.1:4533"))));

@@ -25,6 +25,10 @@ One server's catalogue is one SQLite file of its own, never the library's file: 
 albums, the playlists with their songs in order. It also holds, in later packages, what is waiting
 to be sent and the pins. Opening a file that does not exist creates it and its tables.
 
+(round 2) The file is made readable and writable by its owner only (0600), and a folder the
+catalogue makes for it, 0700; a folder that was there is left as it is. The file carries a schema
+version (`PRAGMA user_version`, 1).
+
 ## RM-TRACK
 
 A song becomes a `LibraryTrack`:
@@ -52,7 +56,20 @@ What it read is stored in one transaction at its end. Only a **completed** sync 
 the songs, albums and playlists it did not see. A sync that stops part-way (a cut connection, an
 error, a timeout) stores nothing and removes nothing, and its report says why.
 
+(round 2) A pass also stops, storing nothing, when:
+- an `ok` answer lacks the object its endpoint answers with (`searchResult3`, `albumList2`,
+  `playlists`, `playlist`, `scanStatus`): that is not an empty library;
+- a full page holds no song (or album) the pass has not read already: the server is not paging, and
+  asking on would never end.
+
 `start()` returns at once; the report comes from the event loop as `finished`.
+
+## RM-SCAN
+
+(round 2) A pass asks `getScanStatus` before its first page and after its last playlist. It stops,
+storing nothing, when the server is scanning at either time, or when `lastScan` or `count` differ
+between the two: the pages were read from a library that changed under them, and a completed pass
+would remove songs still on the server and keep songs gone from it.
 
 ## RM-AUTH
 
@@ -60,7 +77,12 @@ Every request carries `apiKey` and none of `u`, `p`, `t` or `s` (Navidrome answe
 mix); `c=linuxBee`, with no version in it, so that the server keeps one player for it; `v=1.16.1`;
 `f=json`; and the header `User-Agent: linuxBee/<version>`.
 
-When the server answers error 40, 43 or 44, the sync stops at once with "Navidrome refused the
+(round 2) Every request is a `POST` whose parameters are a form body (`application/x-www-form-
+urlencoded`; the server's `formPost` extension), so that the key is in no address: not in a log of
+the server or a proxy, not in a library's error text. No redirect is followed.
+
+When the server answers an error from 40 to 44 (round 2: 41 and 42 too, which are ways of signing
+in that are not taken), the sync stops at once with "Navidrome refused the
 key.", and from then on that Sync asks the server nothing: each `start()` answers the same at once.
 Five failed logins in 20 s lock the user out of his own server for 20 s, the right key included, so
 a refused key is never tried again by itself; a new key makes a new Sync.
@@ -70,18 +92,29 @@ a refused key is never tried again by itself; a new key makes a new Sync.
 A request with no answer within 10 s (or the time `setTimeoutMs` set) ends the sync with
 "Navidrome did not answer.", and stores nothing.
 
+(round 2) The time bounds the whole answer, not only the silence between two bytes: a server that
+sends one byte a second is cut at the time all the same. An answer that ends before its stated
+length ends the sync with "Navidrome's answer was cut short.".
+
+## RM-SIZE
+
+(round 2) An answer longer than 64 MiB is not read on (a page of 1000 songs is about 1 MB): the
+sync ends, storing nothing, with "Navidrome gave an answer linuxBee could not read.".
+
 ## RM-ONLY
 
 When the environment holds `LINUXBEE_REMOTE_ONLY` (a list of hosts, by commas), the client reaches
 those hosts and no other: an address with another host ends the sync before any connection, with
-words naming the host. The tests set it to `127.0.0.1` for every test, so that no test can reach a
+words naming the host. (round 2) Set and empty, it means this machine only (`127.0.0.1`, `::1`,
+`localhost`), never "anything". The tests set it to `127.0.0.1` for every test, so that no test can reach a
 real server, whatever is in the keyring of the one who runs them.
 
 ## RM-HTTP
 
-Plain `http` is allowed only to loopback (`127.0.0.0/8`, `::1`, `localhost`) and to the tailnet
-(`100.64.0.0/10`, `fd7a:115c:a1e0::/48`, and names ending in `.ts.net`), whose traffic WireGuard
-encrypts. Any other address must be `https`; an `http` one ends the sync before any connection with
+Plain `http` is allowed only to loopback (`127.0.0.0/8`, `::1`, `localhost`) and to the tailnet's
+addresses (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`), whose traffic WireGuard encrypts. (round 2) A
+name is not enough, `*.ts.net` included: a name can resolve to any address, so a server reached by
+name needs `https` (Tailscale gives `*.ts.net` names certificates). Any other address must be `https`; an `http` one ends the sync before any connection with
 words saying https is needed. No other scheme is accepted.
 
 ## RM-SECRET
