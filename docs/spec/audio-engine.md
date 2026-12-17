@@ -146,6 +146,12 @@ the volume times its own file's gain, the product held between 0 and 1,
 so at a join the factor changes at the join's sample. A change of volume
 or gain never changes the next file or its token.
 
+A change of volume or gain applies to samples handed over from then on,
+the next file's included: its head already with the sink (up to the
+sink's buffer, 250 ms on the owner's machine) keeps the factor it was
+handed at. The player telling the volume and factor again at `advanced`
+cannot reach those samples either (the review of G-1, item 3).
+
 ## AE-NEXT
 
 `setNext(path, gain, token)` names the file to follow the loaded one
@@ -165,6 +171,15 @@ too; `seek` keeps it (AE-SEEK).
   the next one the ordinary way, which reports what is wrong with it.
 - A backend that does not join (the default of `AudioBackend`) ignores
   all of this and never emits `advanced`.
+
+## AE-READER
+
+`setTagReader(reader)` sets how the engine reads a file's tags: `readTags`
+until one is set. It is called for the file loaded, on the engine's
+thread, and for the next file on a thread of its own (AE-NEXT), so a
+reader must be safe on any thread. It is there for tests: a reader that
+stalls stands in for a dead mount, which no test machine has (G-1L; the
+review of G-1, item 1).
 
 ## AE-JOIN
 
@@ -190,6 +205,12 @@ is handed over, and when the sink has played the loaded file's last
 sample it is stopped, dropping the next file's head, the final position
 is reported, and `ended()` comes, not `advanced`. A `setNext` of the same
 path keeps the join, with its new token and gain.
+
+Once a join is taken back, a `setNext` of any path is ignored until the
+loaded file has ended: the player's ordinary load follows the end. A
+`setNext` of another path in the window takes the join back and is not
+kept as the next file either (the review of G-1, item 7: both end the
+loaded file whole and play no wrong sample).
 
 ## AE-BOUND
 
@@ -220,6 +241,15 @@ session's (`moved()`), no new join is made: a next file with nothing
 handed over yet is dropped, the loaded file ends with `ended()`, and the
 player's ordinary load opens a session on the new device. A join already
 made goes on.
+
+## AE-KNOWN-STOPWAIT
+
+Known, not reproduced (the review of G-1, item 6): ending an ffmpeg waits
+up to 1 s for it to go. A next file's ffmpeg in uninterruptible sleep on
+a dead network mount would hold the engine's thread that long on
+`clearNext`, a seek or a join taken back, while the loaded file plays (a
+gap of up to 1 s). Bounding it means leaving the child to be reaped
+later, which no test machine can show; it waits for a report.
 
 ## AE-STOP
 

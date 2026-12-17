@@ -230,6 +230,46 @@ static bool nameIsInTheTrash(const QString &folder, const QString &name)
     return false;
 }
 
+// FD-INTRASH: the real path of the folder a file is in, whether or not it can be written, or an
+// empty string when there is none.
+static QString realFolderOf(const QString &path)
+{
+    return QFileInfo(QFileInfo(path).absolutePath()).canonicalFilePath();
+}
+
+// FD-INTRASH: whether this real folder, or any folder above it, is the same folder (device and file
+// number, never the same text) as a trash a file in it could go to. A trash that is a link counts
+// as the folder it leads to. Nothing is opened, written or removed.
+static bool inATrash(const QString &realFolder)
+{
+    const QString dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    if (realFolder.isEmpty() || dataHome.isEmpty())
+        return false;
+    std::vector<struct stat> trashes;
+    for (const QString &one : trashesFor(realFolder, dataHome + QStringLiteral("/Trash"))) {
+        const QByteArray name = QFile::encodeName(one);
+        struct stat link;
+        struct stat st;
+        if (::lstat(name.constData(), &link) == 0 && ::stat(name.constData(), &st) == 0)
+            trashes.push_back(st);
+    }
+    QString at = realFolder;
+    while (!trashes.empty()) {
+        struct stat here;
+        if (::stat(QFile::encodeName(at).constData(), &here) == 0) {
+            for (const struct stat &trash : trashes) {
+                if (trash.st_dev == here.st_dev && trash.st_ino == here.st_ino)
+                    return true;
+            }
+        }
+        const QString above = QFileInfo(at).absolutePath();
+        if (above == at)
+            break;
+        at = above;
+    }
+    return false;
+}
+
 // Sends one file to the desktop's trash, or to the stand-in for it, and says what became of it.
 // QFile::moveToTrash fails while the trash folders are missing, as on a fresh account, so they are
 // made first, the way a file manager makes them.
@@ -243,6 +283,9 @@ SendResult sendToTrashWith(const QString &path, QString *pathInTrash, const Tras
         return SendResult::NotTaken;
     const QString dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     if (dataHome.isEmpty())
+        return SendResult::NotTaken;
+    // FD-INTRASH: a file in a trash is never handed to the mover, and nothing is made or written.
+    if (inATrash(folder))
         return SendResult::NotTaken;
     const QString trash = dataHome + QStringLiteral("/Trash");
     if (!QDir().mkpath(trash + QStringLiteral("/files"))
@@ -322,6 +365,10 @@ QList<TrashOutcome> moveFilesToTrashWith(const QStringList &paths, const TrashMo
         } else if (!info.isFile()) {
             outcome.status = TrashOutcome::Status::Refused;
             outcome.reason = QStringLiteral("not a regular file");
+        } else if (inATrash(realFolderOf(path))) {
+            // FD-INTRASH: after the checks above, before the folder is checked for writing.
+            outcome.status = TrashOutcome::Status::Refused;
+            outcome.reason = QStringLiteral("it is in the trash already");
         } else {
             QString inTrash;
             if (usableFolder(path).isEmpty()) {

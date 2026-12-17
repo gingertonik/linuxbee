@@ -43,6 +43,7 @@ For each path, in this order:
 | not there | `NotThere` | no trash entry is made |
 | a folder | `Refused`, reason `a folder` | nothing in it is touched |
 | anything else that is not a regular file (a pipe, a device) | `Refused`, reason `not a regular file` | it is not opened |
+| a regular file in a trash (FD-INTRASH) | `Refused`, reason `it is in the trash already` | it is not handed to the trash; nothing in any trash changes |
 | a regular file | sent to the trash: `Trashed`, with `pathInTrash`; or `Failed`, reason `the trash did not take it` | |
 
 A file is never opened or read to decide this.
@@ -61,6 +62,39 @@ name is taken), and its record names the path it came from, so that
 restoring it puts it back.
 
 A refusal or a failure does not stop the rest.
+
+## FD-INTRASH: a file already in a trash
+
+**Why:** the desktop library, asked to send a file that is already in its trash's `files` folder,
+"moves" it onto itself. It said it went (`trashed: X -> X`), and the file was found under another name.
+Its record still named the old name, so restore was broken, and the tidy (FD-TIDY) took the record
+away after its age, leaving a file with no record. (Audit of 2026-12-16, F1, reproduced on btrfs.)
+
+**When a file is in a trash:** its real folder (the folder's canonical path, as FD-SEND finds it), or
+any folder above that one, is the same folder as one of the trashes a file in that folder can go to.
+Those trashes are:
+- the data folder's `Trash`;
+- the disk's `TOP/.Trash/UID`;
+- the disk's `TOP/.Trash-UID`.
+
+"The same folder" means the same device and file number, never the same text. So the rule covers:
+- a file in `files`;
+- a file in a folder that was trashed whole;
+- a record in `info`;
+- each of these reached through a linked folder or a path with `.` or `..` in it.
+
+A folder that is only named like a trash (`Music/Trash/files`) is not a trash.
+
+**What happens to such a file:**
+- **`moveFilesToTrash` refuses it:** `Refused`, reason `it is in the trash already`. The check comes
+  after the checks for a link, a missing file, a folder and a file that is not regular, and before the
+  file's folder is checked for writing.
+- **`sendToTrashWith`**, the one helper every caller shares (the organiser's replaced file included),
+  answers `NotTaken` without asking the mover, and `pathInTrash` is not written.
+- **Nothing in any trash changes:** no file, no name and no record.
+
+**FD-STAYED is not touched.** It still refuses the source's own name. It is now reached only when a
+mover names a place for a file that is not in a trash.
 
 ## FD-NAMES: names the trash cannot take
 
