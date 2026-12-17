@@ -137,7 +137,12 @@ over and being heard would start the next track over.
 
 Gapless (G-2; design-13, G-PLAYER). While a track plays, the player
 tells the backend what the queue would play next by itself
-(`peekNext(true)`):
+(`peekNext(true)`). It does so while the queue's current entry is the
+track playing, and also while the queue has no current entry (round 2: it
+was cleared, or the playing entry was removed; the track plays on, X-QUEUE,
+and at its end `next(true)` goes on from the remembered place, which
+`peekNext(true)` names). It does not while the player itself moves the
+queue:
 
 - With such an entry, and stop after current off: `setNext` with its
   path, its factor (X-VOLUME) and a fresh token. It is named for every
@@ -155,7 +160,10 @@ tells the backend what the queue would play next by itself
   again, and the entry after it named.
 - `advanced` with another token (a `setNext` that crossed the join on
   the way to the backend): as `ended()`, so the queue's own next entry
-  is loaded and played (a gap, but the right track).
+  is loaded and played (a gap, but the right track). The start of the
+  file that was joined may be heard first: up to about 14 ms of it,
+  measured (round 2). The same holds for stop after current turned on,
+  or the queue cleared, after that file was joined.
 - `advanced` while stopped is ignored.
 
 A backend that does not join never emits `advanced`, and the player
@@ -169,6 +177,11 @@ takes its new path as `currentPath()`. The backend is told nothing:
 the file it has open is the same file. The state, the position and
 the time heard stay; `trackChanged` is not emitted. The play or skip
 is counted, when the track ends, under the new path.
+
+Known, and left (round 2): when the entry named as the next is renamed,
+it is not named again, so the backend keeps the old path. If its file
+has moved before its ffmpeg starts, the join is not made and the queue's
+next is loaded as at an ordinary end: a gap, but the right track.
 
 ## X-LISTEN
 

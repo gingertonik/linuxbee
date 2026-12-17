@@ -73,13 +73,16 @@ a `load` or `stop` is not emitted once that call has been made
 
 ## AT-JOIN
 
-A `seek` sent before this side has emitted the `advanced` of a join the
-inner backend has made does not reach the inner backend: it was meant
-for the file that was playing, and over there the next file is playing
-by then (design-13 §8, change 3). Joins are counted as seeks are
-(AT-SEEK): each call carries how many `advanced` reports this side had
-emitted when it was sent, and the inner side drops a `seek` whose count
-is behind its own.
+A `seek` or a `setGain` sent before this side has emitted the
+`advanced` of a join the inner backend has made does not reach the inner
+backend: it was meant for the file that was playing, and over there the
+next file is playing by then (design-13 §8, change 3). The caller sends
+the next file's own factor on `advanced` (X-VOLUME). `setVolume` is the
+user's, for whatever sounds, and always goes across. Joins are counted
+as seeks are (AT-SEEK): each such call carries how many `advanced`
+reports this side had emitted when it was sent, and the inner side drops
+one whose count is behind its own. A `load` or a `stop` starts both
+counts again, on both sides (round 2; the review's K11).
 
 ## AT-END
 
