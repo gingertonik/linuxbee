@@ -79,6 +79,15 @@ error of it (an I/O or fatal error), or it has played nothing for 3 s
 while it held something to play and was not paused (a stall). False with
 no session, and for a session that has nothing to play.
 
+A pause, and its end, start the 3 s again (round 2): paused time is no
+stall, and the first look after a resume may come before the device has
+played anything again. A device that takes more than 3 s to start
+playing a new session (a headset still changing its mode) reads as a
+stall once, and costs one new session and what the first one held.
+`moved()` is not locked by any test: no row reaches the system's list of
+devices without a device; it was tried by the review of G-1c on a
+private sound server only.
+
 ## AD-MOVED
 
 `moved()` is true while a session is running and the system's default
