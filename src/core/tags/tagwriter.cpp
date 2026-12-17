@@ -1208,11 +1208,13 @@ void giveWhatTheOriginalHad(const QString &copyPath, const QString &original)
     struct stat had { };
     if (::stat(originalName.constData(), &had) != 0)
         return;
-    if (::chmod(copyName.constData(), had.st_mode & 07777) != 0)
-        return;
+    // The owner goes first: a change of owner by an ordinary user clears setuid and setgid,
+    // so the mode, with all twelve bits, is set after it.
     if (::chown(copyName.constData(), had.st_uid, had.st_gid) != 0) {
         // The file stays the user's own; WS-KEEP says the save still succeeds.
     }
+    if (::chmod(copyName.constData(), had.st_mode & 07777) != 0)
+        return;
 
     const ssize_t listed = ::listxattr(originalName.constData(), nullptr, 0);
     if (listed <= 0)

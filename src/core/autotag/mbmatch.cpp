@@ -47,18 +47,12 @@ int leadingNumber(const QString &text)
     return ok ? number : -1;
 }
 
-// M-MATCH: the points for one file against one release track, 0 to 9.
-int pairScore(const LocalTrack &file, const ReleaseTrack &track)
+// M-MATCH: the points for one file against one release track, 0 to 9. severalDiscs is true when the
+// release's tracks are on more than one disc (read from the tracks, not from a disc count, which a
+// parse can leave 0).
+int pairScore(const LocalTrack &file, const ReleaseTrack &track, bool severalDiscs)
 {
     int score = 0;
-
-    // Track number and disc: 3 when both agree. A file with no Disc# is disc 1.
-    int disc = leadingNumber(file.tags.first(QStringLiteral("Disc#")));
-    if (disc < 0)
-        disc = 1;
-    if (leadingNumber(file.tags.first(QStringLiteral("Track#"))) == track.position
-        && disc == track.disc)
-        score += 3;
 
     // Title: 4 when equal after folding, 2 when one holds the other. Blank never counts.
     const QString fileTitle = folded(file.tags.first(QStringLiteral("Title")));
@@ -78,6 +72,17 @@ int pairScore(const LocalTrack &file, const ReleaseTrack &track)
             score += 2;
         else if (apart <= 10000)
             score += 1;
+    }
+
+    // Track number and disc: 3 when the number agrees and so does the disc. A file with a Disc#
+    // agrees when it equals the track's disc. A file with no Disc# agrees on a release of one disc,
+    // and on a release of several discs only when its title or length (the points above) also
+    // point at this same track; with neither, nothing says which disc it is on.
+    if (leadingNumber(file.tags.first(QStringLiteral("Track#"))) == track.position) {
+        const int disc = leadingNumber(file.tags.first(QStringLiteral("Disc#")));
+        const bool discAgrees = disc >= 0 ? disc == track.disc : (!severalDiscs || score > 0);
+        if (discAgrees)
+            score += 3;
     }
     return score;
 }
@@ -105,6 +110,12 @@ QList<TrackMatch> matchTracks(const QList<LocalTrack> &local, const Release &rel
     if (!release.ok)
         return result;
 
+    // "Several discs" is read from the tracks themselves.
+    bool severalDiscs = false;
+    for (const ReleaseTrack &track : release.tracks)
+        if (track.disc != release.tracks.first().disc)
+            severalDiscs = true;
+
     // Every pair that reaches 3 points counts; the best are taken first.
     struct Pair {
         int score;
@@ -114,7 +125,7 @@ QList<TrackMatch> matchTracks(const QList<LocalTrack> &local, const Release &rel
     std::vector<Pair> pairs;
     for (int f = 0; f < local.size(); ++f) {
         for (int t = 0; t < release.tracks.size(); ++t) {
-            const int score = pairScore(local.at(f), release.tracks.at(t));
+            const int score = pairScore(local.at(f), release.tracks.at(t), severalDiscs);
             if (score >= 3)
                 pairs.push_back({ score, f, t });
         }

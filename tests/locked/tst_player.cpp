@@ -5,6 +5,10 @@
 // Expected values are rules in docs/spec/player.md (X-x). The backend here
 // is a stand-in that writes down what it is told and reports what the test
 // makes it report; no sound is involved and no clock.
+//
+// Relocked by the planner for G-2 (design-13 §8, change 1): X-VOLUME gives the backend the user's
+// volume (setVolume) and the track's factor (setGain) apart. `volume` below is the level the backend
+// plays at, their product held between 0 and 1, so the rows read as before.
 #include <QSignalSpy>
 #include <QtTest>
 
@@ -23,13 +27,25 @@ class Tape : public AudioBackend {
     Q_OBJECT
 public:
     QStringList log;
-    double volume = -1;
+    double volume = -1; // the level heard: the volume given times the gain given, held to 0..1
+    double givenVolume = -1;
+    double givenGain = 1.0;
     void load(const QString &path) override { log.append(QStringLiteral("load ") + path); }
     void play() override { log.append(QStringLiteral("play")); }
     void pause() override { log.append(QStringLiteral("pause")); }
     void stop() override { log.append(QStringLiteral("stop")); }
     void seek(qint64 ms) override { log.append(QStringLiteral("seek %1").arg(ms)); }
-    void setVolume(double linear) override { volume = linear; }
+    void setVolume(double linear) override
+    {
+        givenVolume = linear;
+        volume = qBound(0.0, givenVolume * givenGain, 1.0);
+    }
+    void setGain(double gain) override
+    {
+        givenGain = gain;
+        if (givenVolume >= 0)
+            volume = qBound(0.0, givenVolume * givenGain, 1.0);
+    }
 
     // What a real backend would report.
     void at(qint64 ms) { emit positionChanged(ms); }

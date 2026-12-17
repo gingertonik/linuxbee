@@ -62,6 +62,38 @@ nothing.
 `idle()` is true when the device has played everything it was given (its
 buffer is empty), and always when there is no session.
 
+## AD-QUEUED
+
+`queuedBytes()` is what the session's buffer holds: its size less what
+it would take now, in whole frames; 0 when there is no session. A paused
+session still holds it (nothing is played while paused). It is what has
+not yet left Qt's buffer for the sound server, which is
+`processedUSecs()`'s lag behind what was written (the gapless consult,
+measured on 564 of 564 samples). The sound server's own latency after
+that (about one quantum and the device's period here) is not in it.
+
+## AD-LOST
+
+`failed()` is true while a session is running and either Qt reports an
+error of it (an I/O or fatal error), or it has played nothing for 3 s
+while it held something to play and was not paused (a stall). False with
+no session, and for a session that has nothing to play.
+
+A pause, and its end, start the 3 s again (round 2): paused time is no
+stall, and the first look after a resume may come before the device has
+played anything again. A device that takes more than 3 s to start
+playing a new session (a headset still changing its mode) reads as a
+stall once, and costs one new session and what the first one held.
+`moved()` is not locked by any test: no row reaches the system's list of
+devices without a device; it was tried by the review of G-1c on a
+private sound server only.
+
+## AD-MOVED
+
+`moved()` is true while a session is running and the system's default
+output is no longer the device it was started on (Qt says when the
+outputs change). False with no session.
+
 ## AD-STOP
 
 `stop()` ends the session at once and drops what was buffered. Destroying

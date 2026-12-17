@@ -4,6 +4,7 @@
 #include <QFile>
 
 #include <cerrno>
+#include <cstring>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -17,6 +18,18 @@ namespace linuxbee::tags {
 namespace {
 
 const CopyIo *g_io = nullptr;
+
+// WORDS-COPY: why a copy could not be made, from the errno saved at the failure.
+QString copyWords(int why)
+{
+    if (why == EACCES || why == EPERM)
+        return QStringLiteral("the folder could not be written");
+    if (why == EROFS)
+        return QStringLiteral("the disk is read-only");
+    if (why == ENOSPC)
+        return QStringLiteral("the disk is full");
+    return QString::fromLocal8Bit(std::strerror(why));
+}
 
 }
 
@@ -35,17 +48,21 @@ CopyIo::CopyIo()
 
 QString copyToNewFile(const QString &from, const QString &to, const CopyIo &io)
 {
-    const QString failed = QStringLiteral("the copy could not be made");
     const QByteArray source = QFile::encodeName(from);
     const QByteArray target = QFile::encodeName(to);
 
     const int in = io.open(source.constData(), O_RDONLY | O_CLOEXEC, 0);
-    if (in < 0)
-        return failed;
+    if (in < 0) {
+        const int why = errno;
+        if (why == EACCES || why == EPERM)
+            return QStringLiteral("the file could not be read");
+        return copyWords(why);
+    }
     struct stat sourceInfo { };
     if (io.fstat(in, &sourceInfo) != 0) {
+        const int why = errno;
         io.close(in);
-        return failed;
+        return copyWords(why);
     }
 
     // WS-COPY: a new file, made here and only here. Anything at the name (a file, a link, a link
@@ -57,7 +74,7 @@ QString copyToNewFile(const QString &from, const QString &to, const CopyIo &io)
         io.close(in);
         if (why == EEXIST)
             return QStringLiteral("another file is at the copy's name");
-        return why == ENOSPC ? QStringLiteral("the disk is full") : failed;
+        return copyWords(why);
     }
 
     // SAFE-COPY-2, WS-COPY: the mode is the source's exactly, set before any byte goes in (the
@@ -117,7 +134,7 @@ QString copyToNewFile(const QString &from, const QString &to, const CopyIo &io)
     if (io.lstat(target.constData(), &now) == 0 && now.st_dev == made.st_dev
         && now.st_ino == made.st_ino)
         io.unlink(target.constData());
-    return why == ENOSPC ? QStringLiteral("the disk is full") : failed;
+    return copyWords(why);
 }
 
 void setSaveCopyIo(const CopyIo *io)

@@ -19,6 +19,9 @@ public:
     qint64 bytesFree() const override;
     qint64 write(const char *data, qint64 bytes) override;
     bool idle() const override;
+    qint64 queuedBytes() const override; // AD-QUEUED
+    bool failed() const override; // AD-LOST
+    bool moved() const override; // AD-MOVED
 
     bool isStarted() const;
     PcmFormat format() const; // of the running session; { 0, 0 } when not started

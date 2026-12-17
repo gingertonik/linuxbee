@@ -32,7 +32,13 @@ that there is something to write:
    (LOCK-WHOLE); otherwise `Failed` with the one problem line
    `the copy for the save could not be made: ` and the copy's own words
    (SAFE-COPY-2): `another file is at the copy's name` when the name was
-   taken, or `the copy could not be made`. Nothing at the
+   taken; otherwise why (WORDS-COPY; the review of SAFE-COPY-2 found
+   `the copy for the save could not be made: the copy could not be
+   made`): `the file could not be read` when the file itself cannot be
+   opened to read, `the folder could not be written` when a file cannot
+   be made there (refused), `the disk is read-only`, `the disk is full`,
+   and for any other error the system's own words. The line never says
+   `could not be made` twice. Nothing at the
    copy's name is removed after a failed copy: the copy takes away its own
    partial file, so whatever is at the name then is another program's
    (LOCK-WHOLE round 2).
@@ -239,7 +245,13 @@ and a test that changes a member puts the default back afterwards.
 The new version has the original's permission bits and extended
 attributes. Its owner and group are set to the original's where the
 system allows that; where it does not, the file becomes the user's own
-and the save still succeeds. Its modification time follows W-MTIME: with
+and the save still succeeds. The permission bits are all twelve,
+setuid, setgid and sticky included (KEEP-MODE; the review of
+SAFE-COPY-2, item 2: they were lost, because the owner was set after
+the mode, and a change of owner by an ordinary user, even to the same
+one, clears setuid and setgid). So the owner is set first and the mode
+after it. The system may still refuse setgid for a group the user is
+not in; that is the system's, and the save still succeeds. Its modification time follows W-MTIME: with
 `keepModificationTime` it is the original's, otherwise the time of the
 save.
 
