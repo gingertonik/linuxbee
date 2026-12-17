@@ -15,12 +15,14 @@
 #include "tagtools/searchreplacepanel.h"
 #include "tagtools/tagtooldialog.h"
 #include "tagundo/tagundo.h"
+#include "tags/tagreader.h"
 
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QLockFile>
 #include <QStandardPaths>
 #include <QSet>
@@ -232,6 +234,9 @@ struct ToolsShell::Private {
             p->changeOpen = true;
             p->notKeptNames.clear(); // a dialog closed without a message tells nothing later
             p->notKeptFiles = 0;
+            p->refused.clear(); // TS-STALE: counted for this dialog only
+            p->refusedSaid = 0;
+            p->savedCount = 0;
             p->undo->begin(name);
         }
         ~Step()
@@ -248,9 +253,35 @@ struct ToolsShell::Private {
     QSet<QString> notKeptNames;
     int notKeptFiles = 0;
 
+    // TS-STALE: the fields the library held for each path the dialog was given, the id it
+    // is held under, and what this dialog's saves refused because the file had changed.
+    struct Held {
+        qint64 id = 0;
+        QMap<QString, QStringList> fields;
+    };
+    QHash<QString, Held> held;
+    QList<qint64> refused; // ids, each once, in the order refused
+    int refusedSaid = 0; // how many of `refused` the last message named
+    int savedCount = 0; // tracks saved by this dialog so far
+
     TagUndo::Writer saver()
     {
         return [this](const QString &path, const TagChanges &changes) {
+            // TS-STALE: just before the write, the file's tags are read again. A file that is not
+            // there, or not audio, is left to the writer to answer.
+            const auto was = held.constFind(path);
+            if (was != held.cend()) {
+                const ReadResult now = readTags(path, ReadOptions { false, false });
+                if (now.status == ReadResult::Status::Ok && now.tags.fields != was->fields) {
+                    if (!refused.contains(was->id))
+                        refused.append(was->id);
+                    WriteResult changed;
+                    changed.status = WriteResult::Status::ChangedOnDisk;
+                    changed.problems.append(QCoreApplication::translate(
+                        "linuxbee::ui::ToolsShell", "changed on disk since the library read it"));
+                    return changed;
+                }
+            }
             const WriteResult result = undo->write(path, changes);
             if (result.status == WriteResult::Status::Ok && !result.notKept.isEmpty()) {
                 ++notKeptFiles;
@@ -261,6 +292,49 @@ struct ToolsShell::Private {
             }
             return result;
         };
+    }
+
+    // TS-STALE: the files refused read again, and the words about them. Empty when none was
+    // refused. `someSaved` picks the form that follows "Saved tags of N tracks".
+    QString takeRefused(bool someSaved)
+    {
+        for (const qint64 id : std::as_const(refused))
+            library->refresh(id);
+        refusedSaid = int(refused.size());
+        if (refused.isEmpty())
+            return QString();
+        if (someSaved)
+            return refused.size() == 1
+                ? QCoreApplication::translate("linuxbee::ui::ToolsShell",
+                      "; 1 file not saved: it changed on disk since the library read it")
+                : QCoreApplication::translate("linuxbee::ui::ToolsShell",
+                      "; %1 files not saved: they changed on disk since the library read them")
+                      .arg(refused.size());
+        return refused.size() == 1
+            ? QCoreApplication::translate("linuxbee::ui::ToolsShell",
+                  "No tags were saved: 1 file changed on disk since the library read it")
+            : QCoreApplication::translate("linuxbee::ui::ToolsShell",
+                  "No tags were saved: %1 files changed on disk since the library read them")
+                  .arg(refused.size());
+    }
+
+    // TS-STALE: after the dialog, a refusal no message has named yet (nothing was saved after it).
+    void sayRefused()
+    {
+        if (refused.size() <= refusedSaid)
+            return;
+        if (savedCount > 0)
+            showMessage(savedText(savedCount) + takeRefused(true) + takeNotKept());
+        else
+            showMessage(takeRefused(false) + takeNotKept());
+    }
+
+    static QString savedText(qsizetype count)
+    {
+        return count == 1
+            ? QCoreApplication::translate("linuxbee::ui::ToolsShell", "Saved tags of 1 track")
+            : QCoreApplication::translate("linuxbee::ui::ToolsShell", "Saved tags of %1 tracks")
+                  .arg(count);
     }
 
     // The text that goes on a save message, empty when nothing was lost; forgets it.
@@ -308,6 +382,7 @@ struct ToolsShell::Private {
     std::optional<QList<EditTarget>> targetsFor(const QList<qint64> &ids)
     {
         QList<EditTarget> targets;
+        held.clear();
         for (const qint64 id : ids) {
             const auto look = library->readTrack(id);
             if (look.failed()) {
@@ -322,6 +397,7 @@ struct ToolsShell::Private {
             target.id = track->id;
             target.path = track->path;
             target.tags = track->tags;
+            held.insert(target.path, Held { target.id, track->tags.fields });
             // TS-TOOLS, Pictures: the library keeps only a count, so each picture
             // becomes an entry without data, as a read without picture data gives.
             for (int i = 0; i < track->pictureCount; ++i)
@@ -345,6 +421,7 @@ struct ToolsShell::Private {
             [this](const QList<qint64> &saved) { tagsSaved(saved); });
         const Step step(this, dialog.windowTitle());
         presenter(&dialog);
+        sayRefused();
     }
 
     // TS-TAGS: the files written are read again by the library, then the window is told.
@@ -352,13 +429,20 @@ struct ToolsShell::Private {
     {
         if (saved.isEmpty())
             return;
-        for (const qint64 id : saved)
+        savedCount += int(saved.size());
+        for (const qint64 id : saved) {
             library->refresh(id);
-        const QString text = saved.size() == 1
-            ? QCoreApplication::translate("linuxbee::ui::ToolsShell", "Saved tags of 1 track")
-            : QCoreApplication::translate("linuxbee::ui::ToolsShell", "Saved tags of %1 tracks")
-                  .arg(saved.size());
-        showMessage(text + takeNotKept());
+            // TS-STALE: what the library holds now is what a later save in this dialog is checked
+            // against; a refused file keeps the old fields, so it stays refused.
+            for (auto it = held.begin(); it != held.end(); ++it) {
+                if (it->id != id)
+                    continue;
+                const auto look = library->readTrack(id);
+                if (!look.failed() && look.value())
+                    it->fields = look.value()->tags.fields;
+            }
+        }
+        showMessage(savedText(saved.size()) + takeRefused(true) + takeNotKept());
     }
 
     // TS-TOOLS: the tagging-tool dialog with the panel, on the selected tracks, with the
@@ -377,6 +461,7 @@ struct ToolsShell::Private {
             [this](const QList<qint64> &saved) { tagsSaved(saved); });
         const Step step(this, dialog.windowTitle());
         presenter(&dialog);
+        sayRefused();
     }
 
     // TS-TOOLS, TS-SELECTION: with nothing selected the message is given and no panel is made.
