@@ -3,6 +3,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 #include "playback/player.h"
 #include "tags/tagreader.h"
 
@@ -32,6 +34,11 @@ public:
     // AE-QUEUED (G-1b): how much of what was written the sink still holds unplayed, in whole
     // frames. A sink that does not say holds nothing.
     virtual qint64 queuedBytes() const { return 0; }
+    // AE-LOST (G-1c): the session failed (its device went away, or it stalled). A sink that does
+    // not say never fails.
+    virtual bool failed() const { return false; }
+    // AE-MOVED (G-1c): the system plays to another device than this session's.
+    virtual bool moved() const { return false; }
 };
 
 // AE-FORMAT
@@ -43,6 +50,13 @@ QStringList decodeArguments(const QString &path, qint64 startMs, const PcmFormat
 class FfmpegAudioBackend : public AudioBackend {
     Q_OBJECT
 public:
+    // AE-READER (G-1L): how the engine reads a file's tags (readTags by default). For tests: a
+    // reader that stalls stands in for a dead mount. Called on the engine's thread for the file
+    // loaded, and on a thread of its own for the next file, so it must be safe to call from any
+    // thread.
+    using TagReader = std::function<ReadResult(const QString &path)>;
+    void setTagReader(TagReader reader);
+
     // The sink is not owned and must outlive the backend.
     explicit FfmpegAudioBackend(PcmSink *sink, QObject *parent = nullptr,
         const QString &ffmpegProgram = QStringLiteral("ffmpeg"));

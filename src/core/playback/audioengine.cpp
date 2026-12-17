@@ -31,6 +31,10 @@ constexpr qint64 kLowWaterBytes = 1 << 20;
 constexpr qsizetype kErrorTextLimit = 8192;
 // AE-BOUND: a played-out file waits this long for the next one's first samples.
 constexpr qint64 kJoinBoundMs = 500;
+// AE-LOST: a lost session is started again at most this often, and for this long after the first
+// try.
+constexpr qint64 kLostTryMs = 100;
+constexpr qint64 kLostBoundMs = 2000;
 
 }
 
@@ -74,6 +78,9 @@ struct Mailbox {
 }
 
 struct FfmpegAudioBackend::Private {
+    // AE-READER: how a file's tags are read; empty means readTags.
+    FfmpegAudioBackend::TagReader tagReader;
+
     Private(FfmpegAudioBackend *o, PcmSink *s, const QString &program)
         : owner(o)
         , sink(s)
@@ -141,6 +148,9 @@ struct FfmpegAudioBackend::Private {
     bool loaded = false; // a file is loaded and not yet ended, failed or stopped
     bool playing = false; // the sink is started and ffmpeg feeds it
     bool paused = false; // playing, but the sink has been told to pause
+    bool retrying = false; // AE-LOST: a lost session is being started again, and none runs now
+    QElapsedTimer retryClock; // AE-LOST: since the first try (or since play, after a pause)
+    QElapsedTimer retryLast; // AE-LOST: since the last try
     double volume = 1.0; // AE-VOLUME: applied to samples as they are handed over
     PcmFormat format;
     qint64 startMs = 0; // where the current decode started
@@ -264,6 +274,7 @@ struct FfmpegAudioBackend::Private {
             sink->stop();
         playing = false;
         paused = false;
+        retrying = false; // AE-LOST: the tries end with the playing
         loaded = false;
         cur->pending.clear();
     }
@@ -375,8 +386,10 @@ struct FfmpegAudioBackend::Private {
     {
         std::shared_ptr<Mailbox> box = mailbox;
         Private *self = this; // used only inside the queued call, which an engine gone never runs
-        std::thread([box, self, path, serial] {
-            const ReadResult result = readTags(path, ReadOptions { false, false });
+        const FfmpegAudioBackend::TagReader reader = tagReader; // a copy for the thread
+        std::thread([box, self, path, serial, reader] {
+            const ReadResult result
+                = reader ? reader(path) : readTags(path, ReadOptions { false, false });
             QMutexLocker locker(&box->lock);
             if (!box->target)
                 return; // the engine is gone
@@ -414,6 +427,55 @@ struct FfmpegAudioBackend::Private {
             forgetNext();
     }
 
+    // AE-LOST: the sink's session has failed. It is stopped and a new one is started in the same
+    // format (ffmpeg goes on writing that format, so there is no other to ask for); what the failed
+    // session held is lost, and nothing is decoded again. A join made and not yet heard counts as
+    // heard, since the loaded file's end was in what was lost; one taken back ends there. A start
+    // that is refused is tried again at the pump (retryLost), always in the session's own format
+    // (never startSink: its fallback is for a load).
+    void sessionLost()
+    {
+        sink->stop();
+        retryClock.start();
+        retryLast.start();
+        if (!sink->start(format)) {
+            retrying = true;
+            return;
+        }
+        sessionBack();
+    }
+
+    // AE-LOST: while no session runs, a try at most every 100 ms; 2 s after the first with none
+    // taken the file fails with the words of a load that finds no device, and nothing more is
+    // tried.
+    void retryLost()
+    {
+        if (retryClock.elapsed() >= kLostBoundMs) {
+            retrying = false;
+            failLater(QStringLiteral("No audio device could be opened."));
+            return;
+        }
+        if (retryLast.elapsed() < kLostTryMs)
+            return;
+        retryLast.restart();
+        if (!sink->start(format))
+            return;
+        retrying = false;
+        sessionBack();
+    }
+
+    // AE-LOST: a new session runs; what follows is as for a session that failed and started at
+    // once.
+    void sessionBack()
+    {
+        if (nextHanded() > 0) {
+            if (next->revoked)
+                endAtJoin();
+            else
+                joinHeard();
+        }
+    }
+
     void pump()
     {
         if (!playing)
@@ -427,6 +489,19 @@ struct FfmpegAudioBackend::Private {
         }
         if (paused)
             return;
+        // AE-LOST: no session now; nothing is handed over until one starts.
+        if (retrying) {
+            retryLost();
+            return;
+        }
+        // AE-LOST: the session failed; a new one takes over in the same format.
+        if (sink->failed()) {
+            sessionLost();
+            return;
+        }
+        // AE-MOVED: the system plays elsewhere now; no join is made onto this session.
+        if (sink->moved() && next && nextHanded() == 0)
+            forgetNext();
         handOver(*cur);
         const bool curHanded = handedAll(*cur);
         startNextIfDue();
@@ -538,7 +613,8 @@ FfmpegAudioBackend::~FfmpegAudioBackend()
 void FfmpegAudioBackend::load(const QString &path)
 {
     d->halt();
-    const ReadResult result = readTags(path, ReadOptions { false, false });
+    const ReadResult result
+        = d->tagReader ? d->tagReader(path) : readTags(path, ReadOptions { false, false });
     d->cur->path = path;
     d->cur->info = result.tags.audio;
     d->cur->gain = 1.0; // AE-VOLUME: a file's own gain is 1 when it is loaded
@@ -571,6 +647,10 @@ void FfmpegAudioBackend::play()
         if (d->paused) {
             d->paused = false;
             d->sink->setPaused(false);
+            if (d->retrying) { // AE-LOST: play starts the tries, and the 2 s, again
+                d->retryClock.restart();
+                d->retryLast.restart();
+            }
             d->timer.start();
         }
         return;
@@ -625,6 +705,7 @@ void FfmpegAudioBackend::seek(qint64 ms)
         d->failLater(QStringLiteral("No audio device could be opened."));
         return;
     }
+    d->retrying = false; // AE-LOST: a seek that starts a session ends the tries
     if (wasPaused)
         d->sink->setPaused(true);
     d->cur->process.start(d->ffmpegProgram, decodeArguments(d->cur->path, d->startMs, d->format));
@@ -684,6 +765,12 @@ void FfmpegAudioBackend::setNextGain(double gain)
 {
     if (d->next)
         d->next->dec->gain = gain; // the token and the file are kept
+}
+
+// AE-READER: how the engine reads a file's tags (readTags by default).
+void FfmpegAudioBackend::setTagReader(TagReader reader)
+{
+    d->tagReader = std::move(reader);
 }
 
 }
