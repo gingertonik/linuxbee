@@ -159,6 +159,9 @@ void TrashStrayLinksTest::theSourceInsideTheTrash()
 {
     // FD-STAYED: a file that is itself in the trash's files folder is its own "second name".
     // It is the only name the file has: it is never removed.
+    // AMENDED by TRASH-SELF (FD-INTRASH, audit of 2026-12-16): such a file is not handed to the
+    // trash at all. The mover is never asked, and the answer is NotTaken, not StillThere.
+    int asked = 0;
     QDir().mkpath(trash() + QStringLiteral("/info"));
     const QString inside = trash() + QStringLiteral("/files/x.flac");
     QDir().mkpath(trash() + QStringLiteral("/files"));
@@ -170,23 +173,26 @@ void TrashStrayLinksTest::theSourceInsideTheTrash()
     QString where;
     const QStringList spellings { inside, trash() + QStringLiteral("/files/../files/x.flac"), trash() + QStringLiteral("/files/./x.flac") };
     for (const QString &named : spellings) {
-        const TrashMover same = [named](const QString &, QString *place) {
+        const TrashMover same = [named, &asked](const QString &, QString *place) {
+            ++asked;
             *place = named;
             return true;
         };
-        QVERIFY2(sendToTrashWith(inside, &where, same) == SendResult::StillThere, qPrintable(named));
+        QVERIFY2(sendToTrashWith(inside, &where, same) == SendResult::NotTaken, qPrintable(named));
         QCOMPARE(read(inside), QByteArray("the only copy"));
         QCOMPARE(linksTo(inside), 1);
     }
     // Reached through a linked folder, it is still the same name.
     QVERIFY(QFile::link(trash() + QStringLiteral("/files"), m_dir.filePath(QStringLiteral("into-trash-4"))));
     const QString via = m_dir.filePath(QStringLiteral("into-trash-4/x.flac"));
-    const TrashMover same = [inside](const QString &, QString *place) {
+    const TrashMover same = [inside, &asked](const QString &, QString *place) {
+        ++asked;
         *place = inside;
         return true;
     };
-    QVERIFY(sendToTrashWith(via, &where, same) == SendResult::StillThere);
+    QVERIFY(sendToTrashWith(via, &where, same) == SendResult::NotTaken);
     QCOMPARE(read(inside), QByteArray("the only copy"));
+    QCOMPARE(asked, 0);
 }
 
 void TrashStrayLinksTest::aLinkInTheTrashIsLeft()
