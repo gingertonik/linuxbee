@@ -1,6 +1,8 @@
 #include "remote/remote.h"
 
 #include <QDir>
+#include <QFile>
+#include <QFileDevice>
 #include <QFileInfo>
 #include <QHash>
 #include <QHostAddress>
@@ -12,19 +14,19 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
+#include <QTimer>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QUrlQuery>
 
 #include <atomic>
 #include <functional>
 #include <mutex>
 
-// RM-x: docs/spec/remote.md. Nothing in this file prints a request: the API key is in the query of
-// every request (RM-AUTH) and in no other place (RM-SECRET), so neither a QUrl with its query nor
-// a QNetworkReply's errorString (which holds the URL) is ever put in a message.
+// RM-x: docs/spec/remote.md. Nothing in this file prints a request: the API key is in the form body
+// of every request (RM-AUTH, a POST) and in no other place (RM-SECRET), so no address holds it, and
+// a QNetworkReply's errorString is never put in a message.
 namespace linuxbee::remote {
 
 namespace {
@@ -88,8 +90,6 @@ bool httpAllowed(const QUrl &address)
     if (scheme != QLatin1String("http"))
         return false;
     if (host.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0)
-        return true;
-    if (host.endsWith(QLatin1String(".ts.net"), Qt::CaseInsensitive))
         return true;
     QHostAddress ip;
     if (!ip.setAddress(host))
@@ -346,9 +346,25 @@ bool Catalogue::open(const QString &databasePath, const QString &serverKey, QStr
     if (databasePath.isEmpty())
         return fail(QStringLiteral("The catalogue has no file."));
     // The catalogue's own folder is made when it is missing.
+    // RM-STORE: a folder made here is the owner's alone (0700); one that was there is left as it
+    // is.
     const QString folder = QFileInfo(databasePath).absolutePath();
+    QStringList madeHere;
+    for (QString up = folder; !QFileInfo::exists(up); up = QFileInfo(up).absolutePath())
+        madeHere.prepend(up);
     if (!QDir().mkpath(folder))
         return fail(QStringLiteral("The folder of the catalogue could not be made: ") + folder);
+    for (const QString &made : std::as_const(madeHere))
+        QFile::setPermissions(
+            made, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    // The file is made private before SQLite writes into it, and kept so.
+    const QFileDevice::Permissions ownerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+    if (!QFileInfo::exists(databasePath)) {
+        QFile created(databasePath);
+        if (created.open(QIODevice::WriteOnly))
+            created.close();
+    }
+    QFile::setPermissions(databasePath, ownerOnly);
 
     // A name of its own, so that the catalogue never meets the library's connection.
     const QString name
@@ -363,6 +379,7 @@ bool Catalogue::open(const QString &databasePath, const QString &serverKey, QStr
             return fail(QStringLiteral("The catalogue could not be opened: ") + words);
         }
         const QStringList tables {
+            QStringLiteral("PRAGMA user_version = 1"),
             QStringLiteral(
                 "CREATE TABLE IF NOT EXISTS songs (id TEXT PRIMARY KEY, title TEXT, artist TEXT, "
                 "album TEXT, albumId TEXT, albumArtist TEXT, genre TEXT, suffix TEXT, track "
@@ -392,6 +409,7 @@ bool Catalogue::open(const QString &databasePath, const QString &serverKey, QStr
             }
         }
     }
+    QFile::setPermissions(databasePath, ownerOnly);
     d->connection = name;
     d->serverKey = serverKey;
     return true;
@@ -514,24 +532,43 @@ struct Sync::Private {
 
     QNetworkAccessManager network;
     QPointer<QNetworkReply> reply;
+    bool timedOut = false; // RM-TIMEOUT: the whole answer's time ran out
+    bool tooBig = false; // RM-SIZE: the answer passed the cap
 
     Catalogue::Private::Everything read;
+    QSet<QString> seenSongs, seenAlbums; // RM-SYNC: what this pass has read
+    struct Scan {
+        bool known = false;
+        bool scanning = false;
+        QString lastScan;
+        int count = 0;
+    };
+    Scan firstScan; // RM-SCAN
     QList<QString> playlistIds; // the playlists to read one by one
     qsizetype nextPlaylist = 0;
 
     static constexpr int songPage = 1000;
     static constexpr int albumPage = 500;
+    static constexpr qint64 sizeCap = qint64(64) * 1024 * 1024; // RM-SIZE
 
     // Words the report gives.
     static QString refusedWords() { return QStringLiteral("Navidrome refused the key."); }
     static QString silentWords() { return QStringLiteral("Navidrome did not answer."); }
+    static QString unreadableWords()
+    {
+        return QStringLiteral("Navidrome gave an answer linuxBee could not read.");
+    }
+    static QString cutWords() { return QStringLiteral("Navidrome's answer was cut short."); }
 
     // Whether the address may be reached at all: RM-ONLY, then RM-HTTP. Empty when it may.
     QString addressProblem() const;
-    QUrl requestUrl(
-        const QString &endpoint, const QList<std::pair<QString, QString>> &params) const;
+    QUrl requestUrl(const QString &endpoint) const;
+    QByteArray formBody(const QList<std::pair<QString, QString>> &params) const;
+    // `object` is the key an ok answer of this endpoint holds; an ok answer without it is
+    // unreadable.
     void ask(const QString &endpoint, const QList<std::pair<QString, QString>> &params,
-        std::function<void(const QJsonObject &)> then);
+        const QString &object, std::function<void(const QJsonObject &)> then);
+    void scan(bool first);
     void end(const QString &refused);
     void endQueued(const QString &refused);
     void songs(int offset);
@@ -546,10 +583,15 @@ struct Sync::Private {
 QString Sync::Private::addressProblem() const
 {
     const QString host = hostOf(server.address);
-    const QByteArray only = qgetenv("LINUXBEE_REMOTE_ONLY");
-    if (!only.isEmpty()) {
+    // Set and empty is this machine only, never "anything" (RM-ONLY, round 2).
+    if (qEnvironmentVariableIsSet("LINUXBEE_REMOTE_ONLY")) {
+        const QByteArray only = qgetenv("LINUXBEE_REMOTE_ONLY");
+        QStringList names = QString::fromLocal8Bit(only).split(QLatin1Char(','));
+        if (only.trimmed().isEmpty())
+            names = { QStringLiteral("127.0.0.1"), QStringLiteral("::1"),
+                QStringLiteral("localhost") };
         bool listed = false;
-        for (const QString &entry : QString::fromLocal8Bit(only).split(QLatin1Char(','))) {
+        for (const QString &entry : std::as_const(names)) {
             if (entry.trimmed().compare(host, Qt::CaseInsensitive) == 0 && !host.isEmpty())
                 listed = true;
         }
@@ -569,24 +611,35 @@ QString Sync::Private::addressProblem() const
     return { };
 }
 
-QUrl Sync::Private::requestUrl(
-    const QString &endpoint, const QList<std::pair<QString, QString>> &params) const
+QUrl Sync::Private::requestUrl(const QString &endpoint) const
 {
+    // RM-AUTH: no query at all; the parameters go in the form body.
     QUrl url = server.address;
     QString path = url.path();
     while (path.endsWith(QLatin1Char('/')))
         path.chop(1);
     url.setPath(path + QStringLiteral("/rest/") + endpoint + QStringLiteral(".view"));
-    QUrlQuery query;
-    // RM-AUTH: the API key and none of u, p, t, s.
-    query.addQueryItem(QStringLiteral("apiKey"), server.apiKey);
-    query.addQueryItem(QStringLiteral("c"), QStringLiteral("linuxBee"));
-    query.addQueryItem(QStringLiteral("v"), QStringLiteral("1.16.1"));
-    query.addQueryItem(QStringLiteral("f"), QStringLiteral("json"));
-    for (const auto &param : params)
-        query.addQueryItem(param.first, param.second);
-    url.setQuery(query);
+    url.setQuery(QString());
     return url;
+}
+
+QByteArray Sync::Private::formBody(const QList<std::pair<QString, QString>> &params) const
+{
+    // RM-AUTH: the API key and none of u, p, t, s.
+    QList<std::pair<QString, QString>> all {
+        { QStringLiteral("apiKey"), server.apiKey },
+        { QStringLiteral("c"), QStringLiteral("linuxBee") },
+        { QStringLiteral("v"), QStringLiteral("1.16.1") },
+        { QStringLiteral("f"), QStringLiteral("json") },
+    };
+    all.append(params);
+    QByteArray body;
+    for (const auto &item : std::as_const(all)) {
+        if (!body.isEmpty())
+            body += '&';
+        body += QUrl::toPercentEncoding(item.first) + '=' + QUrl::toPercentEncoding(item.second);
+    }
+    return body;
 }
 
 void Sync::Private::end(const QString &refused)
@@ -596,7 +649,8 @@ void Sync::Private::end(const QString &refused)
     playlistIds.clear();
     SyncReport report;
     report.refused = refused;
-    if (catalogue) {
+    // A catalogue destroyed during the pass is not asked (it lists itself only while it lives).
+    if (catalogue && privateOf(catalogue)) {
         report.songs = catalogue->songCount();
         report.albums = catalogue->albumCount();
         report.playlists = catalogue->playlistCount();
@@ -617,23 +671,47 @@ void Sync::Private::endQueued(const QString &refused)
 }
 
 void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, QString>> &params,
-    std::function<void(const QJsonObject &)> then)
+    const QString &object, std::function<void(const QJsonObject &)> then)
 {
-    QNetworkRequest request(requestUrl(endpoint, params));
+    QNetworkRequest request(requestUrl(endpoint));
     request.setHeader(QNetworkRequest::UserAgentHeader,
         QStringLiteral("linuxBee/") + QStringLiteral(LINUXBEE_VERSION));
+    request.setHeader(
+        QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
+    // The silence between two bytes is bounded here; the whole answer below (RM-TIMEOUT).
     request.setTransferTimeout(timeoutMs);
     // A redirect could lead to a host RM-ONLY and RM-HTTP did not judge: none is followed.
     request.setAttribute(
         QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    QNetworkReply *r = network.get(request);
+    timedOut = false;
+    tooBig = false;
+    QNetworkReply *r = network.post(request, formBody(params));
     reply = r;
-    QObject::connect(r, &QNetworkReply::finished, owner, [this, r, then] {
+    // RM-TIMEOUT: one shot for the whole answer, however the bytes come.
+    auto *whole = new QTimer(r);
+    whole->setSingleShot(true);
+    QObject::connect(whole, &QTimer::timeout, r, [this, r] {
+        timedOut = true;
+        r->abort();
+    });
+    whole->start(timeoutMs);
+    // RM-SIZE: an answer past the cap, stated or received, is not read on.
+    QObject::connect(r, &QNetworkReply::downloadProgress, r, [this, r](qint64 got, qint64 total) {
+        if (got > sizeCap || total > sizeCap) {
+            tooBig = true;
+            r->abort();
+        }
+    });
+    QObject::connect(r, &QNetworkReply::finished, owner, [this, r, then, object] {
         r->deleteLater();
         if (reply == r)
             reply.clear();
         if (!running)
             return;
+        if (tooBig)
+            return end(unreadableWords());
+        if (timedOut)
+            return end(silentWords());
         const QNetworkReply::NetworkError failure = r->error();
         const QByteArray body = r->readAll();
         // The server's own words come first: an error answer is JSON with a code.
@@ -643,15 +721,20 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
             = document.object().value(QStringLiteral("subsonic-response")).toObject();
         if (parsed.error == QJsonParseError::NoError && !top.isEmpty()) {
             if (top.value(QStringLiteral("status")).toString() == QLatin1String("ok")
-                && failure == QNetworkReply::NoError)
+                && failure == QNetworkReply::NoError) {
+                // An ok answer without its object is not an empty library.
+                if (!top.contains(object))
+                    return end(unreadableWords());
                 return then(top);
+            }
             if (top.value(QStringLiteral("status")).toString() == QLatin1String("failed")) {
                 const int code = top.value(QStringLiteral("error"))
                                      .toObject()
                                      .value(QStringLiteral("code"))
                                      .toInt();
-                // RM-AUTH: 40, 43 and 44 are a key that is not taken; it is never tried again.
-                if (code == 40 || code == 43 || code == 44) {
+                // RM-AUTH: 40 to 44 are a key, or a way of signing in, that is not taken; it is
+                // never tried again.
+                if (code >= 40 && code <= 44) {
                     refusedKey = true;
                     return end(refusedWords());
                 }
@@ -663,12 +746,39 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
             return end(silentWords()); // RM-TIMEOUT
         if (failure != QNetworkReply::NoError) {
             const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (status >= 200 && status < 300)
+                return end(cutWords()); // a good status, then the transport failed
             if (status > 0)
                 return end(QStringLiteral("Navidrome answered with HTTP %1.").arg(status));
             return end(QStringLiteral("The connection to Navidrome was lost."));
         }
-        end(QStringLiteral("Navidrome gave an answer linuxBee could not read."));
+        end(unreadableWords());
     });
+}
+
+void Sync::Private::scan(bool first)
+{
+    ask(QStringLiteral("getScanStatus"), { }, QStringLiteral("scanStatus"),
+        [this, first](const QJsonObject &top) {
+            const QJsonObject o = top.value(QStringLiteral("scanStatus")).toObject();
+            Scan now;
+            now.known = true;
+            now.scanning = o.value(QStringLiteral("scanning")).toBool();
+            now.lastScan = o.value(QStringLiteral("lastScan")).toString();
+            now.count = o.value(QStringLiteral("count")).toInt();
+            // RM-SCAN: a library being scanned, or changed between the two readings, is not read.
+            if (now.scanning)
+                return end(QStringLiteral("Navidrome is scanning its library; nothing was stored. "
+                                          "Try again when it is done."));
+            if (first) {
+                firstScan = now;
+                return songs(0);
+            }
+            if (now.lastScan != firstScan.lastScan || now.count != firstScan.count)
+                return end(QStringLiteral("Navidrome's library changed while linuxBee read it; "
+                                          "nothing was stored."));
+            finish();
+        });
 }
 
 void Sync::Private::readSong(const QJsonObject &o, Catalogue::Private::Song *s)
@@ -714,20 +824,29 @@ void Sync::Private::songs(int offset)
             { QStringLiteral("albumCount"), QStringLiteral("0") },
             { QStringLiteral("songCount"), QString::number(songPage) },
             { QStringLiteral("songOffset"), QString::number(offset) } },
-        [this, offset](const QJsonObject &top) {
+        QStringLiteral("searchResult3"), [this, offset](const QJsonObject &top) {
             // An empty page has no `song` array: that is no songs, not an error.
             const QJsonArray page = top.value(QStringLiteral("searchResult3"))
                                         .toObject()
                                         .value(QStringLiteral("song"))
                                         .toArray();
+            bool news = false;
             for (const QJsonValue &value : page) {
                 Catalogue::Private::Song song;
                 readSong(value.toObject(), &song);
-                if (!song.id.isEmpty())
-                    read.songs.append(song);
+                if (song.id.isEmpty())
+                    continue;
+                if (!seenSongs.contains(song.id)) {
+                    seenSongs.insert(song.id);
+                    news = true;
+                }
+                read.songs.append(song);
             }
             if (page.size() < songPage)
                 return albums(0);
+            // RM-SYNC: a full page with nothing new means the server is not paging.
+            if (!news)
+                return end(unreadableWords());
             songs(offset + songPage);
         });
 }
@@ -738,11 +857,12 @@ void Sync::Private::albums(int offset)
         { { QStringLiteral("type"), QStringLiteral("alphabeticalByName") },
             { QStringLiteral("size"), QString::number(albumPage) },
             { QStringLiteral("offset"), QString::number(offset) } },
-        [this, offset](const QJsonObject &top) {
+        QStringLiteral("albumList2"), [this, offset](const QJsonObject &top) {
             const QJsonArray page = top.value(QStringLiteral("albumList2"))
                                         .toObject()
                                         .value(QStringLiteral("album"))
                                         .toArray();
+            bool news = false;
             for (const QJsonValue &value : page) {
                 const QJsonObject o = value.toObject();
                 Catalogue::Private::Album album;
@@ -751,38 +871,46 @@ void Sync::Private::albums(int offset)
                 album.artist = o.value(QStringLiteral("artist")).toString();
                 album.year = o.value(QStringLiteral("year")).toInt();
                 album.songCount = o.value(QStringLiteral("songCount")).toInt();
-                if (!album.id.isEmpty())
-                    read.albums.append(album);
+                if (album.id.isEmpty())
+                    continue;
+                if (!seenAlbums.contains(album.id)) {
+                    seenAlbums.insert(album.id);
+                    news = true;
+                }
+                read.albums.append(album);
             }
             if (page.size() < albumPage)
                 return playlists();
+            if (!news)
+                return end(unreadableWords());
             albums(offset + albumPage);
         });
 }
 
 void Sync::Private::playlists()
 {
-    ask(QStringLiteral("getPlaylists"), { }, [this](const QJsonObject &top) {
-        playlistIds.clear();
-        nextPlaylist = 0;
-        for (const QJsonValue &value : top.value(QStringLiteral("playlists"))
-                 .toObject()
-                 .value(QStringLiteral("playlist"))
-                 .toArray()) {
-            const QString id = textOf(value.toObject().value(QStringLiteral("id")));
-            if (!id.isEmpty())
-                playlistIds.append(id);
-        }
-        playlist();
-    });
+    ask(QStringLiteral("getPlaylists"), { }, QStringLiteral("playlists"),
+        [this](const QJsonObject &top) {
+            playlistIds.clear();
+            nextPlaylist = 0;
+            for (const QJsonValue &value : top.value(QStringLiteral("playlists"))
+                     .toObject()
+                     .value(QStringLiteral("playlist"))
+                     .toArray()) {
+                const QString id = textOf(value.toObject().value(QStringLiteral("id")));
+                if (!id.isEmpty())
+                    playlistIds.append(id);
+            }
+            playlist();
+        });
 }
 
 void Sync::Private::playlist()
 {
     if (nextPlaylist >= playlistIds.size())
-        return finish();
+        return scan(false); // RM-SCAN: the second reading, after the last playlist
     const QString id = playlistIds.at(nextPlaylist);
-    ask(QStringLiteral("getPlaylist"), { { QStringLiteral("id"), id } },
+    ask(QStringLiteral("getPlaylist"), { { QStringLiteral("id"), id } }, QStringLiteral("playlist"),
         [this](const QJsonObject &top) {
             const QJsonObject o = top.value(QStringLiteral("playlist")).toObject();
             Catalogue::Private::Playlist list;
@@ -854,6 +982,9 @@ void Sync::start()
         return;
     d->running = true;
     d->read = { };
+    d->seenSongs.clear();
+    d->seenAlbums.clear();
+    d->firstScan = { };
     // RM-AUTH: a refused key is never asked again.
     if (d->refusedKey)
         return d->endQueued(Private::refusedWords());
@@ -869,7 +1000,7 @@ void Sync::start()
         this,
         [this, guard] {
             if (guard && d->running)
-                d->songs(0);
+                d->scan(true); // RM-SCAN: the first reading, before the first page
         },
         Qt::QueuedConnection);
 }
