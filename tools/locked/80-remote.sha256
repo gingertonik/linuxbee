@@ -1,0 +1,4 @@
+f92ae4ad92011d7386fe87ebaa82a62a7412b3d2465c85f675498f7380dd8658  tests/locked/tst_remote_sync.cpp
+ad86626321d8b767bb85c06fd04a8e17f99645c2ec38025d6361a8aabce7d33a  tests/support/fakesubsonic.h
+0190c50eab988115a5a24b22970dbf3210864532199e131e68d39ec2ae2744bc  docs/spec/remote.md
+895ecad4b259fe350217307750c6c0099eba020771f1cc75dc3ef77c89b62edb  src/core/remote/remote.h

@@ -14,6 +14,8 @@ file(GLOB LINUXBEE_TEST_SOURCES CONFIGURE_DEPENDS
 foreach(test_source IN LISTS LINUXBEE_TEST_SOURCES)
   get_filename_component(test_name ${test_source} NAME_WE)
   add_executable(${test_name} ${test_source})
+  # The tests' include root: a test names a support header as "support/<name>.h".
+  target_include_directories(${test_name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(${test_name} PRIVATE linuxbee_core Qt6::Test)
   # L-READFAIL 3: the tests may call the library's old answers, which are marked deprecated.
   target_compile_options(${test_name} PRIVATE -Wno-deprecated-declarations)
@@ -23,7 +25,7 @@ foreach(test_source IN LISTS LINUXBEE_TEST_SOURCES)
   target_compile_definitions(${test_name} PRIVATE
     LINUXBEE_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
   add_test(NAME ${test_name} COMMAND ${test_name})
-  set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  set_tests_properties(${test_name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LINUXBEE_REMOTE_ONLY=127.0.0.1")
 endforeach()
 
 file(GLOB LINUXBEE_CLI_TESTS CONFIGURE_DEPENDS
@@ -35,5 +37,5 @@ foreach(test_script IN LISTS LINUXBEE_CLI_TESTS)
   add_test(NAME ${test_name} COMMAND sh ${test_script} $<TARGET_FILE:linuxbeectl>)
   # A shell test that could not do its work where it is run answers 77: skipped, and shown so.
   set_tests_properties(${test_name} PROPERTIES SKIP_RETURN_CODE 77
-    ENVIRONMENT "LINUXBEE_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data;LINUXBEE_APP=$<TARGET_FILE:linuxbee>;QT_QPA_PLATFORM=offscreen")
+    ENVIRONMENT "LINUXBEE_TEST_DATA=${CMAKE_CURRENT_SOURCE_DIR}/data;LINUXBEE_APP=$<TARGET_FILE:linuxbee>;QT_QPA_PLATFORM=offscreen;LINUXBEE_REMOTE_ONLY=127.0.0.1")
 endforeach()
