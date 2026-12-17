@@ -220,6 +220,13 @@ samples come in time they are joined in the same session (a gap of the
 wait's length); otherwise it is dropped and the loaded file ends with
 `ended()`.
 
+The wait runs once, from the moment the loaded file was played out
+(G-2; the review of G-1: two replacements gave 1,110 ms of silence). A
+`setNext` that replaces the next file during it, or a next file dropped
+during it, does not start it again; only a stop, a load, a seek, a play
+or a join does. A replaced next file that has not answered when the wait
+is over is dropped like the first.
+
 ## AE-LOST
 
 With gapless (AE-JOIN) one session of the sink lasts a whole queue, and

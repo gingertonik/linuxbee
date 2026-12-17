@@ -56,8 +56,22 @@ public:
     void pause() override { log.append(QStringLiteral("pause")); }
     void stop() override { log.append(QStringLiteral("stop")); }
     void seek(qint64 ms) override { log.append(QStringLiteral("seek %1").arg(ms)); }
+    // Relocked by the planner for G-2 (design-13 §8, change 1): X-VOLUME gives the volume (setVolume)
+    // and the track's factor (setGain) apart. `volumes` records the level heard after each, their
+    // product held between 0 and 1, so the rows read as before.
     QList<double> volumes;
-    void setVolume(double v) override { volumes.append(v); }
+    double givenVolume = 1.0;
+    double givenGain = 1.0;
+    void setVolume(double v) override
+    {
+        givenVolume = v;
+        volumes.append(qBound(0.0, givenVolume * givenGain, 1.0));
+    }
+    void setGain(double g) override
+    {
+        givenGain = g;
+        volumes.append(qBound(0.0, givenVolume * givenGain, 1.0));
+    }
     void at(qint64 ms) { emit positionChanged(ms); }
     void lasts(qint64 ms) { emit durationChanged(ms); }
     QStringList take()
