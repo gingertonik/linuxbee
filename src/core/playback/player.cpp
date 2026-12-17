@@ -16,6 +16,9 @@ Player::Player(PlayQueue *queue, AudioBackend *backend, QObject *parent)
     connect(backend, &AudioBackend::durationChanged, this,
         [this](qint64 ms) { d->onBackendDuration(ms); });
     connect(backend, &AudioBackend::ended, this, [this]() { d->onEnded(); });
+    connect(
+        backend, &AudioBackend::advanced, this, [this](quint64 token) { d->onAdvanced(token); });
+    connect(queue, &PlayQueue::nextChanged, this, [this]() { d->updateNext(); });
     connect(backend, &AudioBackend::failed, this,
         [this](const QString &message) { d->onFailed(message); });
 }

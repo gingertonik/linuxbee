@@ -28,16 +28,16 @@ struct PlaybackShell::Private {
     PendingPlays *pending = nullptr;
     QString lastMessage;
     GainOptions::Mode gainMode = GainOptions::Mode::Off;
-    // PS-GAIN speed: the factor last worked out, for the path it was worked out for.
-    bool kept = false;
-    QString keptPath;
-    double keptFactor = 1.0;
+    // PS-GAIN speed: the factors last worked out, by path (the player asks for the playing track's
+    // and the next track's; a few at most).
+    QHash<QString, double> kept;
 
     // PS-GAIN: the factor for a path under the mode; the library is asked once per path and mode.
     double factorFor(const QString &path)
     {
-        if (kept && keptPath == path)
-            return keptFactor;
+        const auto found = kept.constFind(path);
+        if (found != kept.constEnd())
+            return found.value();
         double factor = 1.0;
         const auto look = library->readTrackByPath(path);
         if (look.failed())
@@ -47,9 +47,9 @@ struct PlaybackShell::Private {
             options.mode = gainMode;
             factor = gainFactor(gainFromTags(track->tags), options);
         }
-        kept = true;
-        keptPath = path;
-        keptFactor = factor;
+        if (kept.size() >= 4)
+            kept.clear();
+        kept.insert(path, factor);
         return factor;
     }
 
@@ -80,7 +80,7 @@ struct PlaybackShell::Private {
     // PS-GAIN: a new mode drops the kept answer and the player is given the function again.
     void applyGainMode()
     {
-        kept = false;
+        kept.clear();
         player->setTrackVolume([this](const QString &path) { return factorFor(path); });
     }
 };
@@ -137,7 +137,7 @@ PlaybackShell::PlaybackShell(MainWindow *window, ActionRegistry *actions, Librar
     d->showGainMode();
     d->applyGainMode();
     // PS-GAIN: what the library holds for a track changed; the kept answer goes.
-    connect(library, &Library::tracksUpdated, this, [this] { d->kept = false; });
+    connect(library, &Library::tracksUpdated, this, [this] { d->kept.clear(); });
 
     // PS-MOVED: a file the library says moved is renamed in the queue and in the player,
     // which goes on playing it.

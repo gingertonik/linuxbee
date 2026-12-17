@@ -107,11 +107,17 @@ For every file and every release track a score is added up:
 
 | Points | When |
 |---|---|
-| 3 | the file's Track# (its leading digits) equals the track's position, and the file's Disc# equals the track's disc; a file with no Disc# counts as disc 1 |
+| 3 | the file's Track# (its leading digits) equals the track's position, and the disc agrees: the file's Disc# equals the track's disc; or the file has no Disc# and the release's tracks are all on one disc; or the file has no Disc#, the release has several discs, and the title or the length (the rows below) also earns points with this same track, on whichever disc it is |
 | 4 | the titles are equal after folding (compatibility decomposition, lower case, everything but letters and digits removed) |
 | 2 | instead of the 4: one folded title contains the other, and neither is empty |
 | 2 | both lengths are known and differ by 3 seconds or less |
 | 1 | instead of that 2: they differ by 10 seconds or less |
+
+**Why the disc row asks more of a file with no Disc#** (audit of 2026-12-16): "no Disc#
+is disc 1" sent the second disc's files of a two-disc rip to the first disc's tracks on their
+numbers alone, and M-CHANGES then wrote disc 1's titles and `Disc# 1` into them. On a release of
+several discs, a number now counts only beside a title or a length that points at the same track.
+With neither, nothing says which disc a file is on, and it is left unmatched rather than guessed.
 
 A pair needs at least 3 points to count. The pairs are then taken from
 the highest score down; among equal scores, the earlier file first, then

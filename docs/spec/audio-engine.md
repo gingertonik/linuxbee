@@ -220,6 +220,50 @@ samples come in time they are joined in the same session (a gap of the
 wait's length); otherwise it is dropped and the loaded file ends with
 `ended()`.
 
+The wait runs once, from the moment the loaded file was played out
+(G-2; the review of G-1: two replacements gave 1,110 ms of silence). A
+`setNext` that replaces the next file during it, or a next file dropped
+during it, does not start it again; only a stop, a load, a seek, a play
+or a join does. A replaced next file that has not answered when the wait
+is over is dropped like the first.
+
+## AE-LOST
+
+With gapless (AE-JOIN) one session of the sink lasts a whole queue, and
+the system's stream does not reconnect itself (design-13 §8, the
+consult's risk 2). So when the sink says its session has failed
+(`failed()`: its device went away, or it stalled) while playing, the
+engine stops it and starts a new one in the same format, and goes on
+handing over from where it was: nothing is decoded again or skipped,
+and what the failed session held is lost. A join made and not yet heard
+counts as heard (`advanced`), since the loaded file's end was in what was
+lost; one taken back ends there (AE-REVOKE). A sink that does not say
+never fails.
+
+**A new session that cannot start is tried again, for a while** (round 2;
+the review of G-1c saw a device taken away and Qt still naming it as the
+default for some milliseconds, so the first start was refused and the
+file failed, where a start 0.5 s later took the new default):
+- the first try is at once, then one at most every 100 ms, while
+  playing;
+- every try asks for the session's own format: ffmpeg goes on writing
+  that format, so a device that will only take another is not given it
+  (the fallback of AE-FORMAT is for a load, not for this);
+- nothing is handed over until a session starts; what was not handed
+  over then goes to the new session, as above;
+- paused, nothing is tried; play starts the tries, and the time, again;
+- 2 s after the first try with none taken, the file fails with "No
+  audio device could be opened.", not silence, and nothing more is
+  tried.
+
+## AE-MOVED
+
+When the sink says the system now plays to another device than its
+session's (`moved()`), no new join is made: a next file with nothing
+handed over yet is dropped, the loaded file ends with `ended()`, and the
+player's ordinary load opens a session on the new device. A join already
+made goes on.
+
 ## AE-KNOWN-STOPWAIT
 
 Known, not reproduced (the review of G-1, item 6): ending an ffmpeg waits

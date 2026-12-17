@@ -159,8 +159,10 @@ void AudioEngineJoinLocksTest::initTestCase()
 void AudioEngineJoinLocksTest::theNextFilesTagsAreReadOffTheEnginesThread()
 {
     // M6. setNext returns at once though the next file's tags take three seconds to read.
+    // AMENDED by G1L-FLAKE (12-17): the sink is held, as in the other two rows. With an instant sink the
+    // loaded file could be handed over whole and end before setNext was called, and setNext with nothing
+    // loaded does nothing (AE-NEXT): the row failed 7 of 12 in CI's image. What it locks is unchanged.
     HeldSink sink;
-    sink.instant = true;
     FfmpegAudioBackend engine(&sink);
     engine.setTagReader(stallingReader);
     QSignalSpy ended(&engine, &AudioBackend::ended);
@@ -168,14 +170,22 @@ void AudioEngineJoinLocksTest::theNextFilesTagsAreReadOffTheEnginesThread()
     engine.load(a);
     engine.play();
     QTRY_VERIFY(sink.allWritten > 0);
+    QCOMPARE(ended.count(), 0); // the loaded file is still loaded: setNext has a file to follow
     const int before = g_stalledReads.load();
     QElapsedTimer t;
     t.start();
     engine.setNext(stall, 1.0, 7);
     const qint64 took = t.elapsed();
     QVERIFY2(took < 500, qPrintable(QStringLiteral("setNext took %1 ms").arg(took)));
-    QTRY_COMPARE_WITH_TIMEOUT(g_stalledReads.load(), before + 1, 5000); // it was read, by the engine's reader
-    QTRY_COMPARE_WITH_TIMEOUT(ended.count(), 1, 10000); // the loaded file ends; the late next is not joined
+    QTRY_COMPARE_WITH_TIMEOUT(g_stalledReads.load(), before + 1, 5000); // it is being read, by the engine's reader
+    // The loaded file is played out while the next file's tags are still being read: it is not joined.
+    QElapsedTimer out;
+    out.start();
+    while (ended.count() == 0 && out.elapsed() < 10000) {
+        sink.drain(1 << 20);
+        QTest::qWait(5);
+    }
+    QCOMPARE(ended.count(), 1);
     QCOMPARE(advanced.count(), 0);
     QVERIFY(sink.bytes == decA);
 }
