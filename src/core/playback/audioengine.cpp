@@ -74,6 +74,9 @@ struct Mailbox {
 }
 
 struct FfmpegAudioBackend::Private {
+    // AE-READER: how a file's tags are read; empty means readTags.
+    FfmpegAudioBackend::TagReader tagReader;
+
     Private(FfmpegAudioBackend *o, PcmSink *s, const QString &program)
         : owner(o)
         , sink(s)
@@ -374,8 +377,10 @@ struct FfmpegAudioBackend::Private {
     {
         std::shared_ptr<Mailbox> box = mailbox;
         Private *self = this; // used only inside the queued call, which an engine gone never runs
-        std::thread([box, self, path, serial] {
-            const ReadResult result = readTags(path, ReadOptions { false, false });
+        const FfmpegAudioBackend::TagReader reader = tagReader; // a copy for the thread
+        std::thread([box, self, path, serial, reader] {
+            const ReadResult result
+                = reader ? reader(path) : readTags(path, ReadOptions { false, false });
             QMutexLocker locker(&box->lock);
             if (!box->target)
                 return; // the engine is gone
@@ -537,7 +542,8 @@ FfmpegAudioBackend::~FfmpegAudioBackend()
 void FfmpegAudioBackend::load(const QString &path)
 {
     d->halt();
-    const ReadResult result = readTags(path, ReadOptions { false, false });
+    const ReadResult result
+        = d->tagReader ? d->tagReader(path) : readTags(path, ReadOptions { false, false });
     d->cur->path = path;
     d->cur->info = result.tags.audio;
     d->cur->gain = 1.0; // AE-VOLUME: a file's own gain is 1 when it is loaded
@@ -683,6 +689,12 @@ void FfmpegAudioBackend::setNextGain(double gain)
 {
     if (d->next)
         d->next->dec->gain = gain; // the token and the file are kept
+}
+
+// AE-READER: how the engine reads a file's tags (readTags by default).
+void FfmpegAudioBackend::setTagReader(TagReader reader)
+{
+    d->tagReader = std::move(reader);
 }
 
 }
