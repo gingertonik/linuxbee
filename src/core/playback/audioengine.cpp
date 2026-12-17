@@ -685,4 +685,10 @@ void FfmpegAudioBackend::setNextGain(double gain)
         d->next->dec->gain = gain; // the token and the file are kept
 }
 
+// G-1L stub: the builder makes the engine use it (AE-READER).
+void FfmpegAudioBackend::setTagReader(TagReader reader)
+{
+    Q_UNUSED(reader);
+}
+
 }

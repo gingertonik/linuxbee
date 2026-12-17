@@ -3,6 +3,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
+
 #include "playback/player.h"
 #include "tags/tagreader.h"
 
@@ -43,6 +45,13 @@ QStringList decodeArguments(const QString &path, qint64 startMs, const PcmFormat
 class FfmpegAudioBackend : public AudioBackend {
     Q_OBJECT
 public:
+    // AE-READER (G-1L): how the engine reads a file's tags (readTags by default). For tests: a
+    // reader that stalls stands in for a dead mount. Called on the engine's thread for the file
+    // loaded, and on a thread of its own for the next file, so it must be safe to call from any
+    // thread.
+    using TagReader = std::function<ReadResult(const QString &path)>;
+    void setTagReader(TagReader reader);
+
     // The sink is not owned and must outlive the backend.
     explicit FfmpegAudioBackend(PcmSink *sink, QObject *parent = nullptr,
         const QString &ffmpegProgram = QStringLiteral("ffmpeg"));
