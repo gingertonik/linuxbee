@@ -119,6 +119,9 @@ void DeviceSink::setPaused(bool paused)
         d->sink->suspend();
     else
         d->sink->resume();
+    // AD-LOST: a pause, and its end, start the stall count again; paused time is no stall.
+    d->lastProcessed = d->sink->processedUSecs();
+    d->sinceProgress.restart();
 }
 
 qint64 DeviceSink::bytesFree() const
