@@ -93,6 +93,40 @@ one picture entry, without data, for each picture the library counts
 give them. The entries are for counting only; nothing writes them
 back.
 
+## TS-STALE
+
+The editor and the tagging tools are given the tags the library holds (TS-TAGS), and a tool computes
+its change from them. When another program has changed the file's tags since the library last read
+it, or another song now sits under the same name, a save made from the library's tags writes the old
+values over the new ones. (Audit of 2026-12-16.)
+
+**So every save the editor or a tagging tool makes is checked first.** Just before a file is written,
+its tags are read again.
+
+**When the file's fields differ from the fields the library held** (the ones the dialog was given),
+in any field:
+- nothing is written to that file;
+- its save answers `ChangedOnDisk`, with the problem `changed on disk since the library read it`;
+- the library reads it again (`Library::refresh`), so the window shows what is there, and the
+  person can apply again.
+
+**What is compared, and what is not:**
+- fields are compared, not times or sizes;
+- a file whose time changed and whose tags did not is saved;
+- pictures are not compared: the library keeps only their count.
+
+**The message:**
+- some files saved: `Saved tags of N tracks; K files not saved: they changed on disk since the
+  library read them`; with one file, `1 file not saved: it changed on disk since the library read
+  it`;
+- none saved: `No tags were saved: K files changed on disk since the library read them`; with one,
+  `1 file changed on disk since the library read it`.
+
+The not-kept part (TS-TAGS) comes after it.
+
+**Undo is not under this rule yet.** It writes back what it kept, and a later package decides what
+it does with a file changed since.
+
 ## TS-UNDO
 
 The shell owns one `TagUndo` (tag-undo.md), `tagUndo()`, with a
