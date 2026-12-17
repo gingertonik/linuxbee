@@ -297,10 +297,14 @@ void ThreadedAudioBackend::clearNext()
 
 void ThreadedAudioBackend::setGain(double gain)
 {
+    const quint64 joined = d->joinCount;
     AudioSide *side = d->engine->side;
     QMetaObject::invokeMethod(
         side,
-        [side, gain] {
+        [side, joined, gain] {
+            // AT-JOIN: a gain sent before the join was seen was meant for the file before it.
+            if (joined < side->joins)
+                return;
             if (side->inner)
                 side->inner->setGain(gain);
         },

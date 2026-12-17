@@ -104,12 +104,15 @@ struct Player::Private : public QObject {
     }
 
     // X-JOIN: name what the queue would play next by itself, or take the naming back. It acts
-    // only when the queue is on the track playing (while the player itself moves the queue,
-    // nextChanged comes before the new track has started), and tells the backend only when the
-    // answer is another entry than the one named, unless `force`.
+    // when the queue is on the track playing or has no current entry (cleared, or the playing
+    // entry removed: peekNext answers from the remembered place), and not while the player
+    // itself moves the queue (nextChanged comes before the new track has started) or while the
+    // current entry is another one. It tells the backend only when the answer is another entry
+    // than the one named, unless `force`.
     void nameNext(bool force)
     {
-        if (ownQueueMove || entryId == 0 || queueCurrentId() != entryId)
+        const qint64 current = queueCurrentId();
+        if (ownQueueMove || entryId == 0 || (current != 0 && current != entryId))
             return;
         std::optional<PlayQueue::Entry> peek;
         if (!stopAfterCurrentOn)
