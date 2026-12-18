@@ -35,6 +35,7 @@
 #include "shell/libraryshell.h"
 #include "shell/playbackshell.h"
 #include "shell/playlistediting.h"
+#include "shell/remoteshell.h"
 #include "shell/scanprogress.h"
 #include "shell/navidromepreferences.h"
 #include "shell/tagspreferences.h"
@@ -292,7 +293,8 @@ int main(int argc, char *argv[])
     // setting.
     linuxbee::ui::installTagsPreferences(&tools, &settings);
     // RM-PAGE: the Navidrome page is the last of the pages, its keys in the system keyring.
-    linuxbee::ui::installNavidromePreferences(&tools, &settings);
+    linuxbee::remote::KeyStore *remoteKeys
+        = linuxbee::ui::installNavidromePreferences(&tools, &settings);
 
     if (wantServices) {
         // BG-MAIN: what the shell found, with no window: whether the media keys are on,
@@ -332,6 +334,13 @@ int main(int argc, char *argv[])
         out.flush();
         return 0;
     }
+    // RM-NODES: the Navidrome servers in the window, over the page's key store and this profile's
+    // data folder; made last, so every command that has its behaviour is there to be turned off
+    // for remote tracks, and none of it exists in the starts above that print and exit. The
+    // catalogues show at once; the servers are synced behind them. Declared after the shell and
+    // the tools shell, so it goes before them.
+    linuxbee::ui::RemoteShell remoteShell(&shell, &settings, remoteKeys, dataDir);
+    remoteShell.syncAll();
     window.show();
 
     QObject::connect(&application, &QApplication::aboutToQuit, [&] {

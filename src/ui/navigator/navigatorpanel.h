@@ -1,5 +1,6 @@
 #pragma once
 #include <QMap>
+#include <QPair>
 #include <QPoint>
 #include <QString>
 #include <QStringList>
@@ -23,6 +24,16 @@ public:
     void setPlaylists(const QStringList &names);
     // V-AUTO: the auto-playlists, shown under Playlists before the others.
     void setAutoPlaylists(const QStringList &names);
+    // RM-NODES (N-4): the Navidrome servers, below the library and the playlists. Replaces the
+    // whole set. A server's node is "remote:<key>"; each of its playlists is
+    // "remote:<key>/playlist:<id>".
+    struct RemoteNode {
+        QString key;
+        QString title; // as shown: "Navidrome (host)"
+        int count = 0; // songs, shown as the library sections' counts are
+        QList<QPair<QString, QString>> playlists; // id, name; in the order to show
+    };
+    void setRemoteNodes(const QList<RemoteNode> &servers);
 
     // V-NODES: "library:Music", "playlist:Rock/Best of", "playing"; empty when nothing is chosen.
     QString currentNode() const;

@@ -68,6 +68,7 @@ struct LibraryShell::Private {
     QStringList playingPaths; // SH-NODE: what `playing` shows
     std::function<bool(const LibraryTrack &)> narrowing; // SH-EXTEND
     std::vector<NodeSource> nodeSources; // SH-EXTEND: asked first, in order
+    std::vector<PathResolver> pathResolvers; // RM-WINDOW: asked, in order, for a path not held
     QString message; // SH-MESSAGE: what the status bar was last told
     ScanRunner *scanner
         = nullptr; // SR-SHELL: the runner "Scan Folders" goes through; the shell is its parent

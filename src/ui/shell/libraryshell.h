@@ -6,6 +6,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 
 #include "library/library.h"
 #include "playlists/playliststore.h"
@@ -53,6 +54,9 @@ public:
     QStringList selectedPaths() const;
     QStringList shownPaths() const; // every row of the list, in the order shown
     QString lastMessage() const; // SH-MESSAGE: what the status bar was last told
+    // RM-WINDOW (N-4): the registry the shell's commands are in, for the shell that turns some of
+    // them off for remote tracks.
+    ActionRegistry *actionRegistry() const;
     ScanRunner *scanner() const; // SR-SHELL: the runner "Scan Folders" goes through
 
     // SH-NODE: what the "Playing Tracks" node shows. The player assembly calls
@@ -77,6 +81,10 @@ public:
     // looks itself. True: `tracks` are the node's tracks.
     using NodeSource = std::function<bool(const QString &nodeId, QList<LibraryTrack> *tracks)>;
     void addNodeSource(NodeSource source);
+    // RM-WINDOW (N-4): asked, in the order added, for a path the library does not hold (a remote
+    // track's, in Playing Tracks). An empty answer: not known here either.
+    using PathResolver = std::function<std::optional<LibraryTrack>(const QString &path)>;
+    void addPathResolver(PathResolver resolver);
     void reloadNode(); // the node's tracks are read again
 
     void saveState(); // SH-STORE

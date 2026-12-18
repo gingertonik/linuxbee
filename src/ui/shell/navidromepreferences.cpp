@@ -10,7 +10,7 @@
 
 namespace linuxbee::ui {
 
-void installNavidromePreferences(ToolsShell *tools, QSettings *settings)
+remote::KeyStore *installNavidromePreferences(ToolsShell *tools, QSettings *settings)
 {
     // RM-KEYS: the window's keys are in the system keyring. The store is shared by every page made,
     // and kept alive by the factory that makes them.
@@ -18,6 +18,7 @@ void installNavidromePreferences(ToolsShell *tools, QSettings *settings)
     tools->addPreferencesPage([settings, keys]() -> PreferencesPage * {
         return new NavidromePage(settings, keys.get());
     });
+    return keys.get();
 }
 
 }
