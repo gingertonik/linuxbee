@@ -1,0 +1,371 @@
+// LOCKED TEST SUPPORT (design-14 §7): a fake OpenSubsonic server, in the test's own process, on
+// 127.0.0.1 and a port the system picks. Written by the planner, not the builder; never edited by the
+// builder. Header-only: a test includes it as "support/fakesubsonic.h".
+//
+// It answers the endpoints linuxBee uses (ping, search3, getAlbumList2, getPlaylists, getPlaylist,
+// getScanStatus) from the catalogue the test gives it, as Navidrome 0.65 does in JSON, by GET or by POST
+// with a form body (the formPost extension), checks the API key the way Navidrome does (error 44 for a
+// wrong key, 43 for a key sent with other credentials), records every request, and makes faults on
+// demand. It never reaches anything else.
+// Round 2 (N-1 round 2, after the review of N-1): POST bodies; the request line's own query kept apart;
+// scan status with a last-scan time; and faults: a hook after each song page, a server that ignores the
+// offset, an answer dripped a byte at a time, an answer padded past a size, an answer cut short, a
+// redirect. Requests that are not to /rest/ (a stray connection from another program) are kept
+// apart in `strays`.
+#pragma once
+
+#include <QByteArray>
+#include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QList>
+#include <QPointer>
+#include <QString>
+#include <QStringList>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTimer>
+#include <QUrl>
+#include <QUrlQuery>
+
+#include <algorithm>
+#include <functional>
+#include <memory>
+
+namespace linuxbee::test {
+
+class FakeSubsonic {
+public:
+    struct Song {
+        QString id, title, artist, album, albumId, albumArtist, genre, suffix = QStringLiteral("flac");
+        int track = 0, disc = 0, year = 0, duration = 0, bitRate = 0, samplingRate = 44100, channelCount = 2;
+        qint64 size = 0;
+        int userRating = 0; // 0: none
+        bool starred = false;
+        int playCount = 0;
+    };
+    struct Album {
+        QString id, name, artist;
+        int year = 0, songCount = 0;
+    };
+    struct Playlist {
+        QString id, name, owner = QStringLiteral("linuxbee-test"), changed = QStringLiteral("2026-12-09T03:00:00Z");
+        bool readonly = false;
+        QStringList songIds; // in order; an id may be there twice
+    };
+    struct Request {
+        QString endpoint; // "search3", without "/rest/" or ".view"
+        QUrlQuery query; // every parameter: the request line's and a POST form body's
+        QUrlQuery urlQuery; // the request line's own query only
+        QByteArray method; // "GET" or "POST"
+        QByteArray userAgent;
+    };
+
+    QList<Song> songs;
+    QList<Album> albums;
+    QList<Playlist> playlists;
+    QString key = QStringLiteral("nds_FakeKeyForTests0000000"); // the one API key it accepts
+    int authError = 0; // when not 0, every call but getOpenSubsonicExtensions answers this error code
+    int cutSearchPage = -1; // the search3 page (0-based, by songOffset / songCount) answered by a cut
+    int delayMs = 0; // every answer waits this long
+    // getScanStatus: whether a scan runs, and when the last one ended.
+    bool scanning = false;
+    QString lastScan = QStringLiteral("2026-12-09T02:00:00Z");
+    // Faults.
+    std::function<void(int page)> afterSearchPage; // called once a song page has been answered
+    // (round 3) Called with the endpoint and the whole body of every ok answer before it is sent: a
+    // test may change it to any shape. The endpoint being answered is in `answering`.
+    std::function<void(const QString &endpoint, QJsonObject *body)> reshape;
+    QString answering;
+    bool ignoreOffset = false; // every search3 and getAlbumList2 answers its first page
+    int dripMs = 0; // when not 0, an answer's body is sent one byte every this many ms
+    qint64 padBytes = 0; // spaces after the JSON (still valid JSON), this many
+    bool truncateBody = false; // the answer says it is longer than it is, and the connection ends
+    bool redirect = false; // every request is answered 302, to another path on this server
+    bool searchAnswerWithoutResult = false; // an ok answer to search3 with no searchResult3 in it
+    QList<Request> requests; // the client's calls: every request to /rest/
+    // Anything else that reached the port (another program's stray connection to a port it once
+    // used, seen 1 in 200 runs on a busy machine): answered 404, kept apart, never counted above.
+    QList<QByteArray> strays;
+
+    FakeSubsonic()
+        : m_server(std::make_unique<QTcpServer>())
+    {
+        QObject::connect(m_server.get(), &QTcpServer::newConnection, m_server.get(), [this] {
+            while (QTcpSocket *socket = m_server->nextPendingConnection())
+                serve(socket);
+        });
+    }
+
+    bool listen() { return m_server->listen(QHostAddress::LocalHost, 0); }
+    QUrl url() const { return QUrl(QStringLiteral("http://127.0.0.1:%1").arg(m_server->serverPort())); }
+
+    // The requests to one endpoint, in order.
+    QList<Request> requestsTo(const QString &endpoint) const
+    {
+        QList<Request> out;
+        for (const Request &r : requests)
+            if (r.endpoint == endpoint)
+                out.append(r);
+        return out;
+    }
+
+    // `count` songs over `count / perAlbum` albums, with ids s0..s(n-1) and a0..
+    void fill(int count, int perAlbum = 10)
+    {
+        songs.clear();
+        albums.clear();
+        for (int i = 0; i < count; ++i) {
+            Song s;
+            s.id = QStringLiteral("s%1").arg(i);
+            s.title = QStringLiteral("Song %1").arg(i);
+            s.artist = QStringLiteral("Artist %1").arg(i / perAlbum % 7);
+            s.albumId = QStringLiteral("a%1").arg(i / perAlbum);
+            s.album = QStringLiteral("Album %1").arg(i / perAlbum);
+            s.albumArtist = s.artist;
+            s.track = i % perAlbum + 1;
+            s.disc = 1;
+            s.year = 2000 + i / perAlbum % 20;
+            s.duration = 180 + i % 60;
+            s.bitRate = 900;
+            s.size = 20000000 + i;
+            songs.append(s);
+            if (i % perAlbum == 0) {
+                Album a;
+                a.id = s.albumId;
+                a.name = s.album;
+                a.artist = s.albumArtist;
+                a.year = s.year;
+                albums.append(a);
+            }
+            ++albums.last().songCount;
+        }
+    }
+
+private:
+    std::unique_ptr<QTcpServer> m_server;
+
+    void serve(QTcpSocket *socket)
+    {
+        auto buffer = std::make_shared<QByteArray>();
+        QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket, buffer] {
+            *buffer += socket->readAll();
+            const qsizetype end = buffer->indexOf("\r\n\r\n");
+            if (end < 0)
+                return;
+            const QList<QByteArray> lines = buffer->left(end).split('\n');
+            qint64 length = 0;
+            for (const QByteArray &line : lines)
+                if (line.toLower().startsWith("content-length:"))
+                    length = line.mid(15).trimmed().toLongLong();
+            if (buffer->size() < end + 4 + length)
+                return; // the body is not all here yet
+            const QByteArray body = buffer->mid(end + 4, length);
+            buffer->clear();
+            const QList<QByteArray> first = lines.value(0).trimmed().split(' ');
+            Request r;
+            r.method = first.value(0);
+            const QUrl target(QString::fromLatin1(first.value(1)));
+            if (!target.path().startsWith(QLatin1String("/rest/"))) {
+                strays.append(lines.value(0).trimmed());
+                socket->write("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                socket->disconnectFromHost();
+                return;
+            }
+            QString path = target.path();
+            path.remove(QStringLiteral("/rest/"));
+            path.remove(QStringLiteral(".view"));
+            r.endpoint = path;
+            r.urlQuery = QUrlQuery(target);
+            r.query = r.urlQuery;
+            const QUrlQuery form(QString::fromUtf8(body).replace(QLatin1Char('+'), QLatin1Char(' ')));
+            for (const auto &item : form.queryItems(QUrl::FullyDecoded))
+                r.query.addQueryItem(item.first, item.second);
+            for (const QByteArray &line : lines)
+                if (line.toLower().startsWith("user-agent:"))
+                    r.userAgent = line.mid(11).trimmed();
+            requests.append(r);
+            QPointer<QTcpSocket> guard(socket);
+            QTimer::singleShot(delayMs, socket, [this, guard, r] {
+                if (guard)
+                    answer(guard, r);
+            });
+        });
+    }
+
+    static QJsonObject songJson(const Song &s)
+    {
+        QJsonObject o { { QStringLiteral("id"), s.id }, { QStringLiteral("title"), s.title },
+            { QStringLiteral("artist"), s.artist }, { QStringLiteral("album"), s.album },
+            { QStringLiteral("albumId"), s.albumId }, { QStringLiteral("displayAlbumArtist"), s.albumArtist },
+            { QStringLiteral("track"), s.track }, { QStringLiteral("discNumber"), s.disc },
+            { QStringLiteral("year"), s.year }, { QStringLiteral("duration"), s.duration },
+            { QStringLiteral("bitRate"), s.bitRate }, { QStringLiteral("samplingRate"), s.samplingRate },
+            { QStringLiteral("channelCount"), s.channelCount }, { QStringLiteral("suffix"), s.suffix },
+            { QStringLiteral("size"), double(s.size) }, { QStringLiteral("playCount"), s.playCount },
+            { QStringLiteral("isDir"), false }, { QStringLiteral("type"), QStringLiteral("music") } };
+        if (!s.genre.isEmpty())
+            o.insert(QStringLiteral("genre"), s.genre);
+        if (s.userRating > 0)
+            o.insert(QStringLiteral("userRating"), s.userRating);
+        if (s.starred)
+            o.insert(QStringLiteral("starred"), QStringLiteral("2026-12-01T10:00:00Z"));
+        return o;
+    }
+
+    void send(QTcpSocket *socket, const QByteArray &head, const QByteArray &body)
+    {
+        if (truncateBody) {
+            socket->write(head + "Content-Length: " + QByteArray::number(body.size() + 100) + "\r\n\r\n" + body);
+            socket->disconnectFromHost();
+            return;
+        }
+        socket->write(head + "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n");
+        if (dripMs <= 0) {
+            socket->write(body);
+            socket->disconnectFromHost();
+            return;
+        }
+        // One byte at a time: each byte keeps a stall timer alive, but the answer never ends in time.
+        auto at = std::make_shared<qsizetype>(0);
+        auto timer = new QTimer(socket);
+        QPointer<QTcpSocket> guard(socket);
+        QObject::connect(timer, &QTimer::timeout, socket, [guard, timer, body, at] {
+            if (!guard)
+                return;
+            if (*at >= body.size()) {
+                timer->stop();
+                guard->disconnectFromHost();
+                return;
+            }
+            guard->write(body.mid((*at)++, 1));
+        });
+        timer->start(dripMs);
+    }
+
+    void reply(QTcpSocket *socket, const QJsonObject &payload, bool ok = true)
+    {
+        QJsonObject body { { QStringLiteral("status"), ok ? QStringLiteral("ok") : QStringLiteral("failed") },
+            { QStringLiteral("version"), QStringLiteral("1.16.1") }, { QStringLiteral("type"), QStringLiteral("navidrome") },
+            { QStringLiteral("serverVersion"), QStringLiteral("0.65.0 (fake)") }, { QStringLiteral("openSubsonic"), true } };
+        for (auto it = payload.begin(); it != payload.end(); ++it)
+            body.insert(it.key(), it.value());
+        if (ok && reshape)
+            reshape(answering, &body);
+        QByteArray json = QJsonDocument(QJsonObject { { QStringLiteral("subsonic-response"), body } })
+                              .toJson(QJsonDocument::Compact);
+        if (padBytes > 0)
+            json.append(QByteArray(padBytes, ' '));
+        send(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n", json);
+    }
+
+    void error(QTcpSocket *socket, int code)
+    {
+        reply(socket,
+            { { QStringLiteral("error"),
+                QJsonObject { { QStringLiteral("code"), code }, { QStringLiteral("message"), QStringLiteral("fake error") } } } },
+            false);
+    }
+
+    void answer(QTcpSocket *socket, const Request &r)
+    {
+        answering = r.endpoint;
+        const QUrlQuery &q = r.query;
+        if (redirect) {
+            socket->write("HTTP/1.1 302 Found\r\nLocation: " + url().toString().toUtf8()
+                + "/rest/elsewhere\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            socket->disconnectFromHost();
+            return;
+        }
+        if (r.endpoint != QLatin1String("getOpenSubsonicExtensions")) {
+            if (q.hasQueryItem(QStringLiteral("apiKey"))
+                && (q.hasQueryItem(QStringLiteral("u")) || q.hasQueryItem(QStringLiteral("p"))
+                    || q.hasQueryItem(QStringLiteral("t")) || q.hasQueryItem(QStringLiteral("s"))))
+                return error(socket, 43);
+            if (authError)
+                return error(socket, authError);
+            if (q.queryItemValue(QStringLiteral("apiKey")) != key)
+                return error(socket, 44);
+        }
+        if (r.endpoint == QLatin1String("ping"))
+            return reply(socket, {});
+        if (r.endpoint == QLatin1String("getScanStatus"))
+            return reply(socket,
+                { { QStringLiteral("scanStatus"),
+                    QJsonObject { { QStringLiteral("scanning"), scanning }, { QStringLiteral("count"), int(songs.size()) },
+                        { QStringLiteral("lastScan"), lastScan } } } });
+        if (r.endpoint == QLatin1String("search3")) {
+            const int count = q.queryItemValue(QStringLiteral("songCount")).toInt();
+            const int offset = ignoreOffset ? 0 : q.queryItemValue(QStringLiteral("songOffset")).toInt();
+            if (count > 0 && cutSearchPage >= 0 && offset / count == cutSearchPage) {
+                socket->abort(); // the connection is cut: no answer at all
+                return;
+            }
+            if (searchAnswerWithoutResult)
+                return reply(socket, {});
+            QJsonArray list;
+            for (int i = offset; i < std::min<int>(offset + count, int(songs.size())); ++i)
+                list.append(songJson(songs.at(i)));
+            QJsonObject result;
+            if (!list.isEmpty())
+                result.insert(QStringLiteral("song"), list);
+            reply(socket, { { QStringLiteral("searchResult3"), result } });
+            if (afterSearchPage && count > 0)
+                afterSearchPage(offset / count);
+            return;
+        }
+        if (r.endpoint == QLatin1String("getAlbumList2")) {
+            const int size = q.queryItemValue(QStringLiteral("size")).toInt();
+            const int offset = ignoreOffset ? 0 : q.queryItemValue(QStringLiteral("offset")).toInt();
+            QJsonArray list;
+            for (int i = offset; i < std::min<int>(offset + size, int(albums.size())); ++i) {
+                const Album &a = albums.at(i);
+                list.append(QJsonObject { { QStringLiteral("id"), a.id }, { QStringLiteral("name"), a.name },
+                    { QStringLiteral("artist"), a.artist }, { QStringLiteral("year"), a.year },
+                    { QStringLiteral("songCount"), a.songCount } });
+            }
+            QJsonObject result;
+            if (!list.isEmpty())
+                result.insert(QStringLiteral("album"), list);
+            return reply(socket, { { QStringLiteral("albumList2"), result } });
+        }
+        if (r.endpoint == QLatin1String("getPlaylists")) {
+            QJsonArray list;
+            for (const Playlist &p : playlists)
+                list.append(QJsonObject { { QStringLiteral("id"), p.id }, { QStringLiteral("name"), p.name },
+                    { QStringLiteral("owner"), p.owner }, { QStringLiteral("songCount"), int(p.songIds.size()) },
+                    { QStringLiteral("changed"), p.changed }, { QStringLiteral("readonly"), p.readonly } });
+            QJsonObject result;
+            if (!list.isEmpty())
+                result.insert(QStringLiteral("playlist"), list);
+            return reply(socket, { { QStringLiteral("playlists"), result } });
+        }
+        if (r.endpoint == QLatin1String("getPlaylist")) {
+            const QString id = q.queryItemValue(QStringLiteral("id"));
+            for (const Playlist &p : playlists) {
+                if (p.id != id)
+                    continue;
+                QJsonArray entries;
+                for (const QString &songId : p.songIds)
+                    for (const Song &s : songs)
+                        if (s.id == songId) {
+                            entries.append(songJson(s));
+                            break;
+                        }
+                QJsonObject o { { QStringLiteral("id"), p.id }, { QStringLiteral("name"), p.name },
+                    { QStringLiteral("owner"), p.owner }, { QStringLiteral("songCount"), int(entries.size()) },
+                    { QStringLiteral("changed"), p.changed }, { QStringLiteral("readonly"), p.readonly } };
+                if (!entries.isEmpty())
+                    o.insert(QStringLiteral("entry"), entries);
+                return reply(socket, { { QStringLiteral("playlist"), o } });
+            }
+            return error(socket, 70);
+        }
+        socket->write("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+        socket->disconnectFromHost();
+    }
+};
+
+}
