@@ -36,6 +36,7 @@
 #include "shell/playbackshell.h"
 #include "shell/playlistediting.h"
 #include "shell/scanprogress.h"
+#include "shell/navidromepreferences.h"
 #include "shell/tagspreferences.h"
 #include "shell/toolsshell.h"
 #include "skins/skinapplier.h"
@@ -290,6 +291,8 @@ int main(int argc, char *argv[])
     // W-ID3V1-PREF: the Tags page follows the Library page; the tools shell's saves read the
     // setting.
     linuxbee::ui::installTagsPreferences(&tools, &settings);
+    // RM-PAGE: the Navidrome page is the last of the pages, its keys in the system keyring.
+    linuxbee::ui::installNavidromePreferences(&tools, &settings);
 
     if (wantServices) {
         // BG-MAIN: what the shell found, with no window: whether the media keys are on,

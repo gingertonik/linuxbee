@@ -76,6 +76,13 @@ is_arch() {
     case " $(sed -n 's/^ID=//p;s/^ID_LIKE=//p' "$osrel" | tr -d "\"'" | tr '\n' ' ') " in *" arch "*) return 0 ;; esac
     return 1
 }
+# keychain_cmake: QtKeychain has no pkg-config file on every system; its CMake package file is the other proof.
+keychain_cmake() {
+    for d in /usr/lib /usr/lib64 /usr/local/lib /usr/local/lib64 /usr/lib/*-linux-gnu; do
+        [ -e "$d/cmake/Qt6Keychain/Qt6KeychainConfig.cmake" ] && return 0
+    done
+    return 1
+}
 check_needs() {
     missing=; pkgs=
     for t in git:git ninja:ninja pkg-config:pkgconf ffmpeg:ffmpeg; do
@@ -90,6 +97,7 @@ check_needs() {
         for q in Multimedia:qt6-multimedia Sql:qt6-base DBus:qt6-base; do
             if ! pkg-config --exists "Qt6${q%%:*}" 2> /dev/null; then lack "Qt 6 ${q%%:*}" "${q#*:}"; fi
         done
+        if ! pkg-config --exists Qt6Keychain 2> /dev/null && ! keychain_cmake; then lack "Qt 6 Keychain (QtKeychain)" qtkeychain-qt6; fi
         v=$(pkg-config --modversion taglib 2> /dev/null || true)
         if ! version_ok "$v" 2.0; then lack "TagLib 2.0 or later" taglib; fi
     fi

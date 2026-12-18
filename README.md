@@ -113,7 +113,7 @@ It takes back what it installed and leaves settings, library, playlists and
 music alone.
 
 If you prefer to build from source: CMake 3.25+, Ninja, a C++20 compiler,
-Qt 6.5+, TagLib 2, ffmpeg and clang-format, then
+Qt 6.5+, QtKeychain for Qt 6 (`qtkeychain-qt6` on Arch), TagLib 2, ffmpeg and clang-format, then
 
 ```sh
 sh tools/check.sh

@@ -111,6 +111,7 @@ the dialog still open, and a folder that was added is scanned at once.
 - understands `--pages` (added to the usage line): after everything has
   been created, and without showing the window, it prints the title of
   every preferences page, one per line in order, and ends with status 0.
+  The Navidrome page is the last of them (RM-PAGE, remote.md).
   (Hotkeys, Library, Tags since W-ID3V1-PREF: tag-writing.md).
 
 ## Not in this version
