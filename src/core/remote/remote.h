@@ -19,6 +19,11 @@ namespace linuxbee::remote {
 // RM-URI: the path of a remote track. Local paths always start with '/', so the two never meet.
 QString songUri(const QString &serverKey, const QString &songId);
 bool isRemote(const QString &path);
+// RM-GUARD (N-3 round 2): true when the text's scheme is `navidrome`, in any case, however
+// percent-encoded, well-formed or not. Every guard asks this, not isRemote: what is not a
+// well-formed track is still not a local path. isRemote is true only for a well-formed track
+// (RM-URI).
+bool claimsRemote(const QString &text);
 std::optional<std::pair<QString, QString>> parseSongUri(const QString &uri); // server key, song id
 
 // RM-HTTP: plain HTTP only to loopback and the tailnet; https anywhere.
