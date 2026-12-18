@@ -83,6 +83,8 @@ public:
     qint64 padBytes = 0; // spaces after the JSON (still valid JSON), this many
     bool truncateBody = false; // the answer says it is longer than it is, and the connection ends
     bool redirect = false; // every request is answered 302, to another path on this server
+    int httpStatus = 0; // (N-2 round 2) when not 0, every /rest/ request is answered with this HTTP
+                        // status and an empty body: an answer that is not Subsonic's
     bool searchAnswerWithoutResult = false; // an ok answer to search3 with no searchResult3 in it
     QList<Request> requests; // the client's calls: every request to /rest/
     // Anything else that reached the port (another program's stray connection to a port it once
@@ -273,6 +275,12 @@ private:
     {
         answering = r.endpoint;
         const QUrlQuery &q = r.query;
+        if (httpStatus) {
+            socket->write("HTTP/1.1 " + QByteArray::number(httpStatus)
+                + " Fake\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            socket->disconnectFromHost();
+            return;
+        }
         if (redirect) {
             socket->write("HTTP/1.1 302 Found\r\nLocation: " + url().toString().toUtf8()
                 + "/rest/elsewhere\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");

@@ -86,6 +86,9 @@ public:
     ~Check() override;
     void setTimeoutMs(int ms);
     void start();
+    // RM-CHECK round 2, once finished(): true only when no connection was made or no answer came in
+    // time. An answer that is not Subsonic's (an HTTP 401, 429, 5xx ...) is not this.
+    bool unreachable() const;
 
 signals:
     void finished(bool ok, bool keyRefused, const QString &words);

@@ -218,8 +218,14 @@ settings.**
 
 Adding a server checks, in this order, and keeps nothing at all on a refusal, with words:
 1. the address is a valid `http` or `https` address, and RM-HTTP allows it;
+   - (round 2) it holds no user name, password, query or fragment, any of which would be kept in the
+     settings and shown in the list as typed;
+   - (round 2) no server in the list has the same address (scheme, host, port and path, a trailing
+     slash aside): one entry per address;
 2. an API key was given;
-3. the key store takes the key.
+3. the key store takes the key. (Round 2) Asking whether a store can be used is not enough: the
+   system keyring's library answers yes even with no keyring running. Only a write that succeeds
+   counts.
 
 Only then is the entry written to the settings. Removing a server removes its key from the key
 store and its entry from the settings.
@@ -229,6 +235,12 @@ store and its entry from the settings.
 A check asks the server `ping` once, with the key, under RM-AUTH, RM-ONLY and RM-TIMEOUT. Its
 words are `Navidrome <serverVersion> answered.`, `Navidrome refused the key.`, or `Navidrome did not
 answer.`; it says whether the key was refused, and is never repeated by itself.
+
+(Round 2) **`Navidrome did not answer.` means only that no connection was made or no answer came in
+time** (`unreachable()`). An answer that is not Subsonic's says `Navidrome answered with HTTP <code>.`
+(a 401, a 403, Navidrome's 429 while it locks out a key tried too often, a 5xx). Any other answer it
+cannot read says `Navidrome gave an answer linuxBee could not read.`; an RM-ONLY or RM-HTTP refusal
+gives its own words. None of these is unreachable.
 
 ## RM-PAGE
 
@@ -240,20 +252,34 @@ Preferences has a page **Navidrome**:
 - **Remove**, for the one chosen;
 - a line of words.
 
-**Add** asks the server nothing when RM-SAVE would refuse what was typed whatever the server says (no key,
-an address RM-SAVE refuses, or a key store that says it cannot be used): it refuses at once, with
-RM-SAVE's words and `Nothing was kept`, and the key stays in its field. So a key is never sent to a
-server when it cannot be kept. Otherwise it first checks the server (RM-CHECK), then:
-- **it answered:** the server is kept (RM-SAVE), the line shows the check's words, and the key field
-  is emptied;
-- **it refused the key:** nothing is kept, and the line says `Navidrome refused the key. Nothing was
-  kept.`;
-- **it did not answer:** the server is kept (the owner may add it away from home), and the line says
-  `Kept. Navidrome did not answer; linuxBee will try again.`;
-- **RM-SAVE refused:** nothing is kept, and the line gives RM-SAVE's words and `Nothing was kept`.
-  The key stays in its field, so nothing typed is lost.
+**Add** (round 2) **keeps the server first** (RM-SAVE), and only then checks it (RM-CHECK). So
+every refusal, the key store's own write included, comes before the server hears the key: **a key is
+never sent to a server when it cannot be kept.**
+- **RM-SAVE refused:** no request is made, nothing is kept, and the line gives RM-SAVE's words and
+  `Nothing was kept`. The key stays in its field, so nothing typed is lost.
+- **It answered:** the server stays kept, the line shows the check's words, and the key field is
+  emptied.
+- **It did not answer** (RM-CHECK's `unreachable()`): the server stays kept (the owner may add it away
+  from home), the key field is emptied, and the line says `Kept. Navidrome did not answer; linuxBee
+  will try again.`
+- **Anything else** (the key refused; an HTTP answer that is not Subsonic's; an answer it cannot read):
+  the server is taken back out, key and entry, and the line says the check's words (`Navidrome
+  refused the key.` for a refused key) and `Nothing was kept.` The key stays in its field.
+
+**Remove** that the key store refuses (a locked keyring) leaves the server in the list, and the line
+says the store's words and `Nothing was removed.`
 
 Adding and removing take effect at once: nothing on the page waits for the dialog's Apply.
+
+## Known (N-2 round 2)
+
+- No locked test reaches the real keyring: that `KeychainStore::remove` removes the entry, and
+  KWallet itself, are for the review to try.
+- A read from a locked keyring is reported as "no such key" (QtKeychain's mapping); N-4 says what the
+  window shows for it.
+- A damaged `remote/nextServer` with an empty list can give `n1` again; nothing else records the
+  numbers used.
+- A refused Add uses up its server number (RM-SAVE: never reused).
 
 ## Not in this version
 
