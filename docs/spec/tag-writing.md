@@ -556,6 +556,16 @@ removed. An APEv2 tag in an MP3 is left as it is: no save writes into
 it, a save of pictures included; only a change that takes it out whole
 (W-WHOLE-OUT) or Undo's put-back (UN-WHOLE-TAG) touches it.
 
+### W-ID3V1-PREF
+
+In the window, `writeId3v1` is the Tags page of the preferences: one check box, "Also save ID3v1 tags
+(MP3)", over the setting `tags/writeId3v1`, on when the setting is absent (MusicBee's "Tags
+Preferences"). Every save the window makes of an edit (Edit Tags and the tagging tools) reads the
+setting at the moment of the save, so a change applied with the dialog open holds for the next save.
+`linuxbeectl tags write --no-id3v1` is unchanged, and the command line does not read the setting.
+Undo does not follow it (tag-undo.md, UN-ID3V1). The page joins the preferences after the Library page
+(`installTagsPreferences`); the tools shell alone still has only the Hotkeys page (TS-PREFERENCES).
+
 ### W-WAV
 
 A WAV file's tags are saved in its ID3 chunk. No RIFF Info chunk is created.
