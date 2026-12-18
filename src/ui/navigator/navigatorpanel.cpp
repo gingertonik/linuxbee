@@ -333,4 +333,9 @@ QStringList NavigatorPanel::nodes() const
     return out;
 }
 
+// N-4 stub: the builder replaces this (RM-NODES).
+void NavigatorPanel::setRemoteNodes(const QList<RemoteNode> &)
+{
+}
+
 }

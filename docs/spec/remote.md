@@ -342,6 +342,80 @@ Known (round 2):
 - A refused remote input to the trash is reported with its text as given, not made absolute and clean.
 - A text argument that is not a path but starts with the scheme (a `tagtool` pattern) is refused too.
 
+## RM-NODES
+
+Each server kept (RM-SAVE) is a node in the navigator, `remote:<server key>`, titled `Navidrome
+(<host>)`. The nodes sit below the library sections, the playlists and Playing Tracks. Under each
+are the server's playlists, `remote:<server key>/playlist:<id>`, by name.
+
+- **The server's node** shows every song in its catalogue.
+- **A playlist's node** shows its songs in the playlist's order (T-GIVEN).
+
+**At start,** the nodes show what each catalogue (RM-STORE) holds, at once and without the
+network. Then every server is synced in the background (RM-SYNC).
+
+**View > Refresh** on a remote node syncs that node's server again. On any other node it syncs
+nothing. Each sync's end puts a line in the status bar, and the shown node is read again:
+- `Navidrome (<host>): <n> songs.` when the sync completed;
+- `Navidrome (<host>): Navidrome refused the key.` After that the server is asked nothing more
+  until it is removed and added again in Preferences (RM-STATE, RM-AUTH);
+- `Navidrome (<host>): <n> songs. Fewer songs were read than Navidrome counts, so nothing was
+  removed.` when the sync completed with its removals held (RM-SYNC round 4, `removalsHeld`);
+- `Navidrome (<host>): Navidrome did not answer. Showing what was synced before.`;
+- otherwise `Navidrome (<host>): ` and the sync's own words.
+
+`synced()` comes once for every server at each `syncAll()`, whether or not it was asked anything.
+
+A server with no catalogue yet and no answer has a node with no tracks.
+
+## RM-WINDOW
+
+**Ids:** in the window, a remote track has an id below 0, unique across every server and the same
+for one song wherever it is shown. No library track has such an id.
+
+**Playing Tracks** shows a remote track from its catalogue. A remote path no catalogue holds is
+left out.
+
+**Commands:** while any selected track is remote, every command that changes a file, its tags, the
+library, or a local playlist is off:
+- Edit Tags;
+- Delete Files and Organise;
+- Convert;
+- the tagging tools: every `tools.tagging.*` command, Auto-Tag by Album and Reset Play/Skip Counts
+  included (a remote track is not the library's to count);
+- Add to Playlist;
+- Send to.
+
+**In a remote node, Remove from Library is off as well.** In Playing Tracks, Remove keeps its own
+meaning, taking the track off the queue.
+
+**Until N-5,** Play Now, Queue Next and Queue Last are off for remote tracks too. Commands that
+change nothing stay on. RM-GUARD stays the backstop beneath all of this.
+
+**Speed (D40), counted by `catalogueReads()`:** choosing a remote node reads its catalogue's songs
+once; a selection change reads none; Playing Tracks reads each server's catalogue at most once for
+the whole node, never once per row. The playlists under a server's node come from the catalogue
+(`Catalogue::playlists()`, RM-STORE), by name.
+
+The window's commands are on once a shell implements them (H-IMPLEMENT), and no other shell turns
+them off; the remote shell does, for the commands above, while the selection holds a remote track,
+and turns each back on, when it is implemented, once it does not.
+
+## RM-STATE
+
+(N-4; choice 8 of N-2's review.) Each server kept has a state in the settings: **not checked** (as
+added, and every server kept before there was a state), **checked** (a check answered or a sync
+completed), or **refused** (its key refused, by a check or a sync).
+- **Preferences:** the page's check that answers marks the server checked; one with no answer leaves it
+  not checked. The list shows `<address> (not checked)` and `<address> (key refused)`; a checked
+  server, its address alone.
+- **Before a server not checked is synced,** it is checked once (RM-CHECK). It answered: checked, and
+  the sync follows. Its key refused: refused, `Navidrome (<host>): Navidrome refused the key.`, and no
+  sync. Anything else: it stays not checked, the line says the check's words as for a sync, and no
+  sync.
+- **A refused server is asked nothing,** neither a check nor a sync, until it is removed and added
+  again in Preferences. So no click of linuxBee's adds to Navidrome's lockout after refused keys.
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.

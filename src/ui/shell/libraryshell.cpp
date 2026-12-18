@@ -664,4 +664,9 @@ void LibraryShell::onPlaylistTracksChanged(const QString &id)
         showNode();
 }
 
+// N-4 stub: the builder replaces this (RM-WINDOW).
+void LibraryShell::addPathResolver(PathResolver)
+{
+}
+
 }

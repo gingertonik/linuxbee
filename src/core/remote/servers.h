@@ -59,6 +59,10 @@ struct ServerEntry {
     QString key; // linuxBee's own short name: "n1", "n2", ...
     QUrl address;
     QString keyringEntry; // the key store's name for its API key
+    // RM-STATE (N-4): whether the server's key was ever taken. Kept in the settings; a server kept
+    // before there was a state reads as NotChecked.
+    enum class State { NotChecked, Checked, Refused };
+    State state = State::NotChecked;
 };
 
 // RM-SAVE: the server list, kept in the settings (never with a key) and the key store.
@@ -69,6 +73,8 @@ public:
     // Empty on success (and *added filled), otherwise why nothing was kept.
     QString add(const QUrl &address, const QString &apiKey, ServerEntry *added = nullptr);
     QString remove(const QString &serverKey); // empty on success
+    // RM-STATE (N-4): empty on success; words for a server that is not in the list.
+    QString setState(const QString &serverKey, ServerEntry::State state);
     std::optional<Server> server(
         const QString &serverKey, QString *error) const; // the key read back
 

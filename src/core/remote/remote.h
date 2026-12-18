@@ -62,6 +62,8 @@ public:
     QList<LibraryTrack> tracks() const; // RM-TRACK
     std::optional<LibraryTrack> track(const QString &songId) const;
     QStringList playlistSongs(const QString &playlistId) const; // in order, a song twice kept twice
+    // RM-NODES (N-4): the playlists held, id and name, by name (case aside), then id.
+    QList<std::pair<QString, QString>> playlists() const;
 
     struct Private;
 

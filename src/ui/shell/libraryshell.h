@@ -6,6 +6,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 
 #include "library/library.h"
 #include "playlists/playliststore.h"
@@ -77,6 +78,10 @@ public:
     // looks itself. True: `tracks` are the node's tracks.
     using NodeSource = std::function<bool(const QString &nodeId, QList<LibraryTrack> *tracks)>;
     void addNodeSource(NodeSource source);
+    // RM-WINDOW (N-4): asked, in the order added, for a path the library does not hold (a remote
+    // track's, in Playing Tracks). An empty answer: not known here either.
+    using PathResolver = std::function<std::optional<LibraryTrack>(const QString &path)>;
+    void addPathResolver(PathResolver resolver);
     void reloadNode(); // the node's tracks are read again
 
     void saveState(); // SH-STORE
