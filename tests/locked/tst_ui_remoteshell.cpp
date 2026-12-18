@@ -12,6 +12,7 @@
 #include <QAction>
 #include <QJsonObject>
 #include <QListWidget>
+#include <QMenu>
 #include <QFile>
 #include <QSettings>
 #include <QSignalSpy>
@@ -21,6 +22,8 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QtTest>
+
+#include <functional>
 
 #include "support/fakesubsonic.h"
 #include "actions/actionregistry.h"
@@ -54,6 +57,24 @@ const QStringList kWriteCommands {
     QStringLiteral("tools.tagging.renumber"), QStringLiteral("tools.tagging.searchReplace"),
     QStringLiteral("track.addToPlaylist"), QStringLiteral("track.sendToAudiobooks"),
     QStringLiteral("track.sendToInbox"), QStringLiteral("track.sendToMusic"),
+};
+// RM-WINDOW (N4-LOCKS): the commands that stay as their own shells leave them with a remote track
+// selected: they act on no selected track (the player's controls, the window, the library as a whole)
+// or open their own chooser. Every other command is off; one added to the catalogue later is off too.
+const QStringList kReadOnlyCommands {
+    QStringLiteral("controls.gain.album"), QStringLiteral("controls.gain.off"), QStringLiteral("controls.gain.track"),
+    QStringLiteral("controls.mute"), QStringLiteral("controls.next"), QStringLiteral("controls.playPause"),
+    QStringLiteral("controls.previous"), QStringLiteral("controls.repeat"), QStringLiteral("controls.shuffle"),
+    QStringLiteral("controls.stop"), QStringLiteral("controls.stopAfterCurrent"), QStringLiteral("controls.volumeDown"),
+    QStringLiteral("controls.volumeUp"), QStringLiteral("edit.find"), QStringLiteral("edit.preferences"),
+    QStringLiteral("edit.selectAll"), QStringLiteral("file.addFiles"), QStringLiteral("file.library.import"),
+    QStringLiteral("file.library.relink"), QStringLiteral("file.library.statistics"), QStringLiteral("file.playlists.import"),
+    QStringLiteral("file.playlists.new"), QStringLiteral("file.playlists.newAuto"), QStringLiteral("file.quit"),
+    QStringLiteral("file.scanFolders"), QStringLiteral("file.scanStop"), QStringLiteral("help.about"),
+    QStringLiteral("help.online"), QStringLiteral("tools.rescanAll"), QStringLiteral("view.arrangePanels"),
+    QStringLiteral("view.fullScreen"), QStringLiteral("view.miniPlayer"), QStringLiteral("view.navigator"),
+    QStringLiteral("view.refresh"), QStringLiteral("view.rightPanel"), QStringLiteral("view.skins.add"),
+    QStringLiteral("view.skins.choose"), QStringLiteral("view.skins.none"), QStringLiteral("view.statusBar"),
 };
 // N-4 only: nothing can play a remote track until N-5.
 const QStringList kPlayCommands { QStringLiteral("track.playNow"), QStringLiteral("track.queueNext"),
@@ -133,6 +154,23 @@ struct Rig {
             out.append(shell->model()->trackId(row));
         return out;
     }
+    QStringList onAmong(const QStringList &ids)
+    {
+        QStringList on;
+        for (const QString &id : ids)
+            if (QAction *a = action(id); a && a->isEnabled())
+                on.append(id);
+        on.sort();
+        return on;
+    }
+    bool refreshWait(int ms = 600)
+    {
+        QSignalSpy spy(remoteShell.get(), &RemoteShell::synced);
+        action(QStringLiteral("view.refresh"))->trigger();
+        for (int i = 0; i < ms / 10 && spy.count() < 1; ++i)
+            QTest::qWait(10);
+        return spy.count() == 1;
+    }
     QStringList offAmong(const QStringList &ids)
     {
         QStringList off;
@@ -162,6 +200,11 @@ private slots:
     void thePageShowsEachServersState();
     void theCommandsComeBackForALocalSelection();
     void eachCatalogueIsReadOncePerNode();
+    void everyCommandButTheReadOnlyOnesIsOff();
+    void theContextMenuOffersNothingForARemoteTrack();
+    void viewRefreshAsksARefusedServerNothing();
+    void theHeldLineIsSaidExactlyWhenHeld();
+    void aLibraryChangeReadsNoCatalogue();
 };
 
 void RemoteShellTest::noServerNoNodeNoRequest()
@@ -504,6 +547,158 @@ void RemoteShellTest::eachCatalogueIsReadOncePerNode()
     QTRY_COMPARE(r.shell->nodeTracks().size(), 10);
     const int playing = r.remoteShell->catalogueReads() - afterChoosing;
     QVERIFY2(playing >= 1 && playing <= 2, qPrintable(QString::number(playing))); // not once per row
+}
+
+void RemoteShellTest::everyCommandButTheReadOnlyOnesIsOff()
+{
+    // RM-WINDOW (N4-LOCKS): the off-list is open. Every command of the catalogue is implemented here, most of
+    // them only after a remote track is selected (as a package that implements one later would); with a
+    // remote track selected, exactly the read-only ones are on. With a local track, every one is on.
+    Rig r;
+    FakeSubsonic fake;
+    QVERIFY(fake.listen());
+    fake.fill(30);
+    r.addServer(fake);
+    r.start();
+    QVERIFY(r.syncAndWait());
+    QVERIFY(r.shell->navigator()->selectNode(QStringLiteral("remote:n1")));
+    QTRY_COMPARE(r.shell->model()->rowCount(), 30);
+    r.shell->trackList()->selectTracks({ r.shell->model()->trackId(0) });
+    const QStringList all = r.actions.ids();
+    QCOMPARE(all.size(), 80); // the catalogue N4-LOCKS was written against; a new entry must be ruled
+    for (const QString &id : all)
+        if (!r.actions.isImplemented(id))
+            r.actions.implement(id, &r.standIns, [] { });
+    QStringList readOnly = kReadOnlyCommands;
+    readOnly.sort();
+    QTRY_COMPARE(r.onAmong(all), readOnly);
+    QVERIFY(r.shell->navigator()->selectNode(QStringLiteral("library:Music")));
+    QTRY_COMPARE(r.shell->model()->rowCount(), 1);
+    r.shell->trackList()->selectTracks({ r.shell->model()->trackId(0) });
+    QStringList everyOther;
+    for (const QString &id : all)
+        if (!kReadOnlyCommands.contains(id))
+            everyOther.append(id);
+    QTRY_COMPARE(r.offAmong(everyOther), QStringList());
+}
+
+void RemoteShellTest::theContextMenuOffersNothingForARemoteTrack()
+{
+    // RM-WINDOW: the track list's own context menu, every entry and submenu, for a remote track and for a
+    // mixed selection in Playing Tracks (the N-4 review's probe).
+    Rig r;
+    FakeSubsonic fake;
+    QVERIFY(fake.listen());
+    fake.fill(30);
+    r.addServer(fake);
+    r.start();
+    QVERIFY(r.syncAndWait());
+    auto *menu = r.window.findChild<QMenu *>(QStringLiteral("trackContextMenu"));
+    QVERIFY(menu);
+    QStringList on;
+    std::function<void(QMenu *)> walk = [&](QMenu *m) {
+        for (QAction *a : m->actions()) {
+            if (a->isSeparator())
+                continue;
+            if (a->menu()) {
+                walk(a->menu());
+                continue;
+            }
+            if (a->isEnabled())
+                on.append(a->objectName().isEmpty() ? QStringLiteral("(unnamed) ") + a->text() : a->objectName());
+        }
+    };
+    QVERIFY(r.shell->navigator()->selectNode(QStringLiteral("remote:n1")));
+    QTRY_COMPARE(r.shell->model()->rowCount(), 30);
+    r.shell->trackList()->selectTracks({ r.shell->model()->trackId(0) });
+    QTest::qWait(50);
+    walk(menu);
+    QCOMPARE(on, QStringList());
+    r.shell->setPlayingPaths({ r.local, remote::songUri(QStringLiteral("n1"), QStringLiteral("s3")) });
+    QVERIFY(r.shell->navigator()->selectNode(QStringLiteral("playing")));
+    QTRY_COMPARE(r.shell->model()->rowCount(), 2);
+    r.shell->trackList()->selectTracks({ r.shell->model()->trackId(0), r.shell->model()->trackId(1) });
+    QTest::qWait(50);
+    walk(menu);
+    QCOMPARE(on, QStringList());
+}
+
+void RemoteShellTest::viewRefreshAsksARefusedServerNothing()
+{
+    // RM-STATE: View > Refresh on a refused server's node asks nothing, and says why.
+    Rig r;
+    FakeSubsonic fake;
+    QVERIFY(fake.listen());
+    fake.fill(30);
+    fake.authError = 44;
+    r.addServer(fake);
+    r.start();
+    QVERIFY(r.syncAndWait());
+    QCOMPARE(fake.requests.size(), qsizetype(1));
+    for (int i = 0; i < 2; ++i) {
+        QVERIFY(r.shell->navigator()->selectNode(QStringLiteral("remote:n1")));
+        QVERIFY(r.refreshWait());
+    }
+    QCOMPARE(fake.requests.size(), qsizetype(1));
+    QCOMPARE(r.remoteShell->lastMessage(), QStringLiteral("Navidrome (127.0.0.1): Navidrome refused the key."));
+}
+
+void RemoteShellTest::theHeldLineIsSaidExactlyWhenHeld()
+{
+    // RM-NODES: the held line when, and only when, the sync held its removals (the N-4 review's six cases).
+    struct Case {
+        int songs;
+        int count; // what getScanStatus says; -1: the fake's own
+        const char *want; // H: the held line
+    };
+    const QString held = QStringLiteral(" Fewer songs were read than Navidrome counts, so nothing was removed.");
+    Rig r;
+    FakeSubsonic fake;
+    QVERIFY(fake.listen());
+    int count = -1;
+    fake.reshape = [&count](const QString &e, QJsonObject *body) {
+        if (e != QLatin1String("getScanStatus") || count < 0)
+            return;
+        QJsonObject o = body->value(QStringLiteral("scanStatus")).toObject();
+        o.insert(QStringLiteral("count"), count);
+        body->insert(QStringLiteral("scanStatus"), o);
+    };
+    r.addServer(fake);
+    r.start();
+    for (const Case &c : { Case { 30, -1, "30 songs." }, Case { 30, 40, "30 songs.H" }, Case { 20, -1, "20 songs." },
+             Case { 20, 5, "20 songs." }, Case { 10, 15, "20 songs.H" }, Case { 10, -1, "10 songs." } }) {
+        fake.fill(c.songs);
+        count = c.count;
+        QVERIFY(r.syncAndWait());
+        QString want = QStringLiteral("Navidrome (127.0.0.1): ") + QString::fromLatin1(c.want);
+        if (want.endsWith(u'H'))
+            want = want.chopped(1) + held;
+        QCOMPARE(r.remoteShell->lastMessage(), want);
+    }
+}
+
+void RemoteShellTest::aLibraryChangeReadsNoCatalogue()
+{
+    // D40: a change in the local library, with a remote node on show, reads no catalogue again.
+    Rig r;
+    FakeSubsonic fake;
+    QVERIFY(fake.listen());
+    fake.fill(30);
+    r.addServer(fake);
+    r.start();
+    QVERIFY(r.syncAndWait());
+    QVERIFY(r.shell->navigator()->selectNode(QStringLiteral("remote:n1")));
+    QTRY_COMPARE(r.shell->model()->rowCount(), 30);
+    const int before = r.remoteShell->catalogueReads();
+    for (int i = 0; i < 3; ++i) {
+        const QString extra = r.dir.path() + QStringLiteral("/music/x%1.flac").arg(i);
+        QVERIFY(QFile::copy(QStringLiteral(LINUXBEE_TEST_DATA "/tags/basic.flac"), extra));
+        QVERIFY(r.library->addFile(extra, QStringLiteral("Music"), r.now) != 0);
+        QTest::qWait(30);
+    }
+    QTest::qWait(100);
+    QCOMPARE(r.remoteShell->catalogueReads(), before);
+    QCOMPARE(r.shell->model()->rowCount(), 30);
 }
 
 QTEST_MAIN(RemoteShellTest)
