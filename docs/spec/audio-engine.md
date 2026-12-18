@@ -251,7 +251,12 @@ file failed, where a start 0.5 s later took the new default):
   (the fallback of AE-FORMAT is for a load, not for this);
 - nothing is handed over until a session starts; what was not handed
   over then goes to the new session, as above;
-- paused, nothing is tried; play starts the tries, and the time, again;
+- paused, nothing is tried; play starts the tries, and the time, again; the first try after play
+  comes 100 ms after it, not at once (G1C-LOCKS, the review's choice (a), ruled);
+- a seek, a stop or a load ends the tries; a seek's own start follows AE-SEEK, so a seek whose start
+  is refused fails the file at once, without the 2 s (ruled);
+- so a device that is never back is tried 20 times, at 0 to 1900 ms (ruled; the spec's "2 s after
+  the first try" is that, and no 21st try is made at 2000 ms);
 - 2 s after the first try with none taken, the file fails with "No
   audio device could be opened.", not silence, and nothing more is
   tried.
