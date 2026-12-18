@@ -74,6 +74,10 @@ public:
     QString lastScan = QStringLiteral("2026-12-09T02:00:00Z");
     // Faults.
     std::function<void(int page)> afterSearchPage; // called once a song page has been answered
+    // (round 3) Called with the endpoint and the whole body of every ok answer before it is sent: a
+    // test may change it to any shape. The endpoint being answered is in `answering`.
+    std::function<void(const QString &endpoint, QJsonObject *body)> reshape;
+    QString answering;
     bool ignoreOffset = false; // every search3 and getAlbumList2 answers its first page
     int dripMs = 0; // when not 0, an answer's body is sent one byte every this many ms
     qint64 padBytes = 0; // spaces after the JSON (still valid JSON), this many
@@ -248,6 +252,8 @@ private:
             { QStringLiteral("serverVersion"), QStringLiteral("0.65.0 (fake)") }, { QStringLiteral("openSubsonic"), true } };
         for (auto it = payload.begin(); it != payload.end(); ++it)
             body.insert(it.key(), it.value());
+        if (ok && reshape)
+            reshape(answering, &body);
         QByteArray json = QJsonDocument(QJsonObject { { QStringLiteral("subsonic-response"), body } })
                               .toJson(QJsonDocument::Compact);
         if (padBytes > 0)
@@ -265,6 +271,7 @@ private:
 
     void answer(QTcpSocket *socket, const Request &r)
     {
+        answering = r.endpoint;
         const QUrlQuery &q = r.query;
         if (redirect) {
             socket->write("HTTP/1.1 302 Found\r\nLocation: " + url().toString().toUtf8()

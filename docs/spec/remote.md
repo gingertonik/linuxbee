@@ -62,6 +62,15 @@ error, a timeout) stores nothing and removes nothing, and its report says why.
 - a full page holds no song (or album) the pass has not read already: the server is not paging, and
   asking on would never end.
 
+(round 3) And when, in an `ok` answer:
+- the endpoint's object is there but is not a JSON object (`null`, a list, a string);
+- a list it holds (`song`, `album`, `playlist`) is there but is not a list; absent is an empty page;
+- an entry of such a list has no `id`: an entry with no id is unreadable, not no entry.
+
+(round 3) A pass reads at most as many songs as `getScanStatus` counted, and one page; and at most as
+many albums as the songs it read, and one page. Past that, the server is not paging as it said, and the
+pass stops, storing nothing: a server whose every page holds new ids is not read for ever.
+
 `start()` returns at once; the report comes from the event loop as `finished`.
 
 ## RM-SCAN
@@ -122,6 +131,15 @@ words saying https is needed. No other scheme is accepted.
 The API key is never written anywhere by this subsystem: not to the catalogue's file or anything
 beside it, not to any message, warning or error text, not to a report. A request is never logged
 with its query.
+
+## Known (round 3)
+
+- RM-SCAN sees only what `getScanStatus` says: a library that changes without its scan status changing
+  is read as it is, and a completed pass then removes what it did not see.
+- A catalogue file from a later version, stamped back to version 1 by hand, is opened as version 1.
+- The catalogue's file and folders are made at the umask and narrowed afterwards (RM-SECRET), not made
+  at their final modes.
+- A sync whose catalogue is destroyed reads the rest of the pass before it says so.
 
 ## Not in this version
 
