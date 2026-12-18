@@ -202,6 +202,37 @@ passed what one sync reads (128 MiB, 200,000 entries or 2,000 requests); nothing
 - (round 4) A server that sends well-formed, wrong data is believed.
 - (round 4) A library over RM-BUDGET cannot be synced.
 
+## RM-GUARD
+
+A remote track's tags and file belong to the server (and, on the owner's server, to his own
+tagging and organising). No part of linuxBee changes anything for one. Each place that could is
+guarded **before it looks at the path at all**: a remote path made "clean" by the path code
+becomes a relative path (`navidrome:/k1/song/...`) that can name a real file under the current
+folder. In every case the words are the same:
+
+    Tracks on Navidrome cannot be changed here: their files are on the server.
+
+- **Saving tags** (`writeTags`, by every caller: the editor, the tag tools, auto-tag, rating and
+  Love, cover pictures): `NotWritable`, those words as its only problem, nothing read or written.
+- **Undo** (`TagUndo::write`): the same answer; its writer is never asked and the step records no
+  file.
+- **Organise** (`planOrganise`): the entry has `remote` set, status `NotFound`, its `source` as
+  given and no target; nothing is made.
+- **The trash** (`moveFilesToTrashWith`, `sendToTrashWith`): `Refused` with those words as its
+  reason, and `NotTaken`; the mover is never asked.
+- **Convert** (`convertFile`): `InvalidJob` with those words; ffmpeg is never started and nothing
+  is made.
+- **A local playlist file** (`PlaylistStore`): `append` leaves remote paths out (and counts only
+  what it added); `setTracks` with any remote path is refused whole. A local playlist file is
+  read by other programs, which cannot play such a path. (Copying a list to the server is N-8.)
+- **The command line:** `linuxbeectl`, given a remote path anywhere among any command's
+  arguments, prints `<the path> is a track on Navidrome; linuxbeectl works on files on this
+  computer.` on standard error and exits 3, before the command looks at anything (no profile is
+  made, no file opened).
+
+Rating and Love for remote tracks are sent to the server instead, in N-7; until then they are
+refused here like any tag.
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.
