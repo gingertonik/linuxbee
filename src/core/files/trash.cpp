@@ -2,6 +2,8 @@
 
 #include "files/names.h"
 #include "files/trashtidy.h"
+#include "remote/guard.h"
+#include "remote/remote.h"
 
 #include <QDir>
 #include <QFile>
@@ -275,6 +277,9 @@ static bool inATrash(const QString &realFolder)
 // made first, the way a file manager makes them.
 SendResult sendToTrashWith(const QString &path, QString *pathInTrash, const TrashMover &mover)
 {
+    // RM-GUARD: a remote track is never handed over; asked before the path is looked at.
+    if (remote::claimsRemote(path))
+        return SendResult::NotTaken;
     // FD-SEND: a name that is empty, ends in "/" or is a folder is never handed over.
     if (path.isEmpty() || path.endsWith(QLatin1Char('/')) || QFileInfo(path).isDir())
         return SendResult::NotTaken;
@@ -337,6 +342,18 @@ QList<TrashOutcome> moveFilesToTrashWith(const QStringList &paths, const TrashMo
     for (const QString &given : paths) {
         if (given.isEmpty())
             continue; // an empty path is no path
+        // RM-GUARD: a remote track is refused as given, before the path is made clean.
+        if (remote::claimsRemote(given)) {
+            if (seen.contains(given))
+                continue;
+            seen.insert(given);
+            TrashOutcome guarded;
+            guarded.path = given;
+            guarded.status = TrashOutcome::Status::Refused;
+            guarded.reason = remote::guardWords();
+            outcomes.append(guarded);
+            continue;
+        }
         const QString path = QDir::cleanPath(QFileInfo(given).absoluteFilePath());
         if (seen.contains(path))
             continue; // however it is spelt, a path is looked at once

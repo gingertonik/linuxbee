@@ -67,6 +67,8 @@ struct PlannedMove {
     QStringList missingFields;
     bool renamed = false; // O-CONFLICT gave it a numbered name
     bool replaces = false; // an existing file at `target` will be replaced
+    // RM-GUARD (N-3): the input is a remote track's path; status NotFound, `source` as given.
+    bool remote = false;
 };
 
 // O-PLAN. One entry for each different input, at the place of its first naming. Reads tags;

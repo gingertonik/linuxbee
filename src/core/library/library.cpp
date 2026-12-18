@@ -11,6 +11,8 @@
 
 #include "files/names.h"
 #include "library_p.h"
+#include "remote/guard.h"
+#include "remote/remote.h"
 #include "tags/tagreader.h"
 
 namespace linuxbee {
@@ -162,6 +164,12 @@ Library::~Library() = default;
 // reason when the file cannot be used.
 std::unique_ptr<Library> Library::open(const QString &databasePath, QString *error)
 {
+    // RM-GUARD (round 2): a path that claims remote is never opened or made.
+    if (remote::claimsRemote(databasePath)) {
+        if (error)
+            *error = remote::guardWords();
+        return nullptr;
+    }
     // The constructor is private, so the unique_ptr is the owner from here.
     std::unique_ptr<Library> library(new Library());
     QString reason;

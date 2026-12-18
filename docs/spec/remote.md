@@ -202,6 +202,67 @@ passed what one sync reads (128 MiB, 200,000 entries or 2,000 requests); nothing
 - (round 4) A server that sends well-formed, wrong data is believed.
 - (round 4) A library over RM-BUDGET cannot be synced.
 
+## RM-GUARD
+
+A remote track's tags and file belong to the server (and, on the owner's server, to his own
+tagging and organising). No part of linuxBee changes anything for one. Each place that could is
+guarded **before it looks at the path at all**: a remote path made "clean" by the path code
+becomes a relative path (`navidrome:/k1/song/...`) that can name a real file under the current
+folder. In every case the words are the same:
+
+    Tracks on Navidrome cannot be changed here: their files are on the server.
+
+- **Saving tags** (`writeTags`, by every caller: the editor, the tag tools, auto-tag, rating and
+  Love, cover pictures): `NotWritable`, those words as its only problem, nothing read or written.
+- **Undo** (`TagUndo::write`): the same answer; its writer is never asked and the step records no
+  file.
+- **Organise** (`planOrganise`): the entry has `remote` set, status `NotFound`, its `source` as
+  given and no target; nothing is made.
+- **The trash** (`moveFilesToTrashWith`, `sendToTrashWith`): `Refused` with those words as its
+  reason, and `NotTaken`; the mover is never asked.
+- **Convert** (`convertFile`): `InvalidJob` with those words; ffmpeg is never started and nothing
+  is made.
+- **A local playlist file** (`PlaylistStore`): `append` leaves remote paths out (and counts only
+  what it added); `setTracks` with any remote path is refused whole. A local playlist file is
+  read by other programs, which cannot play such a path. (Copying a list to the server is N-8.)
+- **The command line:** `linuxbeectl`, given a remote path anywhere among any command's
+  arguments, prints `<the path> is a track on Navidrome; linuxbeectl works on files on this
+  computer.` on standard error and exits 3, before the command looks at anything (no profile is
+  made, no file opened).
+
+Rating and Love for remote tracks are sent to the server instead, in N-7; until then they are
+refused here like any tag.
+
+**Round 2: the scheme, not only the track.** `isRemote` is true only for a well-formed track
+(`navidrome://<key>/song/<id>`). Every guard above asks `claimsRemote` instead: true for any text whose
+scheme is `navidrome`, in any case (URI schemes have none), percent-encoded or not (decoded until it no
+longer changes), well-formed or not (`navidrome://k1/song`, `navidrome://k1/song/`, `navidrome:/...`,
+`navidrome:k1/...`, `navidrome:///...`, `//` and `..` inside). What is not a well-formed track is refused
+as remote, never treated as a local path. A local path is never refused: it is absolute (L-PATH), or
+starts with `./`; a local folder literally named `navidrome:` is reached that way.
+
+The guards also cover where a file is **written**, not only what is read:
+- **Convert:** a destination that claims remote: `InvalidJob` with the words; ffmpeg is never started.
+- **Organise:** a target folder that claims remote: every entry is planned as a remote one (`remote`,
+  `NotFound`, no target), so nothing moves.
+- **The library:** `Library::open` of a database path that claims remote returns nothing, with the
+  words as its error; no file or folder is made.
+
+**The command line:** an argument that claims remote is refused, and so is an option's value given in
+the same argument (`--to=VALUE`: the text after the first `=` of an argument that starts with `-`). A
+well-formed track keeps round 1's words; anything else that claims remote says
+`<the text> names Navidrome, not a file; linuxbeectl works on files on this computer.` Both exit 3
+before the command looks at anything. A value that only carries such a text further in
+(`--set=Title=navidrome://...`) is a value, not a path, and is taken.
+
+Known (round 2):
+- `executeOrganise` still looks (read only) at a remote entry's text before skipping it; it can only
+  add a refusal.
+- `playlist convert` copies a line that claims remote as text into the local playlist file it writes;
+  nothing reads such a line as a local file, since every guard refuses it.
+- A refused remote input to the trash is reported with its text as given, not made absolute and clean.
+- A text argument that is not a path but starts with the scheme (a `tagtool` pattern) is refused too.
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.

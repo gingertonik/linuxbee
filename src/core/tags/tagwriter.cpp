@@ -1,6 +1,8 @@
 #include "tagwriter.h"
 
 #include "files/names.h"
+#include "remote/guard.h"
+#include "remote/remote.h"
 #include "tags/savecopy.h"
 #include "tags/tagwriter_p.h"
 
@@ -1375,6 +1377,13 @@ static bool folderHasLessRoomThan(const QString &folder, qint64 size);
 WriteResult writeTags(
     const QString &filePath, const TagChanges &changes, const WriteOptions &options)
 {
+    // RM-GUARD: a remote track's file is the server's. Asked before the path is looked at at all.
+    if (remote::claimsRemote(filePath)) {
+        WriteResult guarded;
+        guarded.status = WriteResult::Status::NotWritable;
+        guarded.problems = QStringList { remote::guardWords() };
+        return guarded;
+    }
     // WS-SAME: the first look at the file, before it is read. stat follows a symbolic link,
     // so it is the file the path leads to.
     struct stat firstLook { };
