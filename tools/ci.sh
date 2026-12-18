@@ -16,7 +16,7 @@ case "$step" in
 packages) # C-CONTAINER: everything a build and the tests need, from the distribution, and nothing else
     throwaway
     # ttf-dejavu: the image has no font at all, and the window's layout is measured in two tests.
-    pacman -Syu --noconfirm --needed git cmake ninja gcc clang pkgconf qt6-base qt6-multimedia qt6-svg taglib \
+    pacman -Syu --noconfirm --needed git cmake ninja gcc clang pkgconf qt6-base qt6-multimedia qt6-svg qtkeychain-qt6 taglib \
         ffmpeg sqlite dbus desktop-file-utils appstream shellcheck ttf-dejavu github-cli
     ;;
 user) # C-USER: the tests run as an ordinary user; some of them rely on a file they may not read

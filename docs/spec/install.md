@@ -76,6 +76,7 @@ is missing at once, with the version wanted:
 | a C++20 compiler | `c++ -std=c++20` accepts a line of C++20 |
 | Qt 6.5 or later | `pkg-config --modversion Qt6Widgets` |
 | Qt 6 Multimedia, Sql and DBus | `pkg-config --exists` for each |
+| QtKeychain for Qt 6 (`qtkeychain-qt6`; the Navidrome page's keyring, RM-KEYS) | `pkg-config --exists Qt6Keychain`, else its CMake package file `Qt6Keychain/Qt6KeychainConfig.cmake` |
 | TagLib 2.0 or later | `pkg-config --modversion taglib` |
 
 It installs none of them. On an Arch-family system (`ID` or `ID_LIKE`
