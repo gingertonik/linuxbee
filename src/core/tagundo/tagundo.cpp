@@ -91,6 +91,9 @@ struct KeptFile {
     // UN-WHOLE-TAG round 2 (w02): the file had no ID3v2 tag before the first write of the step, as
     // the reader showed it (MP3 and WAV only; nothing for another kind of file).
     std::optional<bool> hadNoId3v2;
+    // UN-ID3V1: an MP3 had an ID3v1 tag before the step's first write to it, as the reader's tag
+    // kinds showed (nothing for another kind of file).
+    std::optional<bool> hadId3v1;
     // UN-WHOLE-TAG round 5: every field the reader showed before the step's first write; the trial
     // of the put-back must show them again.
     std::optional<QMap<QString, QStringList>> shown;
@@ -171,6 +174,9 @@ void keepFromLaterWrite(KeptFile &there, const KeptFile &kept)
     }
     if (kept.hadNoId3v2 && !there.hadNoId3v2)
         there.hadNoId3v2 = kept.hadNoId3v2;
+    // UN-ID3V1: as the first write of the step found it.
+    if (kept.hadId3v1 && !there.hadId3v1)
+        there.hadId3v1 = kept.hadId3v1;
     if (kept.shown && !there.shown)
         there.shown = kept.shown;
 }
@@ -254,6 +260,7 @@ struct TagUndo::Private {
     QString scratch;
     QString list; // UN-RECORD step 5: the list of kept pictures; empty means none
     bool open = false;
+    bool writeId3v1 = true; // W-ID3V1-PREF: the step's own writes keep an ID3v1 tag in an MP3
     Step pending; // the step being made between begin and end
     Step committed; // the step undo would take back
     QSet<QString> made; // picture files this object made in the scratch folder, by name
@@ -400,9 +407,20 @@ void TagUndo::begin(const QString &name)
     d->pending.name = name;
 }
 
+// W-ID3V1-PREF.
+void TagUndo::setWriteId3v1(bool on)
+{
+    d->writeId3v1 = on;
+}
+
 WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const Writer &writer)
 {
-    const auto save = [&] { return writer ? writer(path, changes) : writeTags(path, changes); };
+    // W-ID3V1-PREF: the write with no step open, and the step's own, use the setter's value. A
+    // caller's own writer is left as it is.
+    WriteOptions ownOptions;
+    ownOptions.writeId3v1 = d->writeId3v1;
+    const auto save
+        = [&] { return writer ? writer(path, changes) : writeTags(path, changes, ownOptions); };
     if (!d->open)
         return save();
 
@@ -504,6 +522,9 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
         kept.infoChunk = whole.bytes;
         kept.infoBefore = whole.before;
     }
+    // UN-ID3V1: whether the MP3 had an ID3v1 tag, from the reader's tag kinds, before this write.
+    if (before.tags.format == QLatin1String("mp3"))
+        kept.hadId3v1 = before.tags.tagTypes.contains(QStringLiteral("ID3v1"));
     if (before.tags.format == QLatin1String("mp3") || before.tags.format == QLatin1String("wav")) {
         bool hasId3v2 = false;
         for (const QString &type : before.tags.tagTypes)
@@ -568,7 +589,7 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
     // file back. The trial runs at the moment the copy is complete and before it replaces the file.
     // A caller's own writer is left as it is.
     QString trialWords;
-    WriteOptions writeOptions;
+    WriteOptions writeOptions = ownOptions;
     // Kept here, not inside the `if`: the hook runs inside writeTags, after the block has ended.
     const bool mp3 = before.tags.format == QLatin1String("mp3");
     const QByteArray wholeKept = (mp3 ? merged.apeTag : merged.infoChunk).value_or(QByteArray());
@@ -679,6 +700,9 @@ TagUndo::Outcome TagUndo::undo(const Writer &writer)
         // so it needs nothing of this scope.
         const auto words = std::make_shared<QString>();
         WriteOptions checkOwnCopy;
+        // UN-ID3V1: the put-back writes the ID3v1 tag the file had, or none, whatever the setter
+        // says. A file with nothing kept (not an MP3) keeps the default, which no other kind reads.
+        checkOwnCopy.writeId3v1 = file.hadId3v1.value_or(true);
         if (!writer && keepsAWholeTag(file)) {
             const QString now = file.path;
             const std::optional<QMap<QString, QStringList>> shown = file.shown;
