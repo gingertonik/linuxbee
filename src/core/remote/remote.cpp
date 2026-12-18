@@ -1,5 +1,7 @@
 #include "remote/remote.h"
 
+#include "remote/remote_p.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileDevice>
@@ -109,6 +111,97 @@ bool httpAllowed(const QUrl &address)
     if (ip.protocol() == QAbstractSocket::IPv4Protocol)
         return ip.isInSubnet(QHostAddress(QStringLiteral("100.64.0.0")), 10);
     return ip.isInSubnet(QHostAddress(QStringLiteral("fd7a:115c:a1e0::")), 48);
+}
+
+// ---------------------------------------------------------------------------------------------
+// What the sync and the check share (remote_p.h)
+
+namespace detail {
+
+QString httpProblem(const QUrl &address)
+{
+    const QString host = hostOf(address);
+    const QString scheme = address.scheme().toLower();
+    if (host.isEmpty() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
+        return QStringLiteral("The address of Navidrome is not an http or https address.");
+    if (!httpAllowed(address))
+        return QStringLiteral(
+            "Navidrome at %1 is reached over https only: plain http is for this computer "
+            "and the tailnet.")
+            .arg(host);
+    return { };
+}
+
+QString addressProblem(const QUrl &address)
+{
+    const QString host = hostOf(address);
+    // Set and empty is this machine only, never "anything" (RM-ONLY, round 2).
+    if (qEnvironmentVariableIsSet("LINUXBEE_REMOTE_ONLY")) {
+        const QByteArray only = qgetenv("LINUXBEE_REMOTE_ONLY");
+        QStringList names = QString::fromLocal8Bit(only).split(QLatin1Char(','));
+        if (only.trimmed().isEmpty())
+            names = { QStringLiteral("127.0.0.1"), QStringLiteral("::1"),
+                QStringLiteral("localhost") };
+        bool listed = false;
+        for (const QString &entry : std::as_const(names)) {
+            if (entry.trimmed().compare(host, Qt::CaseInsensitive) == 0 && !host.isEmpty())
+                listed = true;
+        }
+        if (!listed)
+            return QStringLiteral(
+                "Navidrome at %1 is not reached: LINUXBEE_REMOTE_ONLY names other hosts.")
+                .arg(host);
+    }
+    return httpProblem(address);
+}
+
+QUrl requestUrl(const QUrl &address, const QString &endpoint)
+{
+    // RM-AUTH: no query at all; the parameters go in the form body.
+    QUrl url = address;
+    QString path = url.path();
+    while (path.endsWith(QLatin1Char('/')))
+        path.chop(1);
+    url.setPath(path + QStringLiteral("/rest/") + endpoint + QStringLiteral(".view"));
+    url.setQuery(QString());
+    return url;
+}
+
+QByteArray formBody(const QString &apiKey, const QList<std::pair<QString, QString>> &params)
+{
+    // RM-AUTH: the API key and none of u, p, t, s.
+    QList<std::pair<QString, QString>> all {
+        { QStringLiteral("apiKey"), apiKey },
+        { QStringLiteral("c"), QStringLiteral("linuxBee") },
+        { QStringLiteral("v"), QStringLiteral("1.16.1") },
+        { QStringLiteral("f"), QStringLiteral("json") },
+    };
+    all.append(params);
+    QByteArray body;
+    for (const auto &item : std::as_const(all)) {
+        if (!body.isEmpty())
+            body += '&';
+        body += QUrl::toPercentEncoding(item.first) + '=' + QUrl::toPercentEncoding(item.second);
+    }
+    return body;
+}
+
+QNetworkRequest buildRequest(const QUrl &address, const QString &endpoint, int timeoutMs)
+{
+    QNetworkRequest request(requestUrl(address, endpoint));
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+        QStringLiteral("linuxBee/") + QStringLiteral(LINUXBEE_VERSION));
+    request.setHeader(
+        QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
+    // The silence between two bytes is bounded here; the caller bounds the whole answer
+    // (RM-TIMEOUT).
+    request.setTransferTimeout(timeoutMs);
+    // A redirect could lead to a host RM-ONLY and RM-HTTP did not judge: none is followed.
+    request.setAttribute(
+        QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    return request;
+}
+
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -749,64 +842,17 @@ bool Sync::Private::listOf(const QJsonObject &o, const QString &key, QJsonArray 
 
 QString Sync::Private::addressProblem() const
 {
-    const QString host = hostOf(server.address);
-    // Set and empty is this machine only, never "anything" (RM-ONLY, round 2).
-    if (qEnvironmentVariableIsSet("LINUXBEE_REMOTE_ONLY")) {
-        const QByteArray only = qgetenv("LINUXBEE_REMOTE_ONLY");
-        QStringList names = QString::fromLocal8Bit(only).split(QLatin1Char(','));
-        if (only.trimmed().isEmpty())
-            names = { QStringLiteral("127.0.0.1"), QStringLiteral("::1"),
-                QStringLiteral("localhost") };
-        bool listed = false;
-        for (const QString &entry : std::as_const(names)) {
-            if (entry.trimmed().compare(host, Qt::CaseInsensitive) == 0 && !host.isEmpty())
-                listed = true;
-        }
-        if (!listed)
-            return QStringLiteral(
-                "Navidrome at %1 is not reached: LINUXBEE_REMOTE_ONLY names other hosts.")
-                .arg(host);
-    }
-    const QString scheme = server.address.scheme().toLower();
-    if (host.isEmpty() || (scheme != QLatin1String("http") && scheme != QLatin1String("https")))
-        return QStringLiteral("The address of Navidrome is not an http or https address.");
-    if (!httpAllowed(server.address))
-        return QStringLiteral(
-            "Navidrome at %1 is reached over https only: plain http is for this computer "
-            "and the tailnet.")
-            .arg(host);
-    return { };
+    return detail::addressProblem(server.address);
 }
 
 QUrl Sync::Private::requestUrl(const QString &endpoint) const
 {
-    // RM-AUTH: no query at all; the parameters go in the form body.
-    QUrl url = server.address;
-    QString path = url.path();
-    while (path.endsWith(QLatin1Char('/')))
-        path.chop(1);
-    url.setPath(path + QStringLiteral("/rest/") + endpoint + QStringLiteral(".view"));
-    url.setQuery(QString());
-    return url;
+    return detail::requestUrl(server.address, endpoint);
 }
 
 QByteArray Sync::Private::formBody(const QList<std::pair<QString, QString>> &params) const
 {
-    // RM-AUTH: the API key and none of u, p, t, s.
-    QList<std::pair<QString, QString>> all {
-        { QStringLiteral("apiKey"), server.apiKey },
-        { QStringLiteral("c"), QStringLiteral("linuxBee") },
-        { QStringLiteral("v"), QStringLiteral("1.16.1") },
-        { QStringLiteral("f"), QStringLiteral("json") },
-    };
-    all.append(params);
-    QByteArray body;
-    for (const auto &item : std::as_const(all)) {
-        if (!body.isEmpty())
-            body += '&';
-        body += QUrl::toPercentEncoding(item.first) + '=' + QUrl::toPercentEncoding(item.second);
-    }
-    return body;
+    return detail::formBody(server.apiKey, params);
 }
 
 void Sync::Private::end(const QString &refused)
@@ -843,16 +889,7 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
     // RM-BUDGET: the 2,001st request of a pass is not made.
     if (++requests > budgetRequests)
         return end(budgetWords());
-    QNetworkRequest request(requestUrl(endpoint));
-    request.setHeader(QNetworkRequest::UserAgentHeader,
-        QStringLiteral("linuxBee/") + QStringLiteral(LINUXBEE_VERSION));
-    request.setHeader(
-        QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
-    // The silence between two bytes is bounded here; the whole answer below (RM-TIMEOUT).
-    request.setTransferTimeout(timeoutMs);
-    // A redirect could lead to a host RM-ONLY and RM-HTTP did not judge: none is followed.
-    request.setAttribute(
-        QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    const QNetworkRequest request = detail::buildRequest(server.address, endpoint, timeoutMs);
     timedOut = false;
     tooBig = false;
     overBudget = false;

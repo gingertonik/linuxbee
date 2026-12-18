@@ -1,0 +1,30 @@
+#pragma once
+#include <QByteArray>
+#include <QList>
+#include <QNetworkRequest>
+#include <QString>
+#include <QUrl>
+
+#include <utility>
+
+// What the Sync (remote.cpp) and the Check (servers.cpp) share, so that RM-AUTH, RM-ONLY, RM-HTTP
+// and the request's bounds are written once.
+namespace linuxbee::remote::detail {
+
+// RM-HTTP: the address is an http or https one, and plain http is allowed to it. Empty when so.
+QString httpProblem(const QUrl &address);
+
+// RM-ONLY, then RM-HTTP: whether the address may be reached at all. Empty when it may.
+QString addressProblem(const QUrl &address);
+
+// RM-AUTH: the address of an endpoint, with no query at all.
+QUrl requestUrl(const QUrl &address, const QString &endpoint);
+
+// RM-AUTH: the form body of a request, holding the API key and none of u, p, t, s.
+QByteArray formBody(const QString &apiKey, const QList<std::pair<QString, QString>> &params);
+
+// RM-AUTH, RM-TIMEOUT: a request for an endpoint, as a form POST, with the user agent, the bound on
+// silence and no redirect followed.
+QNetworkRequest buildRequest(const QUrl &address, const QString &endpoint, int timeoutMs);
+
+}

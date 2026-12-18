@@ -1,0 +1,296 @@
+#include "remote/servers.h"
+
+#include "remote/remote_p.h"
+
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
+#include <QPointer>
+#include <QTimer>
+#include <QUuid>
+
+#include <algorithm>
+
+// RM-KEYS, RM-SAVE, RM-CHECK: docs/spec/remote.md. The API key goes to the key store and nowhere
+// else: not to the settings, not to a message (RM-SECRET), and the settings hold only the name the
+// key store knows it by.
+namespace linuxbee::remote {
+
+namespace {
+
+const QString serversGroup = QStringLiteral("remote/servers");
+const QString nextNumberKey = QStringLiteral("remote/nextServer");
+const QString addressKey = QStringLiteral("address");
+const QString entryKey = QStringLiteral("keyring");
+
+// "n12" is 12; anything else is 0.
+int numberOf(const QString &serverKey)
+{
+    if (!serverKey.startsWith(QLatin1Char('n')))
+        return 0;
+    bool ok = false;
+    const int number = serverKey.mid(1).toInt(&ok);
+    return ok && number > 0 ? number : 0;
+}
+
+}
+
+ServerList::ServerList(QSettings *settings, KeyStore *keys)
+    : m_settings(settings)
+    , m_keys(keys)
+{
+}
+
+QList<ServerEntry> ServerList::servers() const
+{
+    QList<ServerEntry> found;
+    m_settings->beginGroup(serversGroup);
+    const QStringList names = m_settings->childGroups();
+    for (const QString &name : names) {
+        if (numberOf(name) == 0)
+            continue;
+        m_settings->beginGroup(name);
+        ServerEntry entry;
+        entry.key = name;
+        entry.address = QUrl(m_settings->value(addressKey).toString());
+        entry.keyringEntry = m_settings->value(entryKey).toString();
+        m_settings->endGroup();
+        // An entry with no address or no key store name is not a server that can be reached.
+        if (entry.address.isValid() && !entry.address.isEmpty() && !entry.keyringEntry.isEmpty())
+            found.append(entry);
+    }
+    m_settings->endGroup();
+    // In the order added: the numbers only grow.
+    std::sort(found.begin(), found.end(), [](const ServerEntry &a, const ServerEntry &b) {
+        return numberOf(a.key) < numberOf(b.key);
+    });
+    return found;
+}
+
+QString ServerList::add(const QUrl &address, const QString &apiKey, ServerEntry *added)
+{
+    // RM-SAVE, in order, and nothing kept on a refusal.
+    // 1. a valid http or https address that RM-HTTP allows.
+    if (!address.isValid())
+        return QStringLiteral("The address of Navidrome is not an http or https address.");
+    const QString problem = detail::httpProblem(address);
+    if (!problem.isEmpty())
+        return problem;
+    // 2. an API key was given.
+    if (apiKey.isEmpty())
+        return QStringLiteral("An API key is needed.");
+    // 3. the key store takes the key.
+    const QString unavailable = m_keys->unavailableReason();
+    if (!unavailable.isEmpty())
+        return QStringLiteral("The keys cannot be kept: %1").arg(unavailable);
+
+    // The next number is never one used: it is kept in the settings, and it is also past every
+    // server the list holds now.
+    int number = std::max(1, m_settings->value(nextNumberKey, 1).toInt());
+    const QList<ServerEntry> held = servers();
+    for (const ServerEntry &entry : held)
+        number = std::max(number, numberOf(entry.key) + 1);
+    ServerEntry entry;
+    entry.key = QStringLiteral("n%1").arg(number);
+    entry.address = address;
+    // The name carries a random part, so that two settings files over one keyring never meet.
+    entry.keyringEntry = QStringLiteral("navidrome-%1-%2")
+                             .arg(entry.key, QUuid::createUuid().toString(QUuid::Id128).left(12));
+
+    QString error;
+    if (!m_keys->write(entry.keyringEntry, apiKey, &error))
+        return QStringLiteral("The key could not be kept: %1")
+            .arg(error.isEmpty() ? QStringLiteral("the key store refused it.") : error);
+
+    m_settings->beginGroup(serversGroup + QLatin1Char('/') + entry.key);
+    m_settings->setValue(addressKey, address.toString(QUrl::FullyEncoded));
+    m_settings->setValue(entryKey, entry.keyringEntry);
+    m_settings->endGroup();
+    m_settings->setValue(nextNumberKey, number + 1);
+    m_settings->sync();
+    if (m_settings->status() != QSettings::NoError) {
+        // The entry did not reach the settings: take the key back out, and keep nothing.
+        m_settings->remove(serversGroup + QLatin1Char('/') + entry.key);
+        m_settings->setValue(nextNumberKey, number);
+        QString ignored;
+        m_keys->remove(entry.keyringEntry, &ignored);
+        return QStringLiteral("The settings could not be written.");
+    }
+    if (added)
+        *added = entry;
+    return { };
+}
+
+QString ServerList::remove(const QString &serverKey)
+{
+    const QList<ServerEntry> held = servers();
+    const auto found = std::find_if(held.cbegin(), held.cend(),
+        [&serverKey](const ServerEntry &entry) { return entry.key == serverKey; });
+    if (found == held.cend())
+        return QStringLiteral("No such server.");
+    // The key first: a refusal leaves the server listed, so that no key is left with no name.
+    QString error;
+    if (!m_keys->remove(found->keyringEntry, &error))
+        return QStringLiteral("The key could not be removed: %1")
+            .arg(error.isEmpty() ? QStringLiteral("the key store refused it.") : error);
+    m_settings->remove(serversGroup + QLatin1Char('/') + serverKey);
+    m_settings->sync();
+    return { };
+}
+
+std::optional<Server> ServerList::server(const QString &serverKey, QString *error) const
+{
+    const QList<ServerEntry> held = servers();
+    const auto found = std::find_if(held.cbegin(), held.cend(),
+        [&serverKey](const ServerEntry &entry) { return entry.key == serverKey; });
+    if (found == held.cend()) {
+        if (error)
+            *error = QStringLiteral("No such server.");
+        return std::nullopt;
+    }
+    const std::optional<QString> secret = m_keys->read(found->keyringEntry, error);
+    if (!secret)
+        return std::nullopt;
+    return Server { found->key, found->address, *secret };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The check
+
+struct Check::Private {
+    Check *owner = nullptr;
+    Server server;
+    int timeoutMs = 10000;
+    bool running = false;
+    bool timedOut = false;
+    QNetworkAccessManager network;
+    QPointer<QNetworkReply> reply;
+
+    static QString refusedWords() { return QStringLiteral("Navidrome refused the key."); }
+    static QString silentWords() { return QStringLiteral("Navidrome did not answer."); }
+
+    void end(bool ok, bool keyRefused, const QString &words)
+    {
+        running = false;
+        emit owner->finished(ok, keyRefused, words);
+    }
+    void endQueued(bool ok, bool keyRefused, const QString &words)
+    {
+        QPointer<Check> guard(owner);
+        QMetaObject::invokeMethod(
+            owner,
+            [this, guard, ok, keyRefused, words] {
+                if (guard)
+                    end(ok, keyRefused, words);
+            },
+            Qt::QueuedConnection);
+    }
+    void ask();
+};
+
+void Check::Private::ask()
+{
+    const QNetworkRequest request
+        = detail::buildRequest(server.address, QStringLiteral("ping"), timeoutMs);
+    timedOut = false;
+    QNetworkReply *r = network.post(request, detail::formBody(server.apiKey, { }));
+    reply = r;
+    // RM-TIMEOUT: one shot for the whole answer, however the bytes come.
+    auto *whole = new QTimer(r);
+    whole->setSingleShot(true);
+    QObject::connect(whole, &QTimer::timeout, r, [this, r] {
+        timedOut = true;
+        r->abort();
+    });
+    whole->start(timeoutMs);
+    // Nothing the server sends is read past a small answer: a ping's is a few hundred bytes.
+    QObject::connect(r, &QNetworkReply::downloadProgress, r, [this, r](qint64 got, qint64 total) {
+        if (got > 1024 * 1024 || total > 1024 * 1024) {
+            timedOut = true; // said as no answer
+            r->abort();
+        }
+    });
+    QObject::connect(r, &QNetworkReply::finished, owner, [this, r] {
+        r->deleteLater();
+        if (reply == r)
+            reply.clear();
+        if (!running)
+            return;
+        if (timedOut)
+            return end(false, false, silentWords());
+        const QByteArray body = r->read(1024 * 1024);
+        QJsonParseError parsed;
+        const QJsonDocument document = QJsonDocument::fromJson(body, &parsed);
+        const QJsonObject top
+            = document.object().value(QStringLiteral("subsonic-response")).toObject();
+        if (parsed.error == QJsonParseError::NoError && !top.isEmpty()) {
+            const QString status = top.value(QStringLiteral("status")).toString();
+            if (status == QLatin1String("ok") && r->error() == QNetworkReply::NoError) {
+                const QString version = top.value(QStringLiteral("serverVersion")).toString();
+                return end(true, false,
+                    version.isEmpty() ? QStringLiteral("Navidrome answered.")
+                                      : QStringLiteral("Navidrome %1 answered.").arg(version));
+            }
+            if (status == QLatin1String("failed")) {
+                const int code = top.value(QStringLiteral("error"))
+                                     .toObject()
+                                     .value(QStringLiteral("code"))
+                                     .toInt();
+                // RM-AUTH: 40 to 44 are a key, or a way of signing in, that is not taken.
+                if (code >= 40 && code <= 44)
+                    return end(false, true, refusedWords());
+            }
+        }
+        // Anything else is no answer worth the name; the server's own words are not repeated.
+        end(false, false, silentWords());
+    });
+}
+
+Check::Check(const Server &server, QObject *parent)
+    : QObject(parent)
+    , d(std::make_unique<Private>())
+{
+    d->owner = this;
+    d->server = server;
+    // Whatever the system says, nothing goes through a proxy.
+    d->network.setProxy(QNetworkProxy::NoProxy);
+}
+
+Check::~Check()
+{
+    d->running = false;
+    if (d->reply) {
+        d->reply->disconnect();
+        d->reply->abort();
+    }
+}
+
+void Check::setTimeoutMs(int ms)
+{
+    if (ms > 0)
+        d->timeoutMs = ms;
+}
+
+void Check::start()
+{
+    if (d->running)
+        return;
+    d->running = true;
+    // RM-ONLY and RM-HTTP: judged before any connection.
+    const QString problem = detail::addressProblem(d->server.address);
+    if (!problem.isEmpty())
+        return d->endQueued(false, false, problem);
+    // The request is made from the event loop, so that finished() never comes from in here.
+    QPointer<Check> guard(this);
+    QMetaObject::invokeMethod(
+        this,
+        [this, guard] {
+            if (guard && d->running)
+                d->ask();
+        },
+        Qt::QueuedConnection);
+}
+
+}
