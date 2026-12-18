@@ -125,6 +125,7 @@ void NavidromePageTest::noKeyringNothingKept()
     QVERIFY(r.status()->text().contains(QStringLiteral("Nothing was kept")));
     QCOMPARE(r.servers()->count(), 0);
     QCOMPARE(r.apiKey()->text(), fake.key); // left in the field, so nothing is lost by the refusal
+    QCOMPARE(fake.requests.size(), qsizetype(0)); // RM-PAGE: refused before any request
 }
 
 void NavidromePageTest::removeForgetsIt()

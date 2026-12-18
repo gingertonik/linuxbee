@@ -240,7 +240,10 @@ Preferences has a page **Navidrome**:
 - **Remove**, for the one chosen;
 - a line of words.
 
-**Add** first checks the server (RM-CHECK), then:
+**Add** asks the server nothing when RM-SAVE would refuse what was typed whatever the server says (no key,
+an address RM-SAVE refuses, or a key store that says it cannot be used): it refuses at once, with
+RM-SAVE's words and `Nothing was kept`, and the key stays in its field. So a key is never sent to a
+server when it cannot be kept. Otherwise it first checks the server (RM-CHECK), then:
 - **it answered:** the server is kept (RM-SAVE), the line shows the check's words, and the key field
   is emptied;
 - **it refused the key:** nothing is kept, and the line says `Navidrome refused the key. Nothing was
