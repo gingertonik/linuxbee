@@ -502,21 +502,29 @@ RemoteShell::RemoteShell(LibraryShell *shell, QSettings *settings, remote::KeySt
         return self && self->d->nodeSource(node, tracks);
     });
 
-    // RM-WINDOW: the commands that change a file, its tags, the library or a local playlist, and
-    // the play commands until N-5.
-    const QSet<QString> named {
-        QStringLiteral("file.editTags"),
-        QStringLiteral("file.delete"),
-        QStringLiteral("file.organise"),
-        QStringLiteral("tools.convert"),
-        QStringLiteral("track.addToPlaylist"),
-        QStringLiteral("track.playNow"),
-        QStringLiteral("track.queueNext"),
-        QStringLiteral("track.queueLast"),
+    // RM-WINDOW (N4-LOCKS): the off-list is open. Every command is controlled but the read-only
+    // ones, which act on no selected track: the player's controls, help and view as a whole, and
+    // these named ids.
+    const QSet<QString> readOnly {
+        QStringLiteral("edit.find"),
+        QStringLiteral("edit.preferences"),
+        QStringLiteral("edit.selectAll"),
+        QStringLiteral("file.addFiles"),
+        QStringLiteral("file.library.import"),
+        QStringLiteral("file.library.relink"),
+        QStringLiteral("file.library.statistics"),
+        QStringLiteral("file.playlists.import"),
+        QStringLiteral("file.playlists.new"),
+        QStringLiteral("file.playlists.newAuto"),
+        QStringLiteral("file.quit"),
+        QStringLiteral("file.scanFolders"),
+        QStringLiteral("file.scanStop"),
+        QStringLiteral("tools.rescanAll"),
     };
     for (const QString &id : d->registry->ids()) {
-        if (named.contains(id) || id.startsWith(QStringLiteral("tools.tagging."))
-            || id.startsWith(QStringLiteral("track.sendTo")) || id == QStringLiteral("file.remove"))
+        const bool stays = readOnly.contains(id) || id.startsWith(QStringLiteral("controls."))
+            || id.startsWith(QStringLiteral("help.")) || id.startsWith(QStringLiteral("view."));
+        if (!stays)
             d->controlled.append(id);
     }
     // A command another shell implements later is enabled by the registry; it is turned off again

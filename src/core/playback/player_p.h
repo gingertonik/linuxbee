@@ -4,6 +4,8 @@
 #include <optional>
 #include <utility>
 
+#include "remote/remote.h"
+
 // The state the player keeps, shared by player.cpp (the state machine) and
 // playeraccounting.cpp (X-LISTEN and X-COUNT). Not part of the public API.
 namespace linuxbee {
@@ -117,6 +119,9 @@ struct Player::Private : public QObject {
         std::optional<PlayQueue::Entry> peek;
         if (!stopAfterCurrentOn)
             peek = queue->peekNext(true);
+        // RM-READ: a remote entry is never named to the backend; it counts as no next file.
+        if (peek && remote::claimsRemote(peek->path))
+            peek.reset();
         if (!peek) {
             if (namedEntryId != 0) {
                 backend->clearNext();
@@ -152,6 +157,25 @@ struct Player::Private : public QObject {
         path = entry.path;
         setPosition(0);
         setDuration(0);
+        if (remote::claimsRemote(path)) {
+            // RM-READ: the backend is given no remote path. The entry starts as any other and
+            // fails from the event loop (X-BACKEND, X-ERROR), for this entry only.
+            backend->stop();
+            namedEntryId = 0;
+            namedPath.clear();
+            setState(State::Playing);
+            if (newTrack)
+                emit q->trackChanged(path);
+            const qint64 failing = entryId;
+            QMetaObject::invokeMethod(
+                this,
+                [this, failing] {
+                    if (entryId == failing)
+                        onFailed(QStringLiteral("Navidrome songs cannot be played yet."));
+                },
+                Qt::QueuedConnection);
+            return;
+        }
         backend->load(path);
         namedEntryId = 0; // X-JOIN: a load forgets the next file named
         namedPath.clear();
