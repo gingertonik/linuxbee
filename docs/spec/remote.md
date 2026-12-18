@@ -202,6 +202,56 @@ passed what one sync reads (128 MiB, 200,000 entries or 2,000 requests); nothing
 - (round 4) A server that sends well-formed, wrong data is believed.
 - (round 4) A library over RM-BUDGET cannot be synced.
 
+## RM-KEYS
+
+API keys are kept in a key store, never in a file of linuxBee's own. The window's key store is the
+system keyring, through QtKeychain (KWallet on KDE, the Secret Service elsewhere); tests use one in
+memory. A key store that cannot be used (no keyring running, none installed, the user refused it)
+says why, and then nothing is kept at all (RM-SAVE).
+
+## RM-SAVE
+
+The server list lives in the settings, under `remote/servers`: for each server its key (`n1`,
+`n2` ... in the order added, never reused, since later packages keep pins and plays by it), its
+address, and the key store's name for its API key. **The API key itself is never in the
+settings.**
+
+Adding a server checks, in this order, and keeps nothing at all on a refusal, with words:
+1. the address is a valid `http` or `https` address, and RM-HTTP allows it;
+2. an API key was given;
+3. the key store takes the key.
+
+Only then is the entry written to the settings. Removing a server removes its key from the key
+store and its entry from the settings.
+
+## RM-CHECK
+
+A check asks the server `ping` once, with the key, under RM-AUTH, RM-ONLY and RM-TIMEOUT. Its
+words are `Navidrome <serverVersion> answered.`, `Navidrome refused the key.`, or `Navidrome did not
+answer.`; it says whether the key was refused, and is never repeated by itself.
+
+## RM-PAGE
+
+Preferences has a page **Navidrome**:
+- an address field;
+- a key field, shown as dots;
+- **Add**;
+- the list of servers kept, by address;
+- **Remove**, for the one chosen;
+- a line of words.
+
+**Add** first checks the server (RM-CHECK), then:
+- **it answered:** the server is kept (RM-SAVE), the line shows the check's words, and the key field
+  is emptied;
+- **it refused the key:** nothing is kept, and the line says `Navidrome refused the key. Nothing was
+  kept.`;
+- **it did not answer:** the server is kept (the owner may add it away from home), and the line says
+  `Kept. Navidrome did not answer; linuxBee will try again.`;
+- **RM-SAVE refused:** nothing is kept, and the line gives RM-SAVE's words and `Nothing was kept`.
+  The key stays in its field, so nothing typed is lost.
+
+Adding and removing take effect at once: nothing on the page waits for the dialog's Apply.
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.
