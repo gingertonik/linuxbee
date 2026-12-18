@@ -39,6 +39,11 @@ public:
     // the file can lose it, and a line for every file put back. Empty (the default): no list.
     void setList(const QString &path);
 
+    // W-ID3V1-PREF: whether the step's own writes of an edit keep an ID3v1 tag in an MP3 (W-ID3V1's
+    // `writeId3v1`); true until set. Undo's put-back does not follow it: it gives each file back
+    // the ID3v1 tag it had, or none (UN-ID3V1). A caller's own writer is left as it is.
+    void setWriteId3v1(bool on);
+
     // UN-RECORD. One change of many files is: begin, a write for each file, end.
     void begin(const QString &name);
     WriteResult write(const QString &path, const TagChanges &changes, const Writer &writer = { });
