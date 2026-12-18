@@ -578,7 +578,20 @@ struct Sync::Private {
     void finish();
 
     static void readSong(const QJsonObject &o, Catalogue::Private::Song *s);
+    // Round 3: the list at `key` of `o`; absent is an empty list, present and not a list is false.
+    static bool listOf(const QJsonObject &o, const QString &key, QJsonArray *list);
 };
+
+bool Sync::Private::listOf(const QJsonObject &o, const QString &key, QJsonArray *list)
+{
+    const QJsonValue value = o.value(key);
+    if (value.isUndefined())
+        return true;
+    if (!value.isArray())
+        return false;
+    *list = value.toArray();
+    return true;
+}
 
 QString Sync::Private::addressProblem() const
 {
@@ -723,7 +736,8 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
             if (top.value(QStringLiteral("status")).toString() == QLatin1String("ok")
                 && failure == QNetworkReply::NoError) {
                 // An ok answer without its object is not an empty library.
-                if (!top.contains(object))
+                // Round 3: nor is an object that is not an object.
+                if (!top.value(object).isObject())
                     return end(unreadableWords());
                 return then(top);
             }
@@ -826,22 +840,25 @@ void Sync::Private::songs(int offset)
             { QStringLiteral("songOffset"), QString::number(offset) } },
         QStringLiteral("searchResult3"), [this, offset](const QJsonObject &top) {
             // An empty page has no `song` array: that is no songs, not an error.
-            const QJsonArray page = top.value(QStringLiteral("searchResult3"))
-                                        .toObject()
-                                        .value(QStringLiteral("song"))
-                                        .toArray();
+            QJsonArray page;
+            if (!listOf(top.value(QStringLiteral("searchResult3")).toObject(),
+                    QStringLiteral("song"), &page))
+                return end(unreadableWords());
             bool news = false;
             for (const QJsonValue &value : page) {
                 Catalogue::Private::Song song;
                 readSong(value.toObject(), &song);
-                if (song.id.isEmpty())
-                    continue;
+                if (song.id.isEmpty()) // round 3: an entry with no id is unreadable
+                    return end(unreadableWords());
                 if (!seenSongs.contains(song.id)) {
                     seenSongs.insert(song.id);
                     news = true;
                 }
                 read.songs.append(song);
             }
+            // Round 3: no more songs than getScanStatus counted, and one page.
+            if (read.songs.size() > qsizetype(firstScan.count) + songPage)
+                return end(unreadableWords());
             if (page.size() < songPage)
                 return albums(0);
             // RM-SYNC: a full page with nothing new means the server is not paging.
@@ -858,10 +875,10 @@ void Sync::Private::albums(int offset)
             { QStringLiteral("size"), QString::number(albumPage) },
             { QStringLiteral("offset"), QString::number(offset) } },
         QStringLiteral("albumList2"), [this, offset](const QJsonObject &top) {
-            const QJsonArray page = top.value(QStringLiteral("albumList2"))
-                                        .toObject()
-                                        .value(QStringLiteral("album"))
-                                        .toArray();
+            QJsonArray page;
+            if (!listOf(top.value(QStringLiteral("albumList2")).toObject(), QStringLiteral("album"),
+                    &page))
+                return end(unreadableWords());
             bool news = false;
             for (const QJsonValue &value : page) {
                 const QJsonObject o = value.toObject();
@@ -871,14 +888,17 @@ void Sync::Private::albums(int offset)
                 album.artist = o.value(QStringLiteral("artist")).toString();
                 album.year = o.value(QStringLiteral("year")).toInt();
                 album.songCount = o.value(QStringLiteral("songCount")).toInt();
-                if (album.id.isEmpty())
-                    continue;
+                if (album.id.isEmpty()) // round 3: an entry with no id is unreadable
+                    return end(unreadableWords());
                 if (!seenAlbums.contains(album.id)) {
                     seenAlbums.insert(album.id);
                     news = true;
                 }
                 read.albums.append(album);
             }
+            // Round 3: no more albums than the songs read, and one page.
+            if (read.albums.size() > read.songs.size() + albumPage)
+                return end(unreadableWords());
             if (page.size() < albumPage)
                 return playlists();
             if (!news)
@@ -893,13 +913,15 @@ void Sync::Private::playlists()
         [this](const QJsonObject &top) {
             playlistIds.clear();
             nextPlaylist = 0;
-            for (const QJsonValue &value : top.value(QStringLiteral("playlists"))
-                     .toObject()
-                     .value(QStringLiteral("playlist"))
-                     .toArray()) {
+            QJsonArray lists;
+            if (!listOf(top.value(QStringLiteral("playlists")).toObject(),
+                    QStringLiteral("playlist"), &lists))
+                return end(unreadableWords());
+            for (const QJsonValue &value : std::as_const(lists)) {
                 const QString id = textOf(value.toObject().value(QStringLiteral("id")));
-                if (!id.isEmpty())
-                    playlistIds.append(id);
+                if (id.isEmpty()) // round 3: an entry with no id is unreadable
+                    return end(unreadableWords());
+                playlistIds.append(id);
             }
             playlist();
         });
