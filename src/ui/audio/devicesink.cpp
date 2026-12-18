@@ -10,13 +10,12 @@
 
 #include <memory>
 
+#include "audio/stallwatch.h"
+
 // The session on the default output device (AD-START, AD-WRITE, AD-PAUSE,
 // AD-IDLE, AD-STOP). QAudioSink runs in push mode: start() gives the QIODevice
 // to write to, and bytesFree() says how much it takes now.
 namespace linuxbee::ui {
-
-// AD-LOST: a session that played nothing for this long while it held something has stalled.
-constexpr qint64 kStallMs = 3000;
 
 struct DeviceSink::Private {
     std::unique_ptr<QAudioSink> sink; // null when there is no session
@@ -28,10 +27,10 @@ struct DeviceSink::Private {
     QByteArray sessionDevice;
     QByteArray defaultDevice;
     std::unique_ptr<QMediaDevices> devices; // made at the first start; says when the outputs change
-    // AD-LOST: what the stall rule looks at. failed() is const and is asked from the engine's
-    // pump, so it keeps its own clock.
-    mutable qint64 lastProcessed = 0;
-    mutable QElapsedTimer sinceProgress;
+    // AD-LOST: the stall rule is StallWatch's. failed() is const and is asked from the engine's
+    // pump, so the watch is mutable, and its times come from a clock that starts with the session.
+    mutable StallWatch watch;
+    QElapsedTimer clock;
 };
 
 namespace {
@@ -93,8 +92,8 @@ bool DeviceSink::start(const PcmFormat &format)
     d->io = io;
     d->format = format;
     d->paused = false; // AD-START: a new session is never paused
-    d->lastProcessed = d->sink->processedUSecs();
-    d->sinceProgress.start();
+    d->clock.start();
+    d->watch.restart(d->sink->processedUSecs(), d->clock.elapsed());
     return true;
 }
 
@@ -120,8 +119,7 @@ void DeviceSink::setPaused(bool paused)
     else
         d->sink->resume();
     // AD-LOST: a pause, and its end, start the stall count again; paused time is no stall.
-    d->lastProcessed = d->sink->processedUSecs();
-    d->sinceProgress.restart();
+    d->watch.restart(d->sink->processedUSecs(), d->clock.elapsed());
 }
 
 qint64 DeviceSink::bytesFree() const
@@ -180,16 +178,9 @@ bool DeviceSink::failed() const
     const QtAudio::Error error = d->sink->error();
     if (error == QtAudio::IOError || error == QtAudio::FatalError)
         return true;
-    // AD-LOST: or a stall: nothing played for 3 s while it held something and was not paused. A
-    // paused session, an empty one, or one that played something since the last look starts the
-    // count again.
-    const qint64 processed = d->sink->processedUSecs();
-    if (d->paused || queuedBytes() <= 0 || processed != d->lastProcessed) {
-        d->lastProcessed = processed;
-        d->sinceProgress.restart();
-        return false;
-    }
-    return d->sinceProgress.elapsed() >= kStallMs;
+    // AD-LOST: or a stall, which is StallWatch's rule.
+    return d->watch.stalled(
+        d->sink->processedUSecs(), queuedBytes() > 0, d->paused, d->clock.elapsed());
 }
 
 bool DeviceSink::moved() const
