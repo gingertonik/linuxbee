@@ -24,6 +24,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QLockFile>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QSet>
 #include <QStatusBar>
@@ -282,6 +283,13 @@ struct ToolsShell::Private {
                     return changed;
                 }
             }
+            // W-ID3V1-PREF: read at each save, so a change applied with the window open holds for
+            // the next one. On unless the stored text is false or 0; missing is on.
+            const QString id3v1 = settings
+                ? settings->value(QStringLiteral("tags/writeId3v1")).toString().toLower()
+                : QString();
+            undo->setWriteId3v1(
+                !(id3v1 == QStringLiteral("false") || id3v1 == QStringLiteral("0")));
             const WriteResult result = undo->write(path, changes);
             if (result.status == WriteResult::Status::Ok && !result.notKept.isEmpty()) {
                 ++notKeptFiles;

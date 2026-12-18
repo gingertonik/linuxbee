@@ -54,12 +54,28 @@ TrackListModel::TrackListModel(QObject *parent)
             return;
         }
         d->freeTimer->setInterval(0);
-        if (!d->waiting.isEmpty())
+        if (!d->waiting.isEmpty() && d->freeSlice(d->waiting.first())) {
             d->waiting.removeFirst();
-        d->holdSince.invalidate();
+            d->holdSince.invalidate();
+        }
         if (d->waiting.isEmpty())
             d->freeTimer->stop();
     });
+}
+
+bool TrackListModel::Private::freeSlice(Kept &k)
+{
+    // A list somebody else still holds is let go whole: shrinking it would copy it first.
+    if (!k.list.isDetached())
+        k.list = QList<LibraryTrack>();
+    k.list.resize(std::max<qsizetype>(0, k.list.size() - kSlice));
+    k.keys.resize(std::max<qsizetype>(0, k.keys.size() - kSlice));
+    k.searches.resize(std::max<qsizetype>(0, k.searches.size() - kSlice));
+    if (k.list.isEmpty() && k.keys.isEmpty() && k.searches.isEmpty()) {
+        k.order.clear();
+        return true;
+    }
+    return false;
 }
 
 void TrackListModel::Private::putAside(Kept &k)
@@ -145,6 +161,14 @@ void TrackListModel::letGoUnheld()
 int TrackListModel::searchListsWaitingToGo() const
 {
     return int(d->waiting.size());
+}
+
+qsizetype TrackListModel::tracksWaitingToGo() const
+{
+    qsizetype held = 0;
+    for (const Private::Kept &k : std::as_const(d->waiting))
+        held += std::max({ k.list.size(), k.keys.size(), k.searches.size() });
+    return held;
 }
 
 bool TrackListModel::searchPrepared() const

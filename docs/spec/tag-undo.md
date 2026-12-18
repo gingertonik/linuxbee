@@ -136,8 +136,11 @@ is changed whole or not at all.
   the APEv2 and ID3v1 tags (the tag is then not found, and is kept as none;
   Remove all leaves it, and its fields still show).
   A second INFO chunk is refused at the first write (round 2).
-  The ID3v1 tag is not kept: it is a copy of the ID3v2 tag that every save writes
-  (W-ID3V1), the put-back too.
+- **UN-ID3V1.** Whether an MP3 had an ID3v1 tag before the step's first write to it
+  is kept (the reader's tag kinds, R-TAGTYPES). The put-back gives that back: an
+  ID3v1 tag holding the put-back values when the file had one, and none when it had
+  none, whatever the Tags page says now (W-ID3V1-PREF). The tag's own bytes are not
+  kept: it is written again from the values, as every save writes it.
 
 **Round 2: a doubt is a refusal at the first write.** A file whose APEv2
 tag or INFO chunk cannot be kept as it will be given back is refused when the

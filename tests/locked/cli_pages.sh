@@ -17,7 +17,8 @@ fail() { echo "FAIL $1"; fails=$((fails + 1)); }
 out=$(timeout 8 "$app" --pages 2> /dev/null); rc=$?
 [ "$rc" = 0 ] && pass pages-exit || fail "pages-exit rc=$rc"
 [ "$out" = "Hotkeys
-Library" ] && pass pages || fail "pages [$out]"
+Library
+Tags" ] && pass pages || fail "pages [$out]"
 
 # It is an option like the others.
 timeout 8 "$app" --pages --no-such-option > /dev/null 2> "$work/err"; rc=$?

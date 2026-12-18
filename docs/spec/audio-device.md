@@ -79,6 +79,9 @@ error of it (an I/O or fatal error), or it has played nothing for 3 s
 while it held something to play and was not paused (a stall). False with
 no session, and for a session that has nothing to play.
 
+The rule is `StallWatch`'s (`audio/stallwatch.h`), which the sink keeps for its session and tells of
+each start, pause and resume; a test drives it with given times, with no device (G1C-LOCKS).
+
 A pause, and its end, start the 3 s again (round 2): paused time is no
 stall, and the first look after a resume may come before the device has
 played anything again. A device that takes more than 3 s to start
