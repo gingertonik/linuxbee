@@ -21,7 +21,9 @@
 #include <QSqlQuery>
 
 #include <atomic>
+#include <cmath>
 #include <functional>
+#include <limits>
 #include <mutex>
 
 // RM-x: docs/spec/remote.md. Nothing in this file prints a request: the API key is in the form body
@@ -42,14 +44,21 @@ QString hostOf(const QUrl &url)
     return host;
 }
 
-// A string of the JSON value whatever its type (an id may come as a number).
-QString textOf(const QJsonValue &value)
+// A JSON number as the int it is stored as; one that does not fit is stored as 0, as QJsonValue's
+// own toInt() does.
+int intOf(double number)
 {
-    if (value.isString())
-        return value.toString();
-    if (value.isDouble())
-        return QString::number(value.toVariant().toLongLong());
-    return { };
+    if (!(number >= double(std::numeric_limits<int>::min())
+            && number <= double(std::numeric_limits<int>::max())))
+        return 0;
+    return int(number);
+}
+
+qint64 sizeOf(double number)
+{
+    if (!(number >= 0 && number <= 9007199254740992.0))
+        return 0;
+    return qint64(number);
 }
 
 }
@@ -135,8 +144,11 @@ struct Catalogue::Private {
     bool isOpen() const { return !connection.isEmpty() && database().isOpen(); }
     int count(const QString &table) const;
     void close();
-    // RM-SYNC: one transaction; nothing stored on any failure. `removed` counts songs.
-    bool store(const Everything &all, int *removed, QString *error);
+    // RM-SYNC: one transaction; nothing stored on any failure. `removed` counts songs;
+    // `playlistsRemoved` counts playlists removed or emptied. (round 4) `hold`: write what was read
+    // and remove nothing (no song, album or playlist); a playlist that was read is replaced.
+    bool store(
+        const Everything &all, bool hold, int *removed, int *playlistsRemoved, QString *error);
 };
 
 namespace {
@@ -188,7 +200,8 @@ void Catalogue::Private::close()
     connection.clear();
 }
 
-bool Catalogue::Private::store(const Everything &all, int *removed, QString *error)
+bool Catalogue::Private::store(
+    const Everything &all, bool hold, int *removed, int *playlistsRemoved, QString *error)
 {
     auto fail = [&](const QString &words) {
         if (error)
@@ -249,8 +262,9 @@ bool Catalogue::Private::store(const Everything &all, int *removed, QString *err
                 return broke(query);
         }
     }
+    // Round 4: a pass that read fewer songs than the server counts removes nothing.
     int gone = 0;
-    {
+    if (!hold) {
         QSqlQuery query(db);
         if (!query.prepare(QStringLiteral("DELETE FROM songs WHERE id = ?")))
             return broke(query);
@@ -264,8 +278,38 @@ bool Catalogue::Private::store(const Everything &all, int *removed, QString *err
         }
     }
 
-    // The albums and the playlists are the server's whole answer: what is stored is what was read.
+    // What the playlists held before: a playlist removed, or emptied, is counted in the report.
+    QSet<QString> listsBefore;
+    QHash<QString, int> entriesBefore;
     {
+        QSqlQuery query(db);
+        if (!query.exec(QStringLiteral("SELECT id FROM playlists")))
+            return broke(query);
+        while (query.next())
+            listsBefore.insert(query.value(0).toString());
+        if (!query.exec(QStringLiteral(
+                "SELECT playlistId, COUNT(*) FROM playlist_songs GROUP BY playlistId")))
+            return broke(query);
+        while (query.next())
+            entriesBefore.insert(query.value(0).toString(), query.value(1).toInt());
+    }
+    int listsGone = 0;
+    QSet<QString> listsRead;
+    for (const Playlist &p : all.playlists) {
+        listsRead.insert(p.id);
+        if (p.songs.isEmpty() && entriesBefore.value(p.id, 0) > 0)
+            ++listsGone; // emptied
+    }
+    if (!hold) {
+        for (const QString &id : std::as_const(listsBefore)) {
+            if (!listsRead.contains(id))
+                ++listsGone; // removed
+        }
+    }
+
+    // The albums and the playlists are the server's whole answer: what is stored is what was read,
+    // unless removals are held (round 4): then what was read is written and nothing is cleared.
+    if (!hold) {
         QSqlQuery query(db);
         if (!query.exec(QStringLiteral("DELETE FROM albums"))
             || !query.exec(QStringLiteral("DELETE FROM playlists"))
@@ -290,12 +334,18 @@ bool Catalogue::Private::store(const Everything &all, int *removed, QString *err
     {
         QSqlQuery list(db);
         QSqlQuery entry(db);
+        QSqlQuery clear(db);
         if (!list.prepare(QStringLiteral("INSERT OR REPLACE INTO playlists (id, name, owner, "
                                          "changed, readonly) VALUES (?,?,?,?,?)"))
             || !entry.prepare(QStringLiteral(
-                "INSERT INTO playlist_songs (playlistId, position, songId) VALUES (?,?,?)")))
+                "INSERT INTO playlist_songs (playlistId, position, songId) VALUES (?,?,?)"))
+            || !clear.prepare(QStringLiteral("DELETE FROM playlist_songs WHERE playlistId = ?")))
             return broke(list.lastError().isValid() ? list : entry);
         for (const Playlist &p : all.playlists) {
+            // A playlist that was read has its entries replaced, held removals or not.
+            clear.addBindValue(p.id);
+            if (!clear.exec())
+                return broke(clear);
             list.addBindValue(p.id);
             list.addBindValue(p.name);
             list.addBindValue(p.owner);
@@ -316,6 +366,8 @@ bool Catalogue::Private::store(const Everything &all, int *removed, QString *err
         return undo(QStringLiteral("The catalogue could not be written: ") + db.lastError().text());
     if (removed)
         *removed = gone;
+    if (playlistsRemoved)
+        *playlistsRemoved = listsGone;
     return true;
 }
 
@@ -534,14 +586,19 @@ struct Sync::Private {
     QPointer<QNetworkReply> reply;
     bool timedOut = false; // RM-TIMEOUT: the whole answer's time ran out
     bool tooBig = false; // RM-SIZE: the answer passed the cap
+    bool overBudget = false; // RM-BUDGET: the pass's answers passed their share of bytes
 
     Catalogue::Private::Everything read;
     QSet<QString> seenSongs, seenAlbums; // RM-SYNC: what this pass has read
+    // RM-BUDGET: what this pass has read so far; none of it comes from the server.
+    qint64 bytes = 0;
+    qint64 entries = 0;
+    qint64 requests = 0;
     struct Scan {
         bool known = false;
         bool scanning = false;
         QString lastScan;
-        int count = 0;
+        qint64 count = 0;
     };
     Scan firstScan; // RM-SCAN
     QList<QString> playlistIds; // the playlists to read one by one
@@ -550,8 +607,23 @@ struct Sync::Private {
     static constexpr int songPage = 1000;
     static constexpr int albumPage = 500;
     static constexpr qint64 sizeCap = qint64(64) * 1024 * 1024; // RM-SIZE
+    // RM-BUDGET
+    static constexpr qint64 budgetBytes = qint64(128) * 1024 * 1024;
+    static constexpr qint64 budgetEntries = 200000;
+    static constexpr qint64 budgetRequests = 2000;
+    static constexpr qint64 staleSlack = 1000; // songs read may pass `count` by one page
 
     // Words the report gives.
+    static QString budgetWords()
+    {
+        return QStringLiteral("Navidrome's answers passed what one sync reads (128 MiB, 200,000 "
+                              "entries or 2,000 requests); nothing was stored.");
+    }
+    static QString staleWords()
+    {
+        return QStringLiteral("Navidrome sent more songs than its scan status counts; nothing was "
+                              "stored. Run a full scan in Navidrome, then sync again.");
+    }
     static QString refusedWords() { return QStringLiteral("Navidrome refused the key."); }
     static QString silentWords() { return QStringLiteral("Navidrome did not answer."); }
     static QString unreadableWords()
@@ -577,10 +649,92 @@ struct Sync::Private {
     void playlist();
     void finish();
 
-    static void readSong(const QJsonObject &o, Catalogue::Private::Song *s);
+    // Round 4: false when a field read is of another type than its own (the pass then stops).
+    static bool readSong(const QJsonObject &o, Catalogue::Private::Song *s);
     // Round 3: the list at `key` of `o`; absent is an empty list, present and not a list is false.
     static bool listOf(const QJsonObject &o, const QString &key, QJsonArray *list);
+    // Round 4: the typed readers. Absent leaves the field empty; present and another type is false.
+    static bool idOf(const QJsonValue &value, QString *id);
+    static bool optionalId(const QJsonObject &o, const QString &key, QString *id);
+    static bool textField(const QJsonObject &o, const QString &key, QString *text);
+    static bool numberField(const QJsonObject &o, const QString &key, double *number);
+    static bool wholeNumber(const QJsonValue &value, qint64 *whole);
+    // RM-BUDGET: counts `n` more entries; false when the pass has read more than it may.
+    bool countEntries(qsizetype n)
+    {
+        entries += n;
+        return entries <= budgetEntries;
+    }
 };
+
+bool Sync::Private::idOf(const QJsonValue &value, QString *id)
+{
+    if (value.isString()) {
+        *id = value.toString();
+        return !id->isEmpty();
+    }
+    qint64 whole = 0;
+    if (!wholeNumber(value, &whole))
+        return false;
+    *id = QString::number(whole);
+    return true;
+}
+
+bool Sync::Private::wholeNumber(const QJsonValue &value, qint64 *whole)
+{
+    if (!value.isDouble())
+        return false;
+    const double d = value.toDouble();
+    // A number JSON can hold exactly, with no fraction.
+    if (!(d >= -9007199254740992.0 && d <= 9007199254740992.0) || d != std::floor(d))
+        return false;
+    *whole = qint64(d);
+    return true;
+}
+
+bool Sync::Private::optionalId(const QJsonObject &o, const QString &key, QString *id)
+{
+    const QJsonValue value = o.value(key);
+    if (value.isUndefined()) {
+        id->clear();
+        return true;
+    }
+    if (value.isString()) {
+        *id = value.toString();
+        return true;
+    }
+    qint64 whole = 0;
+    if (!wholeNumber(value, &whole))
+        return false;
+    *id = QString::number(whole);
+    return true;
+}
+
+bool Sync::Private::textField(const QJsonObject &o, const QString &key, QString *text)
+{
+    const QJsonValue value = o.value(key);
+    if (value.isUndefined()) {
+        text->clear();
+        return true;
+    }
+    if (!value.isString())
+        return false;
+    *text = value.toString();
+    return true;
+}
+
+bool Sync::Private::numberField(const QJsonObject &o, const QString &key, double *number)
+{
+    const QJsonValue value = o.value(key);
+    if (value.isUndefined()) {
+        *number = 0;
+        return true;
+    }
+    if (!value.isDouble())
+        return false;
+    *number = value.toDouble();
+    return true;
+}
 
 bool Sync::Private::listOf(const QJsonObject &o, const QString &key, QJsonArray *list)
 {
@@ -686,6 +840,9 @@ void Sync::Private::endQueued(const QString &refused)
 void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, QString>> &params,
     const QString &object, std::function<void(const QJsonObject &)> then)
 {
+    // RM-BUDGET: the 2,001st request of a pass is not made.
+    if (++requests > budgetRequests)
+        return end(budgetWords());
     QNetworkRequest request(requestUrl(endpoint));
     request.setHeader(QNetworkRequest::UserAgentHeader,
         QStringLiteral("linuxBee/") + QStringLiteral(LINUXBEE_VERSION));
@@ -698,6 +855,7 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
         QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     timedOut = false;
     tooBig = false;
+    overBudget = false;
     QNetworkReply *r = network.post(request, formBody(params));
     reply = r;
     // RM-TIMEOUT: one shot for the whole answer, however the bytes come.
@@ -714,6 +872,11 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
             tooBig = true;
             r->abort();
         }
+        // RM-BUDGET: the pass's answers together, this one still arriving.
+        if (bytes + got > budgetBytes || (total > 0 && bytes + total > budgetBytes)) {
+            overBudget = true;
+            r->abort();
+        }
     });
     QObject::connect(r, &QNetworkReply::finished, owner, [this, r, then, object] {
         r->deleteLater();
@@ -721,12 +884,17 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
             reply.clear();
         if (!running)
             return;
+        if (overBudget)
+            return end(budgetWords());
         if (tooBig)
             return end(unreadableWords());
         if (timedOut)
             return end(silentWords());
         const QNetworkReply::NetworkError failure = r->error();
         const QByteArray body = r->readAll();
+        bytes += body.size();
+        if (bytes > budgetBytes)
+            return end(budgetWords());
         // The server's own words come first: an error answer is JSON with a code.
         QJsonParseError parsed;
         const QJsonDocument document = QJsonDocument::fromJson(body, &parsed);
@@ -777,9 +945,16 @@ void Sync::Private::scan(bool first)
             const QJsonObject o = top.value(QStringLiteral("scanStatus")).toObject();
             Scan now;
             now.known = true;
-            now.scanning = o.value(QStringLiteral("scanning")).toBool();
-            now.lastScan = o.value(QStringLiteral("lastScan")).toString();
-            now.count = o.value(QStringLiteral("count")).toInt();
+            // Round 4: `scanning` is a bool and `count` a whole number of at least 0, both
+            // required; `lastScan` is a string, or absent.
+            const QJsonValue scanning = o.value(QStringLiteral("scanning"));
+            if (!scanning.isBool())
+                return end(unreadableWords());
+            now.scanning = scanning.toBool();
+            if (!wholeNumber(o.value(QStringLiteral("count")), &now.count) || now.count < 0)
+                return end(unreadableWords());
+            if (!textField(o, QStringLiteral("lastScan"), &now.lastScan))
+                return end(unreadableWords());
             // RM-SCAN: a library being scanned, or changed between the two readings, is not read.
             if (now.scanning)
                 return end(QStringLiteral("Navidrome is scanning its library; nothing was stored. "
@@ -795,39 +970,72 @@ void Sync::Private::scan(bool first)
         });
 }
 
-void Sync::Private::readSong(const QJsonObject &o, Catalogue::Private::Song *s)
+bool Sync::Private::readSong(const QJsonObject &o, Catalogue::Private::Song *s)
 {
-    s->id = textOf(o.value(QStringLiteral("id")));
-    s->title = o.value(QStringLiteral("title")).toString();
-    s->artist = o.value(QStringLiteral("artist")).toString();
-    s->album = o.value(QStringLiteral("album")).toString();
-    s->albumId = textOf(o.value(QStringLiteral("albumId")));
+    // Round 4: every field read is absent or of its own type; the id is a non-empty string or a
+    // whole number.
+    if (!idOf(o.value(QStringLiteral("id")), &s->id))
+        return false;
+    QString displayArtist, plainArtist;
+    if (!textField(o, QStringLiteral("title"), &s->title)
+        || !textField(o, QStringLiteral("artist"), &s->artist)
+        || !textField(o, QStringLiteral("album"), &s->album)
+        || !optionalId(o, QStringLiteral("albumId"), &s->albumId)
+        || !textField(o, QStringLiteral("displayAlbumArtist"), &displayArtist)
+        || !textField(o, QStringLiteral("albumArtist"), &plainArtist)
+        || !textField(o, QStringLiteral("genre"), &s->genre)
+        || !textField(o, QStringLiteral("suffix"), &s->suffix))
+        return false;
     // Album Artist: the server's display name, else the album artists joined as the server joins
     // them.
-    s->albumArtist = o.value(QStringLiteral("displayAlbumArtist")).toString();
+    s->albumArtist = displayArtist;
     if (s->albumArtist.isEmpty())
-        s->albumArtist = o.value(QStringLiteral("albumArtist")).toString();
-    if (s->albumArtist.isEmpty()) {
-        QStringList names;
-        for (const QJsonValue &a : o.value(QStringLiteral("albumArtists")).toArray())
-            names.append(a.toObject().value(QStringLiteral("name")).toString());
-        s->albumArtist = names.join(QStringLiteral(u" \u2022 "));
+        s->albumArtist = plainArtist;
+    QStringList names;
+    const QJsonValue artists = o.value(QStringLiteral("albumArtists"));
+    if (!artists.isUndefined()) {
+        if (!artists.isArray())
+            return false;
+        for (const QJsonValue &a : artists.toArray()) {
+            if (!a.isObject())
+                return false;
+            QString name;
+            if (!textField(a.toObject(), QStringLiteral("name"), &name))
+                return false;
+            names.append(name);
+        }
     }
-    s->genre = o.value(QStringLiteral("genre")).toString();
-    s->suffix = o.value(QStringLiteral("suffix")).toString();
-    s->track = o.value(QStringLiteral("track")).toInt();
-    s->disc = o.value(QStringLiteral("discNumber")).toInt();
-    s->year = o.value(QStringLiteral("year")).toInt();
-    s->duration = o.value(QStringLiteral("duration")).toInt();
-    s->bitRate = o.value(QStringLiteral("bitRate")).toInt();
-    s->samplingRate = o.value(QStringLiteral("samplingRate")).toInt();
-    s->channelCount = o.value(QStringLiteral("channelCount")).toInt();
-    s->rating = o.value(QStringLiteral("userRating")).toInt();
-    s->playCount = o.value(QStringLiteral("playCount")).toInt();
-    // `starred` is the date it was starred; absent when it was not.
+    if (s->albumArtist.isEmpty())
+        s->albumArtist = names.join(QStringLiteral(u" \u2022 "));
+    double track = 0, disc = 0, year = 0, duration = 0, bitRate = 0, samplingRate = 0,
+           channelCount = 0, rating = 0, playCount = 0, size = 0;
+    if (!numberField(o, QStringLiteral("track"), &track)
+        || !numberField(o, QStringLiteral("discNumber"), &disc)
+        || !numberField(o, QStringLiteral("year"), &year)
+        || !numberField(o, QStringLiteral("duration"), &duration)
+        || !numberField(o, QStringLiteral("bitRate"), &bitRate)
+        || !numberField(o, QStringLiteral("samplingRate"), &samplingRate)
+        || !numberField(o, QStringLiteral("channelCount"), &channelCount)
+        || !numberField(o, QStringLiteral("userRating"), &rating)
+        || !numberField(o, QStringLiteral("playCount"), &playCount)
+        || !numberField(o, QStringLiteral("size"), &size))
+        return false;
+    s->track = intOf(track);
+    s->disc = intOf(disc);
+    s->year = intOf(year);
+    s->duration = intOf(duration);
+    s->bitRate = intOf(bitRate);
+    s->samplingRate = intOf(samplingRate);
+    s->channelCount = intOf(channelCount);
+    s->rating = intOf(rating);
+    s->playCount = intOf(playCount);
+    s->size = sizeOf(size);
+    // `starred` is the date it was starred (a string), or a bool; absent when it was not.
     const QJsonValue starred = o.value(QStringLiteral("starred"));
+    if (!starred.isUndefined() && !starred.isBool() && !starred.isString())
+        return false;
     s->starred = starred.isBool() ? starred.toBool() : !starred.toString().isEmpty();
-    s->size = qint64(o.value(QStringLiteral("size")).toDouble());
+    return true;
 }
 
 void Sync::Private::songs(int offset)
@@ -844,11 +1052,14 @@ void Sync::Private::songs(int offset)
             if (!listOf(top.value(QStringLiteral("searchResult3")).toObject(),
                     QStringLiteral("song"), &page))
                 return end(unreadableWords());
+            // RM-BUDGET: counted before the entries are read.
+            if (!countEntries(page.size()))
+                return end(budgetWords());
             bool news = false;
             for (const QJsonValue &value : page) {
+                // Round 4: an entry is an object, each field of its own type, its id non-empty.
                 Catalogue::Private::Song song;
-                readSong(value.toObject(), &song);
-                if (song.id.isEmpty()) // round 3: an entry with no id is unreadable
+                if (!value.isObject() || !readSong(value.toObject(), &song))
                     return end(unreadableWords());
                 if (!seenSongs.contains(song.id)) {
                     seenSongs.insert(song.id);
@@ -856,15 +1067,21 @@ void Sync::Private::songs(int offset)
                 }
                 read.songs.append(song);
             }
-            // Round 3: no more songs than getScanStatus counted, and one page.
-            if (read.songs.size() > qsizetype(firstScan.count) + songPage)
-                return end(unreadableWords());
-            if (page.size() < songPage)
+            // Round 4: no more songs than getScanStatus counted plus one page, after every page,
+            // a short one too.
+            if (qint64(read.songs.size()) > firstScan.count + staleSlack)
+                return end(staleWords());
+            // An empty page ends the songs.
+            if (page.isEmpty())
                 return albums(0);
-            // RM-SYNC: a full page with nothing new means the server is not paging.
+            // Any page that is not empty and holds nothing new: the server is not paging.
             if (!news)
                 return end(unreadableWords());
-            songs(offset + songPage);
+            // A short page ends them only once the songs read reach the count; otherwise the next
+            // page is asked for at the offset reached.
+            if (page.size() < songPage && qint64(seenSongs.size()) >= firstScan.count)
+                return albums(0);
+            songs(offset + int(page.size()));
         });
 }
 
@@ -879,31 +1096,40 @@ void Sync::Private::albums(int offset)
             if (!listOf(top.value(QStringLiteral("albumList2")).toObject(), QStringLiteral("album"),
                     &page))
                 return end(unreadableWords());
+            if (!countEntries(page.size()))
+                return end(budgetWords());
             bool news = false;
             for (const QJsonValue &value : page) {
+                // Round 4: an entry is an object; its id is non-empty, its fields of their types.
+                if (!value.isObject())
+                    return end(unreadableWords());
                 const QJsonObject o = value.toObject();
                 Catalogue::Private::Album album;
-                album.id = textOf(o.value(QStringLiteral("id")));
-                album.name = o.value(QStringLiteral("name")).toString();
-                album.artist = o.value(QStringLiteral("artist")).toString();
-                album.year = o.value(QStringLiteral("year")).toInt();
-                album.songCount = o.value(QStringLiteral("songCount")).toInt();
-                if (album.id.isEmpty()) // round 3: an entry with no id is unreadable
+                double year = 0, songCount = 0;
+                if (!idOf(o.value(QStringLiteral("id")), &album.id)
+                    || !textField(o, QStringLiteral("name"), &album.name)
+                    || !textField(o, QStringLiteral("artist"), &album.artist)
+                    || !numberField(o, QStringLiteral("year"), &year)
+                    || !numberField(o, QStringLiteral("songCount"), &songCount))
                     return end(unreadableWords());
+                album.year = intOf(year);
+                album.songCount = intOf(songCount);
                 if (!seenAlbums.contains(album.id)) {
                     seenAlbums.insert(album.id);
                     news = true;
                 }
                 read.albums.append(album);
             }
-            // Round 3: no more albums than the songs read, and one page.
+            // Round 4: no more albums than the songs read plus one page, after every page, a short
+            // one too.
             if (read.albums.size() > read.songs.size() + albumPage)
                 return end(unreadableWords());
-            if (page.size() < albumPage)
+            // Only an empty page ends the albums.
+            if (page.isEmpty())
                 return playlists();
             if (!news)
                 return end(unreadableWords());
-            albums(offset + albumPage);
+            albums(offset + int(page.size()));
         });
 }
 
@@ -917,9 +1143,13 @@ void Sync::Private::playlists()
             if (!listOf(top.value(QStringLiteral("playlists")).toObject(),
                     QStringLiteral("playlist"), &lists))
                 return end(unreadableWords());
+            if (!countEntries(lists.size()))
+                return end(budgetWords());
             for (const QJsonValue &value : std::as_const(lists)) {
-                const QString id = textOf(value.toObject().value(QStringLiteral("id")));
-                if (id.isEmpty()) // round 3: an entry with no id is unreadable
+                // Round 4: a playlist listed with no readable id stops the pass: skipped, it would
+                // be removed.
+                QString id;
+                if (!value.isObject() || !idOf(value.toObject().value(QStringLiteral("id")), &id))
                     return end(unreadableWords());
                 playlistIds.append(id);
             }
@@ -933,19 +1163,36 @@ void Sync::Private::playlist()
         return scan(false); // RM-SCAN: the second reading, after the last playlist
     const QString id = playlistIds.at(nextPlaylist);
     ask(QStringLiteral("getPlaylist"), { { QStringLiteral("id"), id } }, QStringLiteral("playlist"),
-        [this](const QJsonObject &top) {
+        [this, id](const QJsonObject &top) {
             const QJsonObject o = top.value(QStringLiteral("playlist")).toObject();
             Catalogue::Private::Playlist list;
-            list.id = textOf(o.value(QStringLiteral("id")));
-            list.name = o.value(QStringLiteral("name")).toString();
-            list.owner = o.value(QStringLiteral("owner")).toString();
-            list.changed = o.value(QStringLiteral("changed")).toString();
-            list.readonly = o.value(QStringLiteral("readonly")).toBool();
-            // A playlist with no songs has no `entry` array. A song twice is kept twice.
-            for (const QJsonValue &entry : o.value(QStringLiteral("entry")).toArray())
-                list.songs.append(textOf(entry.toObject().value(QStringLiteral("id"))));
-            if (!list.id.isEmpty())
-                read.playlists.append(list);
+            // Round 4: the answer is the playlist asked for; another id would replace it, none
+            // would remove it.
+            if (!idOf(o.value(QStringLiteral("id")), &list.id) || list.id != id)
+                return end(unreadableWords());
+            if (!textField(o, QStringLiteral("name"), &list.name)
+                || !textField(o, QStringLiteral("owner"), &list.owner)
+                || !textField(o, QStringLiteral("changed"), &list.changed))
+                return end(unreadableWords());
+            const QJsonValue readonly = o.value(QStringLiteral("readonly"));
+            if (!readonly.isUndefined() && !readonly.isBool())
+                return end(unreadableWords());
+            list.readonly = readonly.toBool();
+            // A playlist with no songs has no `entry` list. A song twice is kept twice. `entry`
+            // is absent, or a list of objects each with an id.
+            QJsonArray entries;
+            if (!listOf(o, QStringLiteral("entry"), &entries))
+                return end(unreadableWords());
+            if (!countEntries(entries.size()))
+                return end(budgetWords());
+            for (const QJsonValue &entry : std::as_const(entries)) {
+                QString songId;
+                if (!entry.isObject()
+                    || !idOf(entry.toObject().value(QStringLiteral("id")), &songId))
+                    return end(unreadableWords());
+                list.songs.append(songId);
+            }
+            read.playlists.append(list);
             ++nextPlaylist;
             playlist();
         });
@@ -957,8 +1204,12 @@ void Sync::Private::finish()
     // removed.
     QString error;
     int removed = 0;
+    int playlistsRemoved = 0;
+    // Round 4: fewer distinct songs read than the server counts: what was read is written, and
+    // nothing is removed.
+    const bool hold = qint64(seenSongs.size()) < firstScan.count;
     Catalogue::Private *held = privateOf(catalogue);
-    if (!held || !held->store(read, &removed, &error))
+    if (!held || !held->store(read, hold, &removed, &playlistsRemoved, &error))
         return end(error.isEmpty() ? QStringLiteral("The catalogue is not open.") : error);
     running = false;
     SyncReport report;
@@ -967,6 +1218,8 @@ void Sync::Private::finish()
     report.albums = catalogue->albumCount();
     report.playlists = catalogue->playlistCount();
     report.removed = removed;
+    report.playlistsRemoved = playlistsRemoved;
+    report.removalsHeld = hold;
     read = { };
     playlistIds.clear();
     emit owner->finished(report);
@@ -1006,6 +1259,9 @@ void Sync::start()
     d->read = { };
     d->seenSongs.clear();
     d->seenAlbums.clear();
+    d->bytes = 0;
+    d->entries = 0;
+    d->requests = 0;
     d->firstScan = { };
     // RM-AUTH: a refused key is never asked again.
     if (d->refusedKey)
