@@ -18,6 +18,7 @@ namespace linuxbee::ui {
 
 struct NavidromePage::Private {
     NavidromePage *page = nullptr;
+    remote::KeyStore *keys = nullptr;
     remote::ServerList servers;
     QLineEdit *address = nullptr;
     QLineEdit *apiKey = nullptr;
@@ -30,7 +31,8 @@ struct NavidromePage::Private {
     QPointer<remote::Check> check;
 
     Private(QSettings *settings, remote::KeyStore *keys)
-        : servers(settings, keys)
+        : keys(keys)
+        , servers(settings, keys)
     {
     }
 
@@ -76,9 +78,10 @@ void NavidromePage::Private::addClicked()
         return;
     const QUrl url(address->text().trimmed());
     const QString key = apiKey->text().trimmed();
-    // An address that cannot be kept, or no key, is the save's to refuse, with its words: asking
-    // the server first would only try a login that is bound to fail (and five failures lock it).
-    if (!remote::httpAllowed(url) || key.isEmpty()) {
+    // An address that cannot be kept, no key, or a key store that cannot be used is the save's to
+    // refuse, with its words: asking the server first would send a key that cannot be kept (and a
+    // bad login is bound to fail; five failures lock it).
+    if (!remote::httpAllowed(url) || key.isEmpty() || !keys->unavailableReason().isEmpty()) {
         const QString words = servers.add(url, key);
         status->setText(tr("%1 Nothing was kept.").arg(words));
         return;
