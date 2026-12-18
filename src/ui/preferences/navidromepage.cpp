@@ -50,8 +50,15 @@ void NavidromePage::Private::fill()
     list->clear();
     const QList<remote::ServerEntry> held = servers.servers();
     for (const remote::ServerEntry &entry : held) {
-        auto *item = new QListWidgetItem(entry.address.toString(), list);
+        // RM-STATE: a server whose key was never taken, or was refused, says so.
+        QString text = entry.address.toString();
+        if (entry.state == remote::ServerEntry::State::NotChecked)
+            text += tr(" (not checked)");
+        else if (entry.state == remote::ServerEntry::State::Refused)
+            text += tr(" (key refused)");
+        auto *item = new QListWidgetItem(text, list);
         item->setData(Qt::UserRole, entry.key);
+        item->setData(Qt::UserRole + 1, entry.address.toString()); // the address alone, for words
     }
     refresh();
 }
@@ -107,6 +114,9 @@ void NavidromePage::Private::checked(
 {
     if (ok || unreachable) {
         // The server stays kept (it may be added away from home), and the key leaves its field.
+        // RM-STATE: an answer marks it checked; no answer leaves it not checked.
+        if (ok)
+            servers.setState(entry.key, remote::ServerEntry::State::Checked);
         setBusy(false);
         fill();
         apiKey->clear();
@@ -133,7 +143,7 @@ void NavidromePage::Private::removeClicked()
     if (!item)
         return;
     const QString serverKey = item->data(Qt::UserRole).toString();
-    const QString shown = item->text();
+    const QString shown = item->data(Qt::UserRole + 1).toString();
     setBusy(true);
     const QString refused = servers.remove(serverKey);
     setBusy(false);

@@ -1,0 +1,598 @@
+#include "shell/remoteshell.h"
+
+#include <QAction>
+#include <QHash>
+#include <QList>
+#include <QMainWindow>
+#include <QPointer>
+#include <QSet>
+#include <QStatusBar>
+
+#include <algorithm>
+#include <optional>
+#include <vector>
+
+#include "actions/actionregistry.h"
+#include "navigator/navigatorpanel.h"
+#include "remote/remote.h"
+#include "shell/libraryshell.h"
+#include "tracklist/tracklistpage.h"
+
+// Puts the Navidrome servers in the window. Contract: docs/spec/remote.md (RM-NODES, RM-WINDOW,
+// RM-STATE). The shell owns no rule of its own: the catalogues, the check and the sync are
+// remote::'s; the node and the commands are the library shell's, which this shell is added to.
+namespace linuxbee::ui {
+
+namespace {
+
+const QString kRemotePrefix = QStringLiteral("remote:");
+const QString kPlaylistPart = QStringLiteral("/playlist:");
+const QString kSyncSilent = QStringLiteral("Navidrome did not answer.");
+
+}
+
+struct RemoteShell::Private {
+    // One server kept (RM-SAVE): its catalogue, and the check or sync under way.
+    struct Entry {
+        remote::ServerEntry server;
+        std::unique_ptr<remote::Catalogue> catalogue;
+        bool open = false;
+        QString openError;
+        QPointer<remote::Check> check;
+        QPointer<remote::Sync> sync;
+        bool busy = false; // a check or a sync is under way (one at a time per server)
+        int waiting = 0; // requests made meanwhile; each is answered by one cycle of its own
+        // RM-WINDOW: the whole catalogue as Playing Tracks asked it, held for one read of the node.
+        QHash<QString, LibraryTrack> resolved;
+        bool resolvedValid = false;
+    };
+
+    RemoteShell *owner = nullptr;
+    LibraryShell *shell = nullptr;
+    ActionRegistry *registry = nullptr;
+    QSettings *settings = nullptr;
+    remote::KeyStore *keys = nullptr;
+    QString dataFolder;
+    int timeoutMs = 0;
+    int reads = 0; // RM-WINDOW: whole catalogues read, for catalogueReads()
+    QString message;
+
+    std::vector<std::unique_ptr<Entry>> entries;
+    // RM-WINDOW: a remote track's id, below 0, unique across every server and the same for one song
+    // wherever it is shown; kept for the life of the shell.
+    QHash<QString, qint64> ids;
+    qint64 nextId = -1;
+
+    // The remote node last read, so that a library change does not read the catalogue again; it
+    // goes with a sync, and with the next node that is not this one.
+    QString cachedNode;
+    QList<LibraryTrack> cachedTracks;
+    bool letGoQueued = false;
+
+    // RM-WINDOW: the commands this shell turns off.
+    QStringList controlled;
+    QSet<QString> turnedOff;
+    bool remoteSelected = false;
+    bool inRemoteNode = false;
+
+    Entry *find(const QString &key)
+    {
+        for (const std::unique_ptr<Entry> &entry : entries) {
+            if (entry->server.key == key)
+                return entry.get();
+        }
+        return nullptr;
+    }
+
+    static QString hostOf(const Entry &entry) { return entry.server.address.host(); }
+
+    qint64 idFor(const QString &path)
+    {
+        const auto found = ids.constFind(path);
+        if (found != ids.constEnd())
+            return found.value();
+        const qint64 id = nextId--;
+        ids.insert(path, id);
+        return id;
+    }
+
+    // The status bar is the window's: the navigator was handed to it, so it is its top-level
+    // widget.
+    void show(const QString &text)
+    {
+        message = text;
+        if (auto *window = qobject_cast<QMainWindow *>(shell->navigator()->window()))
+            window->statusBar()->showMessage(text);
+    }
+    void say(const Entry &entry, const QString &words)
+    {
+        show(RemoteShell::tr("Navidrome (%1): %2").arg(hostOf(entry), words));
+    }
+
+    void release(Entry &entry)
+    {
+        delete entry.check.data();
+        delete entry.sync.data();
+    }
+
+    void openCatalogue(Entry &entry)
+    {
+        entry.catalogue = std::make_unique<remote::Catalogue>();
+        entry.open = entry.catalogue->open(dataFolder + QStringLiteral("/remote/")
+                + entry.server.key + QStringLiteral("/remote.db"),
+            entry.server.key, &entry.openError);
+    }
+
+    // The servers as the settings hold them now: a catalogue is opened for each new one, and one
+    // taken out in Preferences goes. The order is the list's.
+    void refreshList()
+    {
+        const remote::ServerList list(settings, keys);
+        const QList<remote::ServerEntry> held = list.servers();
+        std::vector<std::unique_ptr<Entry>> ordered;
+        for (const remote::ServerEntry &server : held) {
+            std::unique_ptr<Entry> entry;
+            const auto at = std::find_if(entries.begin(), entries.end(),
+                [&server](const std::unique_ptr<Entry> &e) { return e->server.key == server.key; });
+            if (at != entries.end()) {
+                entry = std::move(*at);
+                entries.erase(at);
+            } else {
+                entry = std::make_unique<Entry>();
+                entry->server = server;
+                openCatalogue(*entry);
+            }
+            entry->server = server;
+            ordered.push_back(std::move(entry));
+        }
+        for (const std::unique_ptr<Entry> &gone : entries)
+            release(*gone);
+        entries = std::move(ordered);
+    }
+
+    // RM-NODES: the navigator is told what every catalogue holds.
+    void publishNodes()
+    {
+        QList<NavigatorPanel::RemoteNode> nodes;
+        for (const std::unique_ptr<Entry> &entry : entries) {
+            NavigatorPanel::RemoteNode node;
+            node.key = entry->server.key;
+            node.title = RemoteShell::tr("Navidrome (%1)").arg(hostOf(*entry));
+            if (entry->open) {
+                node.count = entry->catalogue->songCount();
+                node.playlists = entry->catalogue->playlists();
+            }
+            nodes.append(node);
+        }
+        shell->navigator()->setRemoteNodes(nodes);
+    }
+
+    // RM-NODES: the node's tracks. A node that is not a server's is not this source's.
+    bool nodeSource(const QString &node, QList<LibraryTrack> *tracks)
+    {
+        if (!node.startsWith(kRemotePrefix)) {
+            cachedNode.clear();
+            cachedTracks.clear();
+            return false;
+        }
+        if (cachedNode == node) {
+            *tracks = cachedTracks;
+            return true;
+        }
+        cachedNode.clear();
+        cachedTracks.clear();
+        QString key = node.mid(kRemotePrefix.size());
+        QString playlist;
+        if (const qsizetype at = key.indexOf(kPlaylistPart); at >= 0) {
+            playlist = key.mid(at + kPlaylistPart.size());
+            key.truncate(at);
+        }
+        QList<LibraryTrack> out;
+        const Entry *entry = find(key);
+        if (entry && entry->open) {
+            if (playlist.isEmpty()) {
+                // D40: the whole catalogue, once for the node; the ids are given as it is read.
+                ++reads;
+                out = entry->catalogue->tracks();
+                for (LibraryTrack &track : out)
+                    track.id = idFor(track.path);
+            } else {
+                // T-GIVEN: the playlist's own order. A track is listed once, as in a local
+                // playlist; a song the catalogue no longer holds is passed over.
+                QSet<qint64> seen;
+                const QStringList songs = entry->catalogue->playlistSongs(playlist);
+                for (const QString &songId : songs) {
+                    std::optional<LibraryTrack> track = entry->catalogue->track(songId);
+                    if (!track)
+                        continue;
+                    track->id = idFor(track->path);
+                    if (seen.contains(track->id))
+                        continue;
+                    seen.insert(track->id);
+                    out.append(*track);
+                }
+            }
+        }
+        cachedNode = node;
+        cachedTracks = out;
+        *tracks = out;
+        return true;
+    }
+
+    // RM-WINDOW: a remote path in Playing Tracks. Each server's catalogue is read at most once for
+    // the whole node, not once per row: the first row asks, the rest are looked up, and what was
+    // read goes at the end of the node's read.
+    std::optional<LibraryTrack> resolve(const QString &path)
+    {
+        const std::optional<std::pair<QString, QString>> parsed = remote::parseSongUri(path);
+        if (!parsed)
+            return std::nullopt;
+        Entry *entry = find(parsed->first);
+        if (!entry || !entry->open)
+            return std::nullopt;
+        if (!entry->resolvedValid) {
+            ++reads;
+            const QList<LibraryTrack> all = entry->catalogue->tracks();
+            entry->resolved.clear();
+            entry->resolved.reserve(all.size());
+            for (LibraryTrack track : all) {
+                track.id = idFor(track.path);
+                entry->resolved.insert(track.path, track);
+            }
+            entry->resolvedValid = true;
+            if (!letGoQueued) {
+                letGoQueued = true;
+                QMetaObject::invokeMethod(
+                    owner,
+                    [this] {
+                        letGoQueued = false;
+                        letGoResolved();
+                    },
+                    Qt::QueuedConnection);
+            }
+        }
+        const auto found
+            = entry->resolved.constFind(remote::songUri(parsed->first, parsed->second));
+        if (found == entry->resolved.constEnd())
+            return std::nullopt;
+        return found.value();
+    }
+
+    void letGoResolved()
+    {
+        for (const std::unique_ptr<Entry> &entry : entries) {
+            entry->resolved.clear();
+            entry->resolvedValid = false;
+        }
+    }
+
+    // ---- RM-WINDOW: the commands -------------------------------------------------------------
+
+    bool wantsOff(const QString &id) const
+    {
+        if (id == QStringLiteral("file.remove"))
+            return inRemoteNode; // in Playing Tracks, Remove keeps its own meaning
+        return remoteSelected;
+    }
+
+    void applyCommands()
+    {
+        for (const QString &id : std::as_const(controlled)) {
+            QAction *action = registry->action(id);
+            if (!action)
+                continue;
+            if (wantsOff(id)) {
+                turnedOff.insert(id);
+                if (action->isEnabled())
+                    action->setEnabled(false);
+            } else if (turnedOff.remove(id) && registry->isImplemented(id)) {
+                action->setEnabled(true);
+            }
+        }
+    }
+
+    // Read at a selection change and at a node change, from the tracks the shell already holds.
+    void updateCommands()
+    {
+        bool anyRemote = false;
+        const QStringList paths = shell->selectedPaths();
+        for (const QString &path : paths) {
+            if (remote::isRemote(path)) {
+                anyRemote = true;
+                break;
+            }
+        }
+        remoteSelected = anyRemote;
+        inRemoteNode = shell->currentNode().startsWith(kRemotePrefix);
+        applyCommands();
+    }
+
+    // ---- RM-NODES, RM-STATE: the sync
+    // ------------------------------------------------------------
+
+    void request(const QString &key)
+    {
+        Entry *entry = find(key);
+        if (!entry)
+            return;
+        if (entry->busy) {
+            ++entry->waiting; // one server is asked one thing at a time; this one follows
+            return;
+        }
+        begin(*entry);
+    }
+
+    // The end of one cycle: synced() once, and the next request waiting, if any.
+    void finish(const QString &key, bool completed)
+    {
+        Entry *entry = find(key);
+        if (!entry)
+            return;
+        entry->busy = false;
+        emit owner->synced(key, completed);
+        entry = find(key); // a listener may have changed the list
+        if (entry && !entry->busy && entry->waiting > 0) {
+            --entry->waiting;
+            begin(*entry);
+        }
+    }
+
+    // A cycle that asked nothing ends from the event loop, so that synced() never comes from inside
+    // syncAll().
+    void finishLater(const QString &key, bool completed)
+    {
+        QMetaObject::invokeMethod(
+            owner, [this, key, completed] { finish(key, completed); }, Qt::QueuedConnection);
+    }
+
+    void begin(Entry &entry)
+    {
+        entry.busy = true;
+        const QString key = entry.server.key;
+        // The state as the settings hold it now: Preferences may have changed it.
+        const remote::ServerList list(settings, keys);
+        const QList<remote::ServerEntry> held = list.servers();
+        const auto listed = std::find_if(held.cbegin(), held.cend(),
+            [&key](const remote::ServerEntry &s) { return s.key == key; });
+        if (listed == held.cend())
+            return finishLater(key, false);
+        entry.server = *listed;
+        // RM-STATE: a refused server is asked nothing, neither a check nor a sync.
+        if (entry.server.state == remote::ServerEntry::State::Refused) {
+            say(entry, RemoteShell::tr("Navidrome refused the key."));
+            return finishLater(key, false);
+        }
+        if (!entry.open) {
+            say(entry, entry.openError);
+            return finishLater(key, false);
+        }
+        QString error;
+        const std::optional<remote::Server> server = list.server(key, &error);
+        if (!server) {
+            say(entry, RemoteShell::tr("The key could not be read: %1").arg(error));
+            return finishLater(key, false);
+        }
+        if (entry.server.state == remote::ServerEntry::State::NotChecked)
+            check(entry, *server);
+        else
+            sync(entry, *server);
+    }
+
+    // RM-STATE: a server not checked is checked once before its first sync.
+    void check(Entry &entry, const remote::Server &server)
+    {
+        const QString key = entry.server.key;
+        auto *run = new remote::Check(server, owner);
+        if (timeoutMs > 0)
+            run->setTimeoutMs(timeoutMs);
+        entry.check = run;
+        QObject::connect(run, &remote::Check::finished, owner,
+            [this, key, server, run](bool ok, bool keyRefused, const QString &words) {
+                const bool silent = run->unreachable();
+                run->deleteLater();
+                Entry *entry = find(key);
+                if (!entry)
+                    return;
+                remote::ServerList list(settings, keys);
+                if (ok) {
+                    // Answered: checked, and the sync follows.
+                    list.setState(key, remote::ServerEntry::State::Checked);
+                    entry->server.state = remote::ServerEntry::State::Checked;
+                    sync(*entry, server);
+                    return;
+                }
+                if (keyRefused) {
+                    list.setState(key, remote::ServerEntry::State::Refused);
+                    entry->server.state = remote::ServerEntry::State::Refused;
+                    say(*entry, RemoteShell::tr("Navidrome refused the key."));
+                } else if (silent) {
+                    say(*entry,
+                        RemoteShell::tr(
+                            "Navidrome did not answer. Showing what was synced before."));
+                } else {
+                    say(*entry, words);
+                }
+                finish(key, false); // otherwise it stays not checked, and no sync
+            });
+        run->start();
+    }
+
+    void sync(Entry &entry, const remote::Server &server)
+    {
+        const QString key = entry.server.key;
+        auto *run = new remote::Sync(server, entry.catalogue.get(), owner);
+        if (timeoutMs > 0)
+            run->setTimeoutMs(timeoutMs);
+        entry.sync = run;
+        QObject::connect(run, &remote::Sync::finished, owner,
+            [this, key, run](const remote::SyncReport &report) {
+                const bool refused = run->refusedByServer();
+                run->deleteLater();
+                Entry *entry = find(key);
+                if (!entry)
+                    return;
+                remote::ServerList list(settings, keys);
+                QString words;
+                if (refused) {
+                    // RM-AUTH: nothing more is asked until the server is added again.
+                    list.setState(key, remote::ServerEntry::State::Refused);
+                    entry->server.state = remote::ServerEntry::State::Refused;
+                    words = RemoteShell::tr("Navidrome refused the key.");
+                } else if (report.completed) {
+                    if (entry->server.state != remote::ServerEntry::State::Checked) {
+                        list.setState(key, remote::ServerEntry::State::Checked);
+                        entry->server.state = remote::ServerEntry::State::Checked;
+                    }
+                    words = RemoteShell::tr("%1 songs.").arg(report.songs);
+                    if (report.removalsHeld)
+                        words += RemoteShell::tr(" Fewer songs were read than Navidrome counts, so "
+                                                 "nothing was removed.");
+                } else if (report.refused == kSyncSilent) {
+                    words = RemoteShell::tr("Navidrome did not answer. Showing what was synced "
+                                            "before.");
+                } else {
+                    words = report.refused;
+                }
+                afterSync(*entry);
+                say(*entry, words);
+                finish(key, report.completed);
+            });
+        run->start();
+    }
+
+    // What the sync wrote is on the navigator, and the node on show is read again. Only a node that
+    // can hold remote tracks is: a library section is not read for a sync.
+    void afterSync(const Entry &entry)
+    {
+        cachedNode.clear();
+        cachedTracks.clear();
+        letGoResolved();
+        publishNodes();
+        const QString node = shell->currentNode();
+        if (node == kRemotePrefix + entry.server.key
+            || node.startsWith(kRemotePrefix + entry.server.key + QLatin1Char('/'))
+            || node == QStringLiteral("playing"))
+            shell->reloadNode();
+    }
+};
+
+RemoteShell::RemoteShell(LibraryShell *shell, QSettings *settings, remote::KeyStore *keys,
+    const QString &dataFolder, QObject *parent)
+    : QObject(parent)
+    , d(std::make_unique<Private>())
+{
+    d->owner = this;
+    d->shell = shell;
+    d->registry = shell->actionRegistry();
+    d->settings = settings;
+    d->keys = keys;
+    d->dataFolder = dataFolder;
+
+    // RM-NODES: the nodes show what each catalogue holds, at once and without the network.
+    d->refreshList();
+    d->publishNodes();
+
+    // The sources, asked for the node and for a path of Playing Tracks. A shell destroyed first
+    // leaves them answering nothing.
+    QPointer<RemoteShell> self(this);
+    shell->addPathResolver([self](const QString &path) -> std::optional<LibraryTrack> {
+        return self ? self->d->resolve(path) : std::nullopt;
+    });
+    shell->addNodeSource([self](const QString &node, QList<LibraryTrack> *tracks) {
+        return self && self->d->nodeSource(node, tracks);
+    });
+
+    // RM-WINDOW: the commands that change a file, its tags, the library or a local playlist, and
+    // the play commands until N-5.
+    const QSet<QString> named {
+        QStringLiteral("file.editTags"),
+        QStringLiteral("file.delete"),
+        QStringLiteral("file.organise"),
+        QStringLiteral("tools.convert"),
+        QStringLiteral("track.addToPlaylist"),
+        QStringLiteral("track.playNow"),
+        QStringLiteral("track.queueNext"),
+        QStringLiteral("track.queueLast"),
+    };
+    for (const QString &id : d->registry->ids()) {
+        if (named.contains(id) || id.startsWith(QStringLiteral("tools.tagging."))
+            || id.startsWith(QStringLiteral("track.sendTo")) || id == QStringLiteral("file.remove"))
+            d->controlled.append(id);
+    }
+    // A command another shell implements later is enabled by the registry; it is turned off again
+    // while it is to be off.
+    for (const QString &id : std::as_const(d->controlled)) {
+        QAction *action = d->registry->action(id);
+        if (!action)
+            continue;
+        connect(action, &QAction::changed, this, [this, id, action] {
+            if (d->wantsOff(id) && action->isEnabled()) {
+                d->turnedOff.insert(id);
+                action->setEnabled(false);
+            }
+        });
+    }
+    connect(shell->trackList(), &TrackListPage::selectionChanged, this,
+        [this] { d->updateCommands(); });
+    connect(shell, &LibraryShell::nodeTracksChanged, this, [this] {
+        d->letGoResolved();
+        d->updateCommands();
+    });
+    connect(
+        shell->navigator(), &NavigatorPanel::nodeSelected, this, [this] { d->updateCommands(); });
+    d->updateCommands();
+
+    // RM-NODES: View > Refresh on a remote node syncs that node's server; on any other node it
+    // syncs nothing (the library shell's own handler reads the node).
+    if (QAction *refresh = d->registry->action(QStringLiteral("view.refresh"))) {
+        connect(refresh, &QAction::triggered, this, [this] {
+            const QString node = d->shell->currentNode();
+            if (!node.startsWith(kRemotePrefix))
+                return;
+            QString key = node.mid(kRemotePrefix.size());
+            if (const qsizetype at = key.indexOf(kPlaylistPart); at >= 0)
+                key.truncate(at);
+            d->request(key);
+        });
+    }
+}
+
+RemoteShell::~RemoteShell()
+{
+    // A check or a sync ends before the catalogue it writes to. The commands this shell turned off
+    // are given back.
+    for (const std::unique_ptr<Private::Entry> &entry : d->entries)
+        d->release(*entry);
+    d->remoteSelected = false;
+    d->inRemoteNode = false;
+    d->applyCommands();
+}
+
+void RemoteShell::syncAll()
+{
+    // RM-NODES: every server in the settings now, one cycle each; synced() comes for each.
+    d->refreshList();
+    d->publishNodes();
+    QStringList keysNow;
+    for (const std::unique_ptr<Private::Entry> &entry : d->entries)
+        keysNow.append(entry->server.key);
+    for (const QString &key : std::as_const(keysNow))
+        d->request(key);
+}
+
+QString RemoteShell::lastMessage() const
+{
+    return d->message;
+}
+
+int RemoteShell::catalogueReads() const
+{
+    return d->reads;
+}
+
+void RemoteShell::setTimeoutMs(int ms)
+{
+    d->timeoutMs = ms;
+}
+
+}

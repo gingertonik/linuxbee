@@ -24,6 +24,9 @@ const QString serversGroup = QStringLiteral("remote/servers");
 const QString nextNumberKey = QStringLiteral("remote/nextServer");
 const QString addressKey = QStringLiteral("address");
 const QString entryKey = QStringLiteral("keyring");
+const QString stateKey = QStringLiteral("state");
+const QString checkedText = QStringLiteral("checked");
+const QString refusedText = QStringLiteral("refused");
 
 // "n12" is 12; anything else is 0.
 int numberOf(const QString &serverKey)
@@ -72,6 +75,12 @@ QList<ServerEntry> ServerList::servers() const
         entry.key = name;
         entry.address = QUrl(m_settings->value(addressKey).toString());
         entry.keyringEntry = m_settings->value(entryKey).toString();
+        // RM-STATE: absent, or any text but the two below, is not checked.
+        const QString stateText = m_settings->value(stateKey).toString();
+        if (stateText == checkedText)
+            entry.state = ServerEntry::State::Checked;
+        else if (stateText == refusedText)
+            entry.state = ServerEntry::State::Refused;
         m_settings->endGroup();
         // An entry with no address or no key store name is not a server that can be reached.
         if (entry.address.isValid() && !entry.address.isEmpty() && !entry.keyringEntry.isEmpty())
@@ -167,6 +176,26 @@ QString ServerList::remove(const QString &serverKey)
             .arg(error.isEmpty() ? QStringLiteral("the key store refused it.") : error);
     m_settings->remove(serversGroup + QLatin1Char('/') + serverKey);
     m_settings->sync();
+    return { };
+}
+
+QString ServerList::setState(const QString &serverKey, ServerEntry::State state)
+{
+    // RM-STATE: kept in the settings, per server; absent means not checked.
+    const QList<ServerEntry> held = servers();
+    const auto found = std::find_if(held.cbegin(), held.cend(),
+        [&serverKey](const ServerEntry &entry) { return entry.key == serverKey; });
+    if (found == held.cend())
+        return QStringLiteral("No such server.");
+    const QString path = serversGroup + QLatin1Char('/') + serverKey + QLatin1Char('/') + stateKey;
+    if (state == ServerEntry::State::NotChecked)
+        m_settings->remove(path);
+    else
+        m_settings->setValue(
+            path, state == ServerEntry::State::Checked ? checkedText : refusedText);
+    m_settings->sync();
+    if (m_settings->status() != QSettings::NoError)
+        return QStringLiteral("The settings could not be written.");
     return { };
 }
 

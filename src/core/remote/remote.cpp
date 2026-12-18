@@ -22,6 +22,7 @@
 #include <QSqlError>
 #include <QSqlQuery>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -677,6 +678,27 @@ QStringList Catalogue::playlistSongs(const QString &playlistId) const
     while (query.next())
         ids.append(query.value(0).toString());
     return ids;
+}
+
+QList<std::pair<QString, QString>> Catalogue::playlists() const
+{
+    // RM-NODES: id and name, by name with the case aside, then by id.
+    QList<std::pair<QString, QString>> found;
+    if (!d->isOpen())
+        return found;
+    QSqlQuery query(d->database());
+    if (!query.exec(QStringLiteral("SELECT id, name FROM playlists")))
+        return found;
+    while (query.next())
+        found.append({ query.value(0).toString(), query.value(1).toString() });
+    std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) {
+        const QString left = a.second.toCaseFolded();
+        const QString right = b.second.toCaseFolded();
+        if (left != right)
+            return left < right;
+        return a.first < b.first;
+    });
+    return found;
 }
 
 // ---------------------------------------------------------------------------------------------

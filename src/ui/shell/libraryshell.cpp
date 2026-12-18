@@ -55,7 +55,10 @@ namespace {
 // node is sorted by the list's keys.
 bool shownInOwnOrder(const QString &nodeId)
 {
-    return nodeId.startsWith(kPlaylistPrefix) || nodeId == kPlayingNode;
+    // RM-NODES: a server's playlist, `remote:<key>/playlist:<id>`, is shown in its own order too.
+    return nodeId.startsWith(kPlaylistPrefix) || nodeId == kPlayingNode
+        || (nodeId.startsWith(QStringLiteral("remote:"))
+            && nodeId.contains(QStringLiteral("/playlist:")));
 }
 
 }
@@ -293,6 +296,11 @@ QString LibraryShell::lastMessage() const
     return d->message;
 }
 
+ActionRegistry *LibraryShell::actionRegistry() const
+{
+    return d->actions;
+}
+
 void LibraryShell::readSearchSettings()
 {
     // SH-SEARCH: accents are ignored unless the stored text is false or 0, in any case of letters.
@@ -512,7 +520,15 @@ QList<LibraryTrack> LibraryShell::playingTracks() const
         const auto look = d->library->readTrackByPath(path);
         if (look.failed())
             return out; // L-READFAIL 3: showNode() sees the failed answer and keeps the list
-        const auto &track = look.value();
+        std::optional<LibraryTrack> track = look.value();
+        // RM-WINDOW: a path the library does not hold is asked of the resolvers, in the order
+        // added (a remote track's); one that none knows is left out.
+        for (const PathResolver &resolve : d->pathResolvers) {
+            if (track)
+                break;
+            if (resolve)
+                track = resolve(path);
+        }
         if (!track)
             continue;
         if (seen.contains(track->id))
@@ -664,9 +680,11 @@ void LibraryShell::onPlaylistTracksChanged(const QString &id)
         showNode();
 }
 
-// N-4 stub: the builder replaces this (RM-WINDOW).
-void LibraryShell::addPathResolver(PathResolver)
+void LibraryShell::addPathResolver(PathResolver resolver)
 {
+    // RM-WINDOW: only asked for a path the library does not hold, in Playing Tracks. Adding one
+    // reads nothing: the node is read again when its source says it changed.
+    d->pathResolvers.push_back(std::move(resolver));
 }
 
 }

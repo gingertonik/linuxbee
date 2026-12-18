@@ -54,6 +54,9 @@ public:
     QStringList selectedPaths() const;
     QStringList shownPaths() const; // every row of the list, in the order shown
     QString lastMessage() const; // SH-MESSAGE: what the status bar was last told
+    // RM-WINDOW (N-4): the registry the shell's commands are in, for the shell that turns some of
+    // them off for remote tracks.
+    ActionRegistry *actionRegistry() const;
     ScanRunner *scanner() const; // SR-SHELL: the runner "Scan Folders" goes through
 
     // SH-NODE: what the "Playing Tracks" node shows. The player assembly calls

@@ -142,6 +142,8 @@ struct NavigatorPanel::Private {
         = false; // set while the rows under Playlists are rebuilt; the signals stay quiet
     QStringList playlists; // V-PLAYLISTS: as last given
     QStringList autos; // V-AUTO: cleaned, as last given
+    QList<RemoteNode> remotes; // RM-NODES: as last given
+    QList<QTreeWidgetItem *> remoteRoots; // the rows of `remotes`, below Playlists
 
     // Rebuilds every row under Playlists: the auto-playlists first, then the playlists and their
     // folders. Returns false when the chosen node is gone; Music is then chosen in its place, and
@@ -181,6 +183,37 @@ struct NavigatorPanel::Private {
         }
 
         // V-PLAYLISTS, V-AUTO: the choice stays when its node still exists, and nothing is said.
+        QTreeWidgetItem *chosen = findNode(tree, current);
+        const bool kept = chosen != nullptr;
+        if (!kept) {
+            current = QStringLiteral("library:Music");
+            chosen = findNode(tree, current);
+        }
+        tree->setCurrentItem(chosen);
+        rebuilding = false;
+        return kept;
+    }
+
+    // RM-NODES: rebuilds the rows of the Navidrome servers, each a top-level row below Playlists
+    // with its playlists under it. Returns false when the chosen node is gone; Music is then
+    // chosen in its place, and the caller says so.
+    bool rebuildRemoteRows()
+    {
+        rebuilding = true;
+        qDeleteAll(remoteRoots);
+        remoteRoots.clear();
+        for (const RemoteNode &server : remotes) {
+            if (server.key.isEmpty())
+                continue;
+            const QString nodeId = QStringLiteral("remote:") + server.key;
+            QTreeWidgetItem *root
+                = addRow(tree, nullptr, sectionLabel(server.title, server.count), nodeId);
+            for (const QPair<QString, QString> &playlist : server.playlists)
+                addRow(tree, root, playlist.second,
+                    nodeId + QStringLiteral("/playlist:") + playlist.first);
+            root->setExpanded(true);
+            remoteRoots.append(root);
+        }
         QTreeWidgetItem *chosen = findNode(tree, current);
         const bool kept = chosen != nullptr;
         if (!kept) {
@@ -333,9 +366,13 @@ QStringList NavigatorPanel::nodes() const
     return out;
 }
 
-// N-4 stub: the builder replaces this (RM-NODES).
-void NavigatorPanel::setRemoteNodes(const QList<RemoteNode> &)
+// RM-NODES: replaces the whole set. The choice stays when its node still exists, and nothing is
+// said; when it is gone, Music becomes the choice, and that is said once.
+void NavigatorPanel::setRemoteNodes(const QList<RemoteNode> &servers)
 {
+    d->remotes = servers;
+    if (!d->rebuildRemoteRows())
+        emit nodeSelected(d->current);
 }
 
 }
