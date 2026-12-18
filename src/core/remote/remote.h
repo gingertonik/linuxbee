@@ -35,6 +35,10 @@ struct SyncReport {
     bool completed = false; // every page was read and stored
     int songs = 0, albums = 0, playlists = 0; // held after the sync
     int removed = 0; // songs removed, only by a completed sync
+    int playlistsRemoved = 0; // (round 4) playlists removed, or emptied, by a completed sync
+    // (round 4) the sync completed having read fewer songs than the server counts: nothing was
+    // removed
+    bool removalsHeld = false;
     QString refused; // why it did not complete, in words; empty when it did
 };
 

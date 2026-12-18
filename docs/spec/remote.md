@@ -132,6 +132,63 @@ The API key is never written anywhere by this subsystem: not to the catalogue's 
 beside it, not to any message, warning or error text, not to a report. A request is never logged
 with its query.
 
+## RM-SYNC, round 4: every answer, field by field
+
+Nothing is removed or replaced except when a completed pass is stored. So every answer is read so that a
+pass cannot complete having misread it. In an `ok` answer of any endpoint:
+- each entry of a list is a JSON object;
+- an id (`id`, a playlist entry's `id`) is a non-empty string or a whole number;
+- every other field read is absent or of its own type:
+  - text: a string;
+  - `track`, `discNumber`, `year`, `duration`, `bitRate`, `samplingRate`, `channelCount`, `userRating`,
+    `playCount`, `size`, an album's `year` and `songCount`: a number;
+  - `starred`: a string or a bool;
+  - `albumArtists`: a list of objects whose `name` is a string;
+  - a playlist's `readonly`: a bool.
+
+Anything else stops the pass, storing nothing.
+
+- **`getScanStatus`:**
+  - `scanning` is a bool;
+  - `count` is a whole number of at least 0;
+  - `lastScan` is a string, or absent.
+
+  Each is required where said; otherwise the pass stops.
+- **`getPlaylists`:** a listed playlist with no id stops the pass. Skipping it would remove it.
+- **`getPlaylist`:** the playlist's `id` is the id asked for. Its `entry` is absent (no songs) or a
+  list.
+
+**How the pages end:**
+- **Songs:**
+  - an empty page ends them;
+  - a short page ends them only when the songs read reach `count`; otherwise the next page is asked for
+    at the offset reached.
+- **Albums:** only an empty page ends them; a short page is asked on from the offset reached.
+- **Any page:** a page that is not empty and holds no id the pass has not read already stops it.
+- **The bounds:** songs read ≤ `count` + 1,000 and albums read ≤ songs read + 500, checked after every
+  page, short ones included. Songs past their bound stop the pass with: "Navidrome sent more songs
+  than its scan status counts; nothing was stored. Run a full scan in Navidrome, then sync again."
+
+**Removals held:** a pass that completes having read fewer distinct songs than `count` stores what it
+read and removes nothing: no song, no album, no playlist, and no playlist it did not read is changed.
+Its report says `removalsHeld`.
+
+## RM-BUDGET
+
+One pass reads at most:
+- 128 MiB of answers;
+- 200,000 entries (songs, albums, playlists listed, and playlist entries);
+- 2,000 requests.
+
+**None of these comes from the server.** Past any of them, the pass stops with: "Navidrome's answers
+passed what one sync reads (128 MiB, 200,000 entries or 2,000 requests); nothing was stored."
+
+## The report (round 4)
+
+- `removed`: songs removed.
+- `playlistsRemoved`: playlists removed, and playlists emptied (they held entries and now hold none).
+- `removalsHeld`: as above.
+
 ## Known (round 3)
 
 - RM-SCAN sees only what `getScanStatus` says: a library that changes without its scan status changing
@@ -140,6 +197,10 @@ with its query.
 - The catalogue's file and folders are made at the umask and narrowed afterwards (RM-SECRET), not made
   at their final modes.
 - A sync whose catalogue is destroyed reads the rest of the pass before it says so.
+- (round 4) A user who sees less than Navidrome's `count` (which spans every library) never has
+  removals applied; stale songs stay in the catalogue.
+- (round 4) A server that sends well-formed, wrong data is believed.
+- (round 4) A library over RM-BUDGET cannot be synced.
 
 ## Not in this version
 
