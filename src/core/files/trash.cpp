@@ -278,7 +278,7 @@ static bool inATrash(const QString &realFolder)
 SendResult sendToTrashWith(const QString &path, QString *pathInTrash, const TrashMover &mover)
 {
     // RM-GUARD: a remote track is never handed over; asked before the path is looked at.
-    if (remote::isRemote(path))
+    if (remote::claimsRemote(path))
         return SendResult::NotTaken;
     // FD-SEND: a name that is empty, ends in "/" or is a folder is never handed over.
     if (path.isEmpty() || path.endsWith(QLatin1Char('/')) || QFileInfo(path).isDir())
@@ -343,7 +343,7 @@ QList<TrashOutcome> moveFilesToTrashWith(const QStringList &paths, const TrashMo
         if (given.isEmpty())
             continue; // an empty path is no path
         // RM-GUARD: a remote track is refused as given, before the path is made clean.
-        if (remote::isRemote(given)) {
+        if (remote::claimsRemote(given)) {
             if (seen.contains(given))
                 continue;
             seen.insert(given);

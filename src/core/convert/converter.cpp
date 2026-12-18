@@ -396,7 +396,8 @@ Placed moveIntoPlace(
 ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress)
 {
     // RM-GUARD: a remote track is refused before anything is looked at; ffmpeg is never started.
-    if (remote::isRemote(job.source))
+    // Round 2: so is a destination that claims remote, in any spelling of the scheme.
+    if (remote::claimsRemote(job.source) || remote::claimsRemote(job.destination))
         return withStatus(ConvertResult::Status::InvalidJob, remote::guardWords());
 
     // Steps 1 and 2: the settings, the destination, then the source.

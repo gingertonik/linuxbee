@@ -1378,7 +1378,7 @@ WriteResult writeTags(
     const QString &filePath, const TagChanges &changes, const WriteOptions &options)
 {
     // RM-GUARD: a remote track's file is the server's. Asked before the path is looked at at all.
-    if (remote::isRemote(filePath)) {
+    if (remote::claimsRemote(filePath)) {
         WriteResult guarded;
         guarded.status = WriteResult::Status::NotWritable;
         guarded.problems = QStringList { remote::guardWords() };

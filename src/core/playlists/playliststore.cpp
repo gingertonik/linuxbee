@@ -634,7 +634,7 @@ bool PlaylistStore::setTracks(const QString &id, const QStringList &paths)
     // RM-GUARD: a local playlist file is read by other programs, which cannot play a remote path.
     // One remote path refuses the whole call.
     for (const QString &path : paths) {
-        if (remote::isRemote(path)) {
+        if (remote::claimsRemote(path)) {
             m_editProblem = remote::guardWords();
             return false;
         }
@@ -679,7 +679,7 @@ int PlaylistStore::append(const QString &id, const QStringList &paths, bool allo
     QStringList seen = all;
     int added = 0;
     for (const QString &path : paths) {
-        if (remote::isRemote(path))
+        if (remote::claimsRemote(path))
             continue; // RM-GUARD: a remote path is left out
         if (!allowDuplicates && seen.contains(path))
             continue; // the playlist has it already, or it appears twice here

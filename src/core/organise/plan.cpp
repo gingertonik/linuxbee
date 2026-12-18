@@ -44,8 +44,9 @@ PlannedMove planFile(const QString &file, const OrganiseOptions &options)
 {
     PlannedMove move;
     // RM-GUARD: a remote track's path is kept as given, never made clean (that would make it a
-    // relative path), and nothing is read or planned for it.
-    if (remote::isRemote(file)) {
+    // relative path), and nothing is read or planned for it. Round 2: the scheme in any form
+    // is remote, and so is a target folder that claims it: every entry is planned as remote.
+    if (remote::claimsRemote(file) || remote::claimsRemote(options.targetRoot)) {
         move.source = file;
         move.remote = true;
         move.status = PlannedMove::Status::NotFound;
@@ -163,7 +164,7 @@ QList<PlannedMove> planOrganise(const QStringList &files, const OrganiseOptions 
     QStringList inputs;
     for (const QString &file : files) {
         // RM-GUARD: a remote path is told apart by its text as given, not by a made-clean form.
-        const QString path = remote::isRemote(file) ? file : absoluteClean(file);
+        const QString path = remote::claimsRemote(file) ? file : absoluteClean(file);
         if (named.contains(path))
             continue;
         named.insert(path);
