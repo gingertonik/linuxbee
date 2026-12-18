@@ -35,6 +35,22 @@ int numberOf(const QString &serverKey)
     return ok && number > 0 ? number : 0;
 }
 
+// RM-SAVE round 2: one entry per address. Scheme and host without case, the port with its default
+// filled in, the path with every trailing "/" removed (QUrl::StripTrailingSlash keeps a lone "/",
+// so it is done by hand).
+QString addressIdentity(const QUrl &address)
+{
+    const QString scheme = address.scheme().toLower();
+    const int fallbackPort = scheme == QLatin1String("https") ? 443 : 80;
+    QString path = address.path(QUrl::FullyEncoded);
+    while (path.endsWith(QLatin1Char('/')))
+        path.chop(1);
+    return QStringLiteral("%1://%2:%3%4")
+        .arg(scheme, address.host(QUrl::FullyEncoded).toLower())
+        .arg(address.port(fallbackPort))
+        .arg(path);
+}
+
 }
 
 ServerList::ServerList(QSettings *settings, KeyStore *keys)
@@ -78,6 +94,20 @@ QString ServerList::add(const QUrl &address, const QString &apiKey, ServerEntry 
     const QString problem = detail::httpProblem(address);
     if (!problem.isEmpty())
         return problem;
+    // (round 2) no user name, password, query or fragment: each would be kept in the settings and
+    // shown in the list as typed. The words never repeat what was typed.
+    if (!address.userInfo().isEmpty() || address.authority().contains(QLatin1Char('@'))
+        || address.hasQuery() || address.hasFragment())
+        return QStringLiteral(
+            "The address of Navidrome must not hold a user name, a password, a query or a "
+            "fragment.");
+    // (round 2) one entry per address.
+    const QString identity = addressIdentity(address);
+    const QList<ServerEntry> listed = servers();
+    for (const ServerEntry &entry : listed) {
+        if (addressIdentity(entry.address) == identity)
+            return QStringLiteral("That address of Navidrome is already in the list.");
+    }
     // 2. an API key was given.
     if (apiKey.isEmpty())
         return QStringLiteral("An API key is needed.");
@@ -165,15 +195,17 @@ struct Check::Private {
     int timeoutMs = 10000;
     bool running = false;
     bool timedOut = false;
+    bool unreachable = false; // RM-CHECK round 2: no connection, or no answer in time
     QNetworkAccessManager network;
     QPointer<QNetworkReply> reply;
 
     static QString refusedWords() { return QStringLiteral("Navidrome refused the key."); }
     static QString silentWords() { return QStringLiteral("Navidrome did not answer."); }
 
-    void end(bool ok, bool keyRefused, const QString &words)
+    void end(bool ok, bool keyRefused, const QString &words, bool noAnswer = false)
     {
         running = false;
+        unreachable = noAnswer;
         emit owner->finished(ok, keyRefused, words);
     }
     void endQueued(bool ok, bool keyRefused, const QString &words)
@@ -195,6 +227,7 @@ void Check::Private::ask()
     const QNetworkRequest request
         = detail::buildRequest(server.address, QStringLiteral("ping"), timeoutMs);
     timedOut = false;
+    unreachable = false;
     QNetworkReply *r = network.post(request, detail::formBody(server.apiKey, { }));
     reply = r;
     // RM-TIMEOUT: one shot for the whole answer, however the bytes come.
@@ -219,7 +252,12 @@ void Check::Private::ask()
         if (!running)
             return;
         if (timedOut)
-            return end(false, false, silentWords());
+            return end(false, false, silentWords(), true);
+        const QVariant statusAttribute = r->attribute(QNetworkRequest::HttpStatusCodeAttribute);
+        // No HTTP status at all: no connection was made, or it ended before any answer.
+        if (!statusAttribute.isValid())
+            return end(false, false, silentWords(), true);
+        const int httpStatus = statusAttribute.toInt();
         const QByteArray body = r->read(1024 * 1024);
         QJsonParseError parsed;
         const QJsonDocument document = QJsonDocument::fromJson(body, &parsed);
@@ -243,8 +281,12 @@ void Check::Private::ask()
                     return end(false, true, refusedWords());
             }
         }
-        // Anything else is no answer worth the name; the server's own words are not repeated.
-        end(false, false, silentWords());
+        // RM-CHECK round 2: an answer that is not Subsonic's, or that cannot be read, is said as
+        // what it is; the server's own words are not repeated.
+        if (httpStatus < 200 || httpStatus > 299)
+            return end(
+                false, false, QStringLiteral("Navidrome answered with HTTP %1.").arg(httpStatus));
+        end(false, false, QStringLiteral("Navidrome gave an answer linuxBee could not read."));
     });
 }
 
@@ -265,6 +307,11 @@ Check::~Check()
         d->reply->disconnect();
         d->reply->abort();
     }
+}
+
+bool Check::unreachable() const
+{
+    return d->unreachable;
 }
 
 void Check::setTimeoutMs(int ms)

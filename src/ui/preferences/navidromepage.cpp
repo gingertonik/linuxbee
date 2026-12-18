@@ -12,8 +12,8 @@
 #include "remote/remote.h"
 
 // RM-PAGE: docs/spec/remote.md. Adding and removing take effect at once, so the page keeps
-// nothing for apply(). The API key is read from its field, handed to the check and to the server
-// list, and never put anywhere else: not into the status line, not into a log (RM-SECRET).
+// nothing for apply(). The API key is read from its field, handed to the server list and to the
+// check, and never put anywhere else: not into the status line, not into a log (RM-SECRET).
 namespace linuxbee::ui {
 
 struct NavidromePage::Private {
@@ -41,9 +41,7 @@ struct NavidromePage::Private {
     void refresh(); // the buttons' enabled state
     void setBusy(bool on);
     void addClicked();
-    void checked(
-        const QUrl &url, const QString &key, bool keyRefused, bool ok, const QString &words);
-    void keep(const QUrl &url, const QString &key, const QString &answered);
+    void checked(const remote::ServerEntry &entry, bool ok, bool unreachable, const QString &words);
     void removeClicked();
 };
 
@@ -78,57 +76,53 @@ void NavidromePage::Private::addClicked()
         return;
     const QUrl url(address->text().trimmed());
     const QString key = apiKey->text().trimmed();
-    // An address that cannot be kept, no key, or a key store that cannot be used is the save's to
-    // refuse, with its words: asking the server first would send a key that cannot be kept (and a
-    // bad login is bound to fail; five failures lock it).
-    if (!remote::httpAllowed(url) || key.isEmpty() || !keys->unavailableReason().isEmpty()) {
-        const QString words = servers.add(url, key);
-        status->setText(tr("%1 Nothing was kept.").arg(words));
+    // RM-PAGE round 2: the server is kept first (RM-SAVE), and only then checked. Every refusal,
+    // the key store's own write included, comes before the server hears the key. The key store may
+    // take a while (a locked wallet asks): Add stays off meanwhile.
+    setBusy(true);
+    remote::ServerEntry entry;
+    const QString refused = servers.add(url, key, &entry);
+    if (!refused.isEmpty()) {
+        // Nothing was kept, no request was made, and the key stays in its field.
+        setBusy(false);
+        status->setText(tr("%1 Nothing was kept.").arg(refused));
         return;
     }
-    setBusy(true);
     status->setText(tr("Asking Navidrome..."));
-    // RM-PAGE: Add first checks the server.
-    auto *run = new remote::Check(remote::Server { QStringLiteral("n0"), url, key }, page);
+    auto *run = new remote::Check(remote::Server { entry.key, url, key }, page);
     if (checkTimeoutMs > 0)
         run->setTimeoutMs(checkTimeoutMs);
     check = run;
     QObject::connect(run, &remote::Check::finished, page,
-        [this, run, url, key](bool ok, bool keyRefused, const QString &words) {
+        [this, run, entry](bool ok, bool, const QString &words) {
+            const bool unreachable = run->unreachable();
             run->deleteLater();
-            checked(url, key, keyRefused, ok, words);
+            checked(entry, ok, unreachable, words);
         });
     run->start();
 }
 
 void NavidromePage::Private::checked(
-    const QUrl &url, const QString &key, bool keyRefused, bool ok, const QString &words)
+    const remote::ServerEntry &entry, bool ok, bool unreachable, const QString &words)
 {
-    if (keyRefused) {
-        // Nothing is kept, and the key stays in its field to be corrected.
+    if (ok || unreachable) {
+        // The server stays kept (it may be added away from home), and the key leaves its field.
         setBusy(false);
-        status->setText(tr("Navidrome refused the key. Nothing was kept."));
+        fill();
+        apiKey->clear();
+        status->setText(
+            ok ? words : tr("Kept. Navidrome did not answer; linuxBee will try again."));
         return;
     }
-    keep(url, key, ok ? words : QString());
-}
-
-void NavidromePage::Private::keep(const QUrl &url, const QString &key, const QString &answered)
-{
-    // RM-SAVE. The key store may take a while (a locked wallet asks): Add stays off meanwhile.
-    const QString refused = servers.add(url, key);
+    // Anything else (a refused key, an HTTP answer, an answer it cannot read, an RM-ONLY refusal):
+    // the server is taken back out, key and entry, and the key stays in its field.
+    const QString notRemoved = servers.remove(entry.key);
     setBusy(false);
-    if (!refused.isEmpty()) {
-        // Nothing was kept, and the key stays in its field, so that nothing typed is lost.
-        status->setText(tr("%1 Nothing was kept.").arg(refused));
-        return;
-    }
     fill();
-    apiKey->clear();
-    if (answered.isEmpty())
-        status->setText(tr("Kept. Navidrome did not answer; linuxBee will try again."));
+    if (notRemoved.isEmpty())
+        status->setText(tr("%1 Nothing was kept.").arg(words));
     else
-        status->setText(answered);
+        status->setText(tr("%1 The server could not be taken back out: %2").arg(words, notRemoved));
 }
 
 void NavidromePage::Private::removeClicked()
