@@ -40,6 +40,9 @@ int main(int argc, char *argv[])
         out << commandList() << '\n';
         return 0;
     }
+    // RM-GUARD: before the command is looked for, and before it makes or opens anything.
+    if (const int refused = linuxbee::cli::refuseRemotePaths(arguments); refused != 0)
+        return refused;
     const std::vector<linuxbee::cli::Command> all = linuxbee::cli::commands();
     for (const linuxbee::cli::Command &command : all) {
         if (first == QLatin1String(command.name))

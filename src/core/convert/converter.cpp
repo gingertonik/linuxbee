@@ -2,6 +2,8 @@
 
 #include "files/names.h"
 #include "paths/pathbuilder.h"
+#include "remote/guard.h"
+#include "remote/remote.h"
 #include "tagcopy.h"
 
 #include <algorithm>
@@ -393,6 +395,10 @@ Placed moveIntoPlace(
 
 ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress)
 {
+    // RM-GUARD: a remote track is refused before anything is looked at; ffmpeg is never started.
+    if (remote::isRemote(job.source))
+        return withStatus(ConvertResult::Status::InvalidJob, remote::guardWords());
+
     // Steps 1 and 2: the settings, the destination, then the source.
     QStringList problems = validateSettings(job.settings);
     if (job.destination.isEmpty())

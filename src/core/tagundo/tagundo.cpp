@@ -16,6 +16,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "remote/guard.h"
+#include "remote/remote.h"
 #include "tags/catalogue.h"
 #include "tags/storageentries.h"
 #include "tags/tagwriter_p.h"
@@ -415,6 +417,14 @@ void TagUndo::setWriteId3v1(bool on)
 
 WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const Writer &writer)
 {
+    // RM-GUARD: a remote track is refused before anything else: the writer is never asked and no
+    // file is recorded.
+    if (remote::isRemote(path)) {
+        WriteResult guarded;
+        guarded.status = WriteResult::Status::NotWritable;
+        guarded.problems = QStringList { remote::guardWords() };
+        return guarded;
+    }
     // W-ID3V1-PREF: the write with no step open, and the step's own, use the setter's value. A
     // caller's own writer is left as it is.
     WriteOptions ownOptions;

@@ -24,6 +24,8 @@
 
 #include "files/names.h"
 #include "formatdetail.h"
+#include "remote/guard.h"
+#include "remote/remote.h"
 
 // Y-STORE: nothing is kept in memory. Every call reads the folder, so a file
 // put there by another program shows up on the next call.
@@ -629,6 +631,14 @@ QString PlaylistStore::editProblem(const QString &id) const
 bool PlaylistStore::setTracks(const QString &id, const QStringList &paths)
 {
     m_editProblem.clear();
+    // RM-GUARD: a local playlist file is read by other programs, which cannot play a remote path.
+    // One remote path refuses the whole call.
+    for (const QString &path : paths) {
+        if (remote::isRemote(path)) {
+            m_editProblem = remote::guardWords();
+            return false;
+        }
+    }
     if (!exists(id)) {
         m_editProblem = QStringLiteral("there is no such playlist");
         return false;
@@ -669,6 +679,8 @@ int PlaylistStore::append(const QString &id, const QStringList &paths, bool allo
     QStringList seen = all;
     int added = 0;
     for (const QString &path : paths) {
+        if (remote::isRemote(path))
+            continue; // RM-GUARD: a remote path is left out
         if (!allowDuplicates && seen.contains(path))
             continue; // the playlist has it already, or it appears twice here
         seen.append(path);

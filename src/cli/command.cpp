@@ -2,6 +2,8 @@
 
 #include <QTextStream>
 
+#include "remote/remote.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -35,6 +37,22 @@ int usageError(const QString &message)
     out << message << '\n';
     out.flush();
     return 2;
+}
+
+int refuseRemotePaths(const QStringList &arguments)
+{
+    for (const QString &argument : arguments) {
+        if (!remote::isRemote(argument))
+            continue;
+        QTextStream err(stderr);
+        err << QStringLiteral("%1 is a track on Navidrome; linuxbeectl works on files on this "
+                              "computer.")
+                   .arg(argument)
+            << '\n';
+        err.flush();
+        return 3;
+    }
+    return 0;
 }
 
 }

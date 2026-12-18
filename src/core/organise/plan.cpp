@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QSet>
 
+#include "remote/remote.h"
 #include "tags/tagreader.h"
 
 namespace linuxbee {
@@ -42,6 +43,14 @@ QString lastComponent(const QString &relativePath)
 PlannedMove planFile(const QString &file, const OrganiseOptions &options)
 {
     PlannedMove move;
+    // RM-GUARD: a remote track's path is kept as given, never made clean (that would make it a
+    // relative path), and nothing is read or planned for it.
+    if (remote::isRemote(file)) {
+        move.source = file;
+        move.remote = true;
+        move.status = PlannedMove::Status::NotFound;
+        return move;
+    }
     move.source = absoluteClean(file);
 
     // Step 1.
@@ -153,7 +162,8 @@ QList<PlannedMove> planOrganise(const QStringList &files, const OrganiseOptions 
     QSet<QString> named;
     QStringList inputs;
     for (const QString &file : files) {
-        const QString path = absoluteClean(file);
+        // RM-GUARD: a remote path is told apart by its text as given, not by a made-clean form.
+        const QString path = remote::isRemote(file) ? file : absoluteClean(file);
         if (named.contains(path))
             continue;
         named.insert(path);
