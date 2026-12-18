@@ -2,6 +2,8 @@
 
 #include <QTextStream>
 
+#include "remote/remote.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -35,6 +37,41 @@ int usageError(const QString &message)
     out << message << '\n';
     out.flush();
     return 2;
+}
+
+int refuseRemotePaths(const QStringList &arguments)
+{
+    for (const QString &argument : arguments) {
+        // RM-GUARD (round 2): an option's value given in the same argument (--to=VALUE) is a path
+        // too, so the text after the first '=' is asked as well as the argument.
+        QStringList texts { argument };
+        if (argument.startsWith(QLatin1Char('-'))) {
+            const qsizetype equals = argument.indexOf(QLatin1Char('='));
+            if (equals >= 0)
+                texts.append(argument.mid(equals + 1));
+        }
+        for (const QString &text : std::as_const(texts)) {
+            if (!remote::claimsRemote(text))
+                continue;
+            QTextStream err(stderr);
+            if (remote::isRemote(text)) {
+                err << QStringLiteral(
+                    "%1 is a track on Navidrome; linuxbeectl works on files on this "
+                    "computer.")
+                           .arg(text)
+                    << '\n';
+            } else {
+                err << QStringLiteral(
+                    "%1 names Navidrome, not a file; linuxbeectl works on files on "
+                    "this computer.")
+                           .arg(text)
+                    << '\n';
+            }
+            err.flush();
+            return 3;
+        }
+    }
+    return 0;
 }
 
 }

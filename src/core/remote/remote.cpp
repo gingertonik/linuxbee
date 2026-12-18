@@ -75,6 +75,21 @@ bool isRemote(const QString &path)
     return parseSongUri(path).has_value();
 }
 
+// RM-GUARD (N-3 round 2): the scheme, in any case, however percent-encoded. The text is decoded
+// until it no longer changes (each pass that changes it makes it shorter, so this ends), then
+// asked whether it starts with `navidrome:`.
+bool claimsRemote(const QString &text)
+{
+    QString decoded = text;
+    for (;;) {
+        const QString next = QUrl::fromPercentEncoding(decoded.toUtf8());
+        if (next == decoded)
+            break;
+        decoded = next;
+    }
+    return decoded.startsWith(QLatin1String("navidrome:"), Qt::CaseInsensitive);
+}
+
 std::optional<std::pair<QString, QString>> parseSongUri(const QString &uri)
 {
     if (!uri.startsWith(uriScheme))

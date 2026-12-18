@@ -32,6 +32,11 @@ std::vector<Command> commands();
 // Prints the message on standard error and returns 2.
 int usageError(const QString &message);
 
+// RM-GUARD: linuxbeectl works on files on this computer. When any of the arguments is a remote
+// track's path, says so on standard error and returns 3; otherwise returns 0 and prints nothing.
+// Called before any command runs, so no profile is made and no file is opened.
+int refuseRemotePaths(const QStringList &arguments);
+
 struct Registrar {
     explicit Registrar(const Command &command) { registerCommand(command); }
 };
