@@ -9,6 +9,7 @@
 #include "mainwindow/mainwindow.h"
 #include "navigator/navigatorpanel.h"
 #include "playerbar/playerbar.h"
+#include "remote/remote.h"
 #include "shell/libraryshell.h"
 #include "shell/pendingplays.h"
 #include "sound/replaygain.h"
@@ -146,7 +147,28 @@ PlaybackShell::PlaybackShell(MainWindow *window, ActionRegistry *actions, Librar
 
     // PS-PLAY: the library shell asks for a list played from a row.
     connect(libraryShell, &LibraryShell::playRequested, this,
-        [this](const QStringList &paths, int index) { d->queue->playNow(paths, index); });
+        [this](const QStringList &paths, int index) {
+            // PS-REMOTE (until N-5): nothing is played from a remote row. From a local row the
+            // queue takes the list's local rows only; the chosen row's place is counted among them.
+            QStringList local;
+            int chosen = -1;
+            for (int i = 0; i < paths.size(); ++i) {
+                if (remote::claimsRemote(paths.at(i))) {
+                    if (i == index) {
+                        const QString message
+                            = QStringLiteral("Navidrome songs cannot be played yet.");
+                        d->lastMessage = message;
+                        d->window->statusBar()->showMessage(message);
+                        return;
+                    }
+                    continue;
+                }
+                if (i == index)
+                    chosen = int(local.size());
+                local.append(paths.at(i));
+            }
+            d->queue->playNow(local, chosen < 0 ? index : chosen);
+        });
 
     // PS-TRASHED: files that went to the trash leave the queue, but the one playing. The
     // player is told nothing.

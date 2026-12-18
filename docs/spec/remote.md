@@ -416,6 +416,81 @@ completed), or **refused** (its key refused, by a check or a sync).
 - **A refused server is asked nothing,** neither a check nor a sync, until it is removed and added
   again in Preferences. So no click of linuxBee's adds to Navidrome's lockout after refused keys.
 
+## RM-WINDOW, the off-list (N4-LOCKS)
+
+The off-list is **open**: with a remote track in the selection, every command of the window is off but
+the read-only ones below, which are left as their own shells leave them. A command added to the
+catalogue later, or implemented later, is off until it is ruled onto this list.
+
+**On:**
+- the player's controls (`controls.*`), which act on the queue, not on the selection;
+- `edit.find`, `edit.preferences` and `edit.selectAll`;
+- `file.addFiles`, `file.scanFolders`, `file.scanStop`, `file.library.import`, `file.library.relink`,
+  `file.library.statistics`, `file.playlists.import`, `file.playlists.new`, `file.playlists.newAuto` and
+  `file.quit`, which act on no selected track;
+- `help.*`, `tools.rescanAll` and `view.*`.
+
+**Off, with the reason where it is not plain:**
+- `edit.copyTags`, which would read the selection's files;
+- `edit.undo`, which writes, though not to the selection; off while a remote track is selected, as the
+  cheaper rule;
+- `playing.rate.*`, which acts on the playing track. N-5 rules it with the remote track that plays;
+- `file.locate` and `file.playlists.export`;
+- everything else that acts on the selection.
+
+`file.remove` keeps its own rule: off in a remote node, and Remove from Queue in Playing Tracks.
+
+## RM-READ
+
+(N4-LOCKS; for good.) **A remote path is never read as a local file.** A file API folds the URI's
+`//` to `/` and reads `./navidrome:/<key>/song/<id>` in the working folder. So every entry point that
+reads a file by its path asks `remote::claimsRemote(path)` first, and reads nothing for it:
+- **`readTags`** answers `NotFound`.
+- **`findCover`** answers no cover.
+- **The player** gives its backend no remote path, neither to load nor as the next file:
+  - a remote entry fails as X-ERROR does, reported from the event loop (X-BACKEND), with the words
+    `Navidrome songs cannot be played yet.`;
+  - a local track followed by a remote one names no next file.
+
+**N-5 changes the player's part only:** it plays a remote entry from the server's stream, and never
+falls back to a local path.
+
+## PS-REMOTE
+
+(N4-LOCKS; until N-5.) **Nothing is played from a remote row.** Every gesture that plays from a list
+reaches the playback shell as a play request: the track list's Return and double-click, and the album
+view's.
+- **A request whose chosen row is remote** changes neither the queue nor the player, and the status bar
+  says `Navidrome songs cannot be played yet.`
+- **From a local row,** the queue takes the list's local rows only, in their order, and plays the
+  chosen one.
+
+The play commands stay off (RM-WINDOW), and RM-READ holds beneath.
+
+## D40, the playlist node (N4-LOCKS)
+
+A remote playlist node looks up each of its songs in the catalogue once (`Catalogue::track`, one
+indexed read per row), and never reads the whole catalogue for a playlist. `catalogueReads()` counts
+whole-catalogue reads only, so a playlist node adds none.
+
+The N-4 review measured this as right: a 5,000-song playlist takes 133 ms in Debug. A whole read per
+playlist would be about 200 times slower for a 100-song one.
+
+## Known (N-4 review)
+
+For the UX package:
+- a server added or removed in Preferences changes no node until restart;
+- a View > Refresh on a removed server ends with no words;
+- a window closed on a remote node reopens on Music;
+- `1 songs.`;
+- "Showing what was synced before." for a server never synced;
+- two servers on one host get the same title.
+
+Not for this package:
+- KWallet itself is untested (gnome-keyring on a private bus was);
+- in a test rig that rebuilds the library shell over the same window, Select All crashes on the old page.
+  The app never does this.
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.

@@ -2,6 +2,7 @@
 
 #include "catalogue.h"
 #include "mp4raw.h"
+#include "remote/remote.h"
 #include "wholetags.h"
 
 #include <QFile>
@@ -301,6 +302,10 @@ int oggLengthMilliseconds(TagLib::File *file, const QString &filePath, int sampl
 
 ReadResult readTags(const QString &filePath, const ReadOptions &options)
 {
+    // RM-READ: a remote path is never read as a file.
+    if (remote::claimsRemote(filePath))
+        return ReadResult { };
+
     silenceTagLib();
 
     // R-STATUS: a path that is not a readable regular file is NotFound.

@@ -4,6 +4,8 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include "remote/remote.h"
+
 namespace linuxbee {
 
 namespace {
@@ -202,6 +204,9 @@ Cover fileCover(const QString &musicFile, bool wantData, FileStep step)
 // CV-FIND: the sources in the order given; the first that has a cover answers.
 Cover findCover(const QString &musicFile, const CoverOptions &options)
 {
+    // RM-READ: a remote path is never read as a file.
+    if (remote::claimsRemote(musicFile))
+        return { };
     // The File step: with fallbackLast, MusicBee's names only; linuxBee's own come after the last
     // source. Otherwise both at once.
     const FileStep fileStep = options.fallbackLast ? FileStep::MusicBees : FileStep::Both;
