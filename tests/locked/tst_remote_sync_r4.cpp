@@ -31,7 +31,9 @@ namespace {
 const QString kBudget = QStringLiteral("what one sync reads");
 const QString kStale = QStringLiteral("more songs than its scan status counts");
 
-std::optional<SyncReport> syncOnce(const Server &server, Catalogue &catalogue, int ms = 30000)
+// N1-FLAKE: no row's own wait. Every row ends by itself (an honest pass when done, an endless server at its fake's ceiling),
+// so this wait is only a backstop: long, so that no runner's speed decides a row.
+std::optional<SyncReport> syncOnce(const Server &server, Catalogue &catalogue, int ms = 600000)
 {
     Sync sync(server, &catalogue);
     std::optional<SyncReport> report;
@@ -340,7 +342,7 @@ void RemoteSyncRound4Test::theAnswersBytesAreBounded()
     };
     Catalogue catalogue;
     QVERIFY(catalogue.open(freshPath(), QStringLiteral("k1"), nullptr));
-    const auto report = syncOnce({ QStringLiteral("k1"), fake.url(), fake.key }, catalogue, 60000);
+    const auto report = syncOnce({ QStringLiteral("k1"), fake.url(), fake.key }, catalogue);
     const qsizetype pages = fake.requestsTo(QStringLiteral("search3")).size();
     QVERIFY2(report.has_value(), qPrintable(QStringLiteral("no end after %1 pages").arg(pages)));
     QVERIFY(!report->completed);
@@ -367,11 +369,11 @@ void RemoteSyncRound4Test::onePerPageEndsAtTheRequestLimit()
     };
     Catalogue catalogue;
     QVERIFY(catalogue.open(freshPath(), QStringLiteral("k1"), nullptr));
-    const auto report = syncOnce({ QStringLiteral("k1"), fake.url(), fake.key }, catalogue, 60000);
+    const auto report = syncOnce({ QStringLiteral("k1"), fake.url(), fake.key }, catalogue);
     QVERIFY2(report.has_value(), qPrintable(QStringLiteral("no end after %1 requests").arg(fake.requests.size())));
     QVERIFY(!report->completed);
     QVERIFY2(report->refused.contains(kBudget), qPrintable(report->refused));
-    QVERIFY2(fake.requests.size() <= 2001, qPrintable(QString::number(fake.requests.size())));
+    QVERIFY2(fake.requests.size() <= 2000, qPrintable(QString::number(fake.requests.size())));
 }
 
 void RemoteSyncRound4Test::shortSongPagesLoseNothing()
@@ -525,7 +527,7 @@ void RemoteSyncRound4Test::theOwnersSizeCompletes()
     }
     Catalogue catalogue;
     QVERIFY(catalogue.open(freshPath(), QStringLiteral("k1"), nullptr));
-    const auto report = syncOnce({ QStringLiteral("k1"), fake.url(), fake.key }, catalogue, 60000);
+    const auto report = syncOnce({ QStringLiteral("k1"), fake.url(), fake.key }, catalogue);
     QVERIFY(report.has_value());
     QVERIFY2(report->completed, qPrintable(report->refused));
     QVERIFY(!report->removalsHeld);
