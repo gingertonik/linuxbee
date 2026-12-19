@@ -25,6 +25,12 @@ bool isRemote(const QString &path);
 // (RM-URI).
 bool claimsRemote(const QString &text);
 std::optional<std::pair<QString, QString>> parseSongUri(const QString &uri); // server key, song id
+// RM-PLAY (N-5b): one song of the catalogue at `databasePath` (RM-STORE), as RM-TRACK makes it,
+// read on a connection of this call's own, opened read-only, so from any thread. It waits out a
+// writer (a sync storing) for up to 2 s. nullopt when the file or the song is not there; the file
+// is never made.
+std::optional<LibraryTrack> readCatalogueTrack(
+    const QString &databasePath, const QString &serverKey, const QString &songId);
 
 // RM-HTTP: plain HTTP only to loopback and the tailnet; https anywhere.
 bool httpAllowed(const QUrl &address);

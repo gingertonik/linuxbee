@@ -6,6 +6,7 @@
 #include <functional>
 
 #include "playback/player.h"
+#include "playback/remotesource.h"
 #include "tags/tagreader.h"
 
 // Plays a file: ffmpeg decodes it to plain samples in a child process, and
@@ -56,6 +57,10 @@ public:
     // thread.
     using TagReader = std::function<ReadResult(const QString &path)>;
     void setTagReader(TagReader reader);
+    // RM-PLAY (N-5b): where a remote path's bytes and tags come from. Not owned; it must outlive
+    // the backend. With none, a remote path fails (RM-READ).
+    void setRemoteSource(RemoteSource *source);
+    bool playsRemote() const override; // true once a source is set
 
     // The sink is not owned and must outlive the backend.
     explicit FfmpegAudioBackend(PcmSink *sink, QObject *parent = nullptr,
