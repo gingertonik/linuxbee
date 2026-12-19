@@ -557,8 +557,11 @@ The key would otherwise be in ffmpeg's arguments, which any process can read in 
 - **Anything else is answered 404** with no body, and the server is asked nothing: another path, a
   token changed by one digit or in case, a released one.
 - **What it asks the server:** `stream` by POST, with `id`, `format=raw` and the key in the form body,
-  as RM-AUTH. **The key is in no address,** the relay's or the server's request line. A `Range` asked of
-  the relay is asked of the server, and its status, `Content-Range` and `Content-Length` are passed
+  as RM-AUTH. **The key is in no address,** the relay's or the server's request line. (N-5a round 2)
+  **The only `Range` the relay reads** is one `bytes=A-` or `bytes=A-B`, with A no more than B; any other
+  (a suffix, several ranges, another unit, a mistake) is read as no `Range` (the whole song, 200), and
+  the server is only ever sent a `Range` the relay wrote. A `Range` asked of the relay is asked of the
+  server, and its status, `Content-Range` and `Content-Length` are passed
   back.
 - **A range past the song's end:** the server's 416 is passed back with its `Content-Range`, and that
   read ends; the address stays open.
@@ -578,6 +581,16 @@ reset) is not passed on at once.
 - **The relay asks again,** with `Range: bytes=<the next byte>-` (or to the range's end), and goes on
   asking for up to 15 s from the break, measured with a precise timer: never less. What comes is passed on after the bytes already sent, so the
   client sees one whole answer, exactly.
+- (N-5a round 2) **The same song only:** the relay keeps the first answer's total size and its
+  validator (a strong `ETag`, else `Last-Modified`), or the held head's, and asks again with
+  `If-Range: <validator>`. A resumed answer is passed on only when it is a 206 from the next byte, of
+  the same total, with the same validator. Anything else (the song was replaced during the break) is
+  never spliced on: the client's answer ends before its length and the address fails, as past 15 s.
+- (N-5a round 2) **A break before the first byte** of the body is a break like any other: the relay
+  asks again with `Range: bytes=0-`.
+- (N-5a round 2) **The resume time runs from the first break** until bytes flow again; headers alone
+  do not stop it. The relay asks again from the next byte it has passed on to the client, never from
+  what it had read and not yet passed on.
 - **Past 15 s,** the relay ends the client's answer before its `Content-Length` and the address
   fails, with `The server could not be reached.` The engine (N-5b) then reports a failure, never an
   end.
@@ -592,6 +605,19 @@ and holds it.
   it. A range that starts past the head is asked of the server as usual.
 - **At most two songs are held;** a third pushes out the oldest. A prefetch that fails holds nothing
   and fails no address.
+
+## Known (N-5a round 2)
+
+- **Qt's six connections to one host:** with six clients stopped mid-answer, a seventh waits for a
+  connection, and is failed as a silent server after 45 s; that address is dead for good. N-5b opens a
+  fresh address after a failure. Playback uses one address at a time (two at a join).
+- **Idle connections:** the relay keeps 256 client slots, and resets the rest; any local process can
+  hold a request off for up to 10 s. A single-user desktop's local processes are the user's own.
+- **A file replaced by one of the same size, with no `ETag` and no `Last-Modified`,** cannot be told
+  apart by any relay. Whether Navidrome 0.65 sends either on `stream` is not checked yet (to be read in
+  its source, for N-5b's review).
+- **A server that ignores `Range`:** for `bytes=0-999` the relay answers 206 with the asked bytes, not
+  the server's 200.
 
 ## Not in this version
 
