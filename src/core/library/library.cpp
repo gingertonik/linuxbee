@@ -193,6 +193,13 @@ std::unique_ptr<Library> Library::open(const QString &databasePath, QString *err
 // L-READ: see library.h.
 std::unique_ptr<Library> Library::openToRead(const QString &databasePath, QString *error)
 {
+    // RM-GUARD (N-3L): a path that claims remote is refused first, before SQLite is asked, so no
+    // file is touched at the folded place.
+    if (remote::claimsRemote(databasePath)) {
+        if (error)
+            *error = remote::guardWords();
+        return nullptr;
+    }
     std::unique_ptr<Library> library(new Library());
     QString reason;
     if (!library->d->store.openToRead(databasePath, &reason)) {
