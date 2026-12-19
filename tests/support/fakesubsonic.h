@@ -15,6 +15,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -44,6 +45,7 @@ public:
         int userRating = 0; // 0: none
         bool starred = false;
         int playCount = 0;
+        QByteArray audio; // (N-5a) what `stream` sends for this song
     };
     struct Album {
         QString id, name, artist;
@@ -60,6 +62,7 @@ public:
         QUrlQuery urlQuery; // the request line's own query only
         QByteArray method; // "GET" or "POST"
         QByteArray userAgent;
+        QByteArray range; // (N-5a) the request's Range header, as sent; empty when none
     };
 
     QList<Song> songs;
@@ -87,6 +90,22 @@ public:
                         // status and an empty body: an answer that is not Subsonic's
     bool searchAnswerWithoutResult = false; // an ok answer to search3 with no searchResult3 in it
     QList<Request> requests; // the client's calls: every request to /rest/
+    // (N-5a) `stream`'s faults. The first stream answer that passes `cutAtPercent` per cent of the song
+    // stops there (the connection ends before its Content-Length), and for `refuseForMs` after it, every
+    // stream request is closed with no answer. `streamDelayMs`: each stream answer waits this long first.
+    int cutAtPercent = -1;
+    int refuseForMs = 0;
+    int streamDelayMs = 0;
+    // (N-5a) the bytes the stream answers still open have not yet handed to the system: a client that
+    // reads no more holds the server back only if the relay between them stops reading too.
+    qint64 streamUnsent() const
+    {
+        qint64 n = 0;
+        for (const QPointer<QTcpSocket> &s : m_streams)
+            if (s)
+                n += s->bytesToWrite();
+        return n;
+    }
     // Anything else that reached the port (another program's stray connection to a port it once
     // used, seen 1 in 200 runs on a busy machine): answered 404, kept apart, never counted above.
     QList<QByteArray> strays;
@@ -147,6 +166,61 @@ public:
 
 private:
     std::unique_ptr<QTcpServer> m_server;
+    bool m_cutDone = false; // N-5a: the one cut was made
+    QList<QPointer<QTcpSocket>> m_streams; // N-5a: the stream answers' sockets
+    QElapsedTimer m_refusing; // N-5a: running from the cut while refusals last
+
+    // N-5a: a song's bytes, from `Range: bytes=A-` or `bytes=A-B`, as Navidrome's `format=raw` stream.
+    void stream(QTcpSocket *socket, const Request &r)
+    {
+        if (m_refusing.isValid() && m_refusing.elapsed() < refuseForMs) {
+            socket->abort();
+            return;
+        }
+        const QString id = r.query.queryItemValue(QStringLiteral("id"));
+        const auto song = std::find_if(songs.cbegin(), songs.cend(), [&id](const Song &s) { return s.id == id; });
+        if (song == songs.cend())
+            return error(socket, 70);
+        const QByteArray &all = song->audio;
+        const qint64 size = all.size();
+        qint64 from = 0, to = size - 1;
+        bool partial = false;
+        if (r.range.startsWith("bytes=")) {
+            const QList<QByteArray> ends = r.range.mid(6).split('-');
+            from = ends.value(0).toLongLong();
+            if (!ends.value(1).isEmpty())
+                to = std::min(to, ends.value(1).toLongLong());
+            partial = true;
+        }
+        if (from >= size || from > to) {
+            socket->write("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + QByteArray::number(size)
+                + "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            socket->disconnectFromHost();
+            return;
+        }
+        QByteArray head = partial ? QByteArray("HTTP/1.1 206 Partial Content\r\nContent-Range: bytes ")
+                + QByteArray::number(from) + '-' + QByteArray::number(to) + '/' + QByteArray::number(size) + "\r\n"
+                                  : QByteArray("HTTP/1.1 200 OK\r\n");
+        head += "Content-Type: audio/" + song->suffix.toLatin1() + "\r\nAccept-Ranges: bytes\r\nConnection: close\r\n";
+        head += "Content-Length: " + QByteArray::number(to - from + 1) + "\r\n\r\n";
+        QByteArray body = all.mid(from, to - from + 1);
+        const qint64 cutAt = cutAtPercent >= 0 ? size * cutAtPercent / 100 : -1;
+        const bool cut = cutAt >= 0 && !m_cutDone && cutAt > from && cutAt <= to;
+        if (cut) {
+            body.truncate(cutAt - from);
+            m_cutDone = true;
+        }
+        QPointer<QTcpSocket> guard(socket);
+        m_streams.append(guard);
+        QTimer::singleShot(streamDelayMs, socket, [this, guard, head, body, cut] {
+            if (!guard)
+                return;
+            guard->write(head + body);
+            if (cut)
+                m_refusing.start();
+            guard->disconnectFromHost();
+        });
+    }
 
     void serve(QTcpSocket *socket)
     {
@@ -185,9 +259,12 @@ private:
             const QUrlQuery form(QString::fromUtf8(body).replace(QLatin1Char('+'), QLatin1Char(' ')));
             for (const auto &item : form.queryItems(QUrl::FullyDecoded))
                 r.query.addQueryItem(item.first, item.second);
-            for (const QByteArray &line : lines)
+            for (const QByteArray &line : lines) {
                 if (line.toLower().startsWith("user-agent:"))
                     r.userAgent = line.mid(11).trimmed();
+                if (line.toLower().startsWith("range:"))
+                    r.range = line.mid(6).trimmed();
+            }
             requests.append(r);
             QPointer<QTcpSocket> guard(socket);
             QTimer::singleShot(delayMs, socket, [this, guard, r] {
@@ -297,6 +374,8 @@ private:
             if (q.queryItemValue(QStringLiteral("apiKey")) != key)
                 return error(socket, 44);
         }
+        if (r.endpoint == QLatin1String("stream"))
+            return stream(socket, r);
         if (r.endpoint == QLatin1String("ping"))
             return reply(socket, {});
         if (r.endpoint == QLatin1String("getScanStatus"))

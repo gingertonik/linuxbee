@@ -540,6 +540,59 @@ Not for this package:
 - in a test rig that rebuilds the library shell over the same window, Select All crashes on the old page.
   The app never does this.
 
+## RM-RELAY
+
+(N-5a.) **What ffmpeg is given for a remote track is an address of the relay, never the server's.**
+The key would otherwise be in ffmpeg's arguments, which any process can read in `/proc`.
+- **Where it listens:** `127.0.0.1` only, on a port the system picks; a connection to any other address
+  (127.0.0.2 included) is refused. It is the program's one listener.
+- **It serves from a thread of its own,** so bytes flow while the window's thread is busy, and a caller
+  may block waiting on it. Its calls (`open`, `release`, `state` ...) may be made from the owner's
+  thread.
+- **Its addresses:** `open(server, songId)` hands out `http://127.0.0.1:<port>/<token>`. The token is 32
+  lowercase hex digits from a cryptographic source, new for every address, and asks the server nothing.
+  - **No address** for an empty song id, or for a server the client may not reach (RM-ONLY, RM-HTTP).
+  - **An address is served until it is released.** It may be asked for many times (a seek is a new
+    request), each request on its own.
+- **Anything else is answered 404** with no body, and the server is asked nothing: another path, a
+  token changed by one digit or in case, a released one.
+- **What it asks the server:** `stream` by POST, with `id`, `format=raw` and the key in the form body,
+  as RM-AUTH. **The key is in no address,** the relay's or the server's request line. A `Range` asked of
+  the relay is asked of the server, and its status, `Content-Range` and `Content-Length` are passed
+  back.
+- **A range past the song's end:** the server's 416 is passed back with its `Content-Range`, and that
+  read ends; the address stays open.
+- **An answer that is not the song's bytes** (Subsonic's JSON, or an HTTP status that is not 200, 206
+  or 416): the client gets an error status (502) and no bytes. The address fails, with
+  `Navidrome refused the key.` for RM-AUTH's codes 40 to 44, and otherwise
+  `The server could not be reached.` RM-AUTH holds: once a server refuses the key, the relay asks it
+  nothing more. `open` gives no address for it, and a prefetch for it asks nothing.
+- **Bytes are passed as the client takes them:** at most 8 MiB of one answer is held for a client that
+  has not taken it, and the relay then stops reading from the server.
+
+## RM-RESUME
+
+(N-5a.) **A break in the server's answer** (it ends before its `Content-Length`, or the connection is
+reset) is not passed on at once.
+- **A failure before any answer** (the connection refused, or cut before the headers) is a break too.
+- **The relay asks again,** with `Range: bytes=<the next byte>-` (or to the range's end), and goes on
+  asking for up to 15 s from the break, measured with a precise timer: never less. What comes is passed on after the bytes already sent, so the
+  client sees one whole answer, exactly.
+- **Past 15 s,** the relay ends the client's answer before its `Content-Length` and the address
+  fails, with `The server could not be reached.` The engine (N-5b) then reports a failure, never an
+  end.
+
+## RM-PREFETCH
+
+(N-5a.) `prefetch(server, songId)` asks for the song's first 1 MiB (`Range: bytes=0-1048575`) at once,
+and holds it.
+- **A later request** of an address for that song, whose range starts within what is held, is answered
+  from it at once. Ending within it, the server is not asked; past it (ffmpeg opens with `bytes=0-`),
+  the rest is asked of the server from the byte after the head, as after a break, and passed on after
+  it. A range that starts past the head is asked of the server as usual.
+- **At most two songs are held;** a third pushes out the oldest. A prefetch that fails holds nothing
+  and fails no address.
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.
