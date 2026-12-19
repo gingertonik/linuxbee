@@ -211,6 +211,12 @@ QByteArray validatorOf(const QNetworkReply *reply)
     return reply->rawHeader("Last-Modified").trimmed();
 }
 
+// RM-RESUME: the ETag as sent, weak or strong, kept to compare at a resume. Never sent in If-Range.
+QByteArray etagOf(const QNetworkReply *reply)
+{
+    return reply->rawHeader("ETag").trimmed();
+}
+
 // An answer that is not audio: Subsonic's JSON (or XML), or a page.
 bool notAudio(const QByteArray &contentType)
 {
@@ -334,6 +340,7 @@ private:
     qint64 last = -1; // the last byte to pass on; -1 when not known
     qint64 songTotal = -1; // the first answer's (or the held head's) total size; -1 when not known
     QByteArray songValidator; // its strong ETag, else Last-Modified; empty when it had neither
+    QByteArray songEtag; // its ETag as sent, weak or strong; empty when it had none
     QByteArray contentType;
 
     bool broken = false;
@@ -350,6 +357,7 @@ struct Head {
     qint64 total = 0;
     QByteArray contentType;
     QByteArray validator;
+    QByteArray etag;
 };
 
 struct Pre {
@@ -479,6 +487,7 @@ public:
         const ContentRange range = parseContentRange(reply->rawHeader("Content-Range"));
         const QVariant length = reply->header(QNetworkRequest::ContentLengthHeader);
         const QByteArray validator = validatorOf(reply);
+        const QByteArray etag = etagOf(reply);
         reply->disconnect(this);
         reply->abort();
         reply->deleteLater();
@@ -503,7 +512,7 @@ public:
                         && sameServer(heads.at(i).server, pre->server))
                         heads.removeAt(i);
                 }
-                heads.append(Head { pre->server, pre->songId, data, total, type, validator });
+                heads.append(Head { pre->server, pre->songId, data, total, type, validator, etag });
                 while (heads.size() > kHeldSongs)
                     heads.removeFirst();
             }
@@ -734,6 +743,7 @@ void Conn::serve(const Shared::Entry &entry)
             contentType = held->contentType;
             songTotal = held->total;
             songValidator = held->validator;
+            songEtag = held->etag;
             next = from;
             last = to;
             sendHead(want.given ? 206 : 200, contentType, from, to, total, to - from + 1);
@@ -828,7 +838,7 @@ void Conn::gotHeaders()
         // the next byte, of the same total, with the same validator. Anything else is never spliced
         // on.
         if (status != 206 || !range.ok || range.from != next || range.total != songTotal
-            || validatorOf(reply) != songValidator) {
+            || validatorOf(reply) != songValidator || etagOf(reply) != songEtag) {
             fail(unreachedWords());
             return;
         }
@@ -859,6 +869,7 @@ void Conn::gotHeaders()
         contentType = type;
         songTotal = total;
         songValidator = validatorOf(reply);
+        songEtag = etagOf(reply);
         if (want.given && to >= 0)
             sendHead(206, type, from, to, total, to - from + 1);
         else
