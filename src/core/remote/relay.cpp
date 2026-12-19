@@ -8,6 +8,7 @@
 #include <QMetaObject>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QHttp1Configuration>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QNetworkReply>
@@ -43,6 +44,7 @@ constexpr int kMaxClients = 256;
 constexpr int kPauseMs = 300; // RM-RESUME: between two tries
 constexpr qint64 kAnswerCap = 64 * 1024; // the most read of an answer that is not audio
 constexpr int kPrefetchMs = 15000;
+constexpr int kHostConnections = 16; // Qt's own limit is six per host; this only moves the edge
 
 QString refusedWords()
 {
@@ -199,6 +201,16 @@ ContentRange parseContentRange(const QByteArray &value)
     return out;
 }
 
+// RM-RESUME: what tells one song from another across a break: a strong ETag, else Last-Modified;
+// empty when the answer has neither.
+QByteArray validatorOf(const QNetworkReply *reply)
+{
+    const QByteArray tag = reply->rawHeader("ETag").trimmed();
+    if (!tag.isEmpty() && !tag.startsWith("W/"))
+        return tag;
+    return reply->rawHeader("Last-Modified").trimmed();
+}
+
 // An answer that is not audio: Subsonic's JSON (or XML), or a page.
 bool notAudio(const QByteArray &contentType)
 {
@@ -253,6 +265,14 @@ QByteArray reasonOf(int status)
 QByteArray number(qint64 n)
 {
     return QByteArray::number(n);
+}
+
+// Qt keeps six connections per host unless a request says more.
+void widen(QNetworkRequest &request)
+{
+    QHttp1Configuration http1;
+    http1.setNumberOfConnectionsPerHost(kHostConnections);
+    request.setHttp1Configuration(http1);
 }
 
 class Engine;
@@ -312,6 +332,8 @@ private:
     bool headersSent = false;
     qint64 next = 0; // the next byte of the song not yet passed on
     qint64 last = -1; // the last byte to pass on; -1 when not known
+    qint64 songTotal = -1; // the first answer's (or the held head's) total size; -1 when not known
+    QByteArray songValidator; // its strong ETag, else Last-Modified; empty when it had neither
     QByteArray contentType;
 
     bool broken = false;
@@ -327,6 +349,7 @@ struct Head {
     QByteArray data;
     qint64 total = 0;
     QByteArray contentType;
+    QByteArray validator;
 };
 
 struct Pre {
@@ -419,6 +442,7 @@ public:
         QNetworkRequest request
             = detail::buildRequest(server.address, QStringLiteral("stream"), kPrefetchMs);
         request.setRawHeader("Accept-Encoding", "identity");
+        widen(request);
         request.setRawHeader("Range", "bytes=0-" + number(kHeadBytes - 1));
         const QByteArray body = detail::formBody(server.apiKey,
             { { QStringLiteral("id"), songId },
@@ -454,6 +478,7 @@ public:
         const QByteArray type = reply->header(QNetworkRequest::ContentTypeHeader).toByteArray();
         const ContentRange range = parseContentRange(reply->rawHeader("Content-Range"));
         const QVariant length = reply->header(QNetworkRequest::ContentLengthHeader);
+        const QByteArray validator = validatorOf(reply);
         reply->disconnect(this);
         reply->abort();
         reply->deleteLater();
@@ -478,7 +503,7 @@ public:
                         && sameServer(heads.at(i).server, pre->server))
                         heads.removeAt(i);
                 }
-                heads.append(Head { pre->server, pre->songId, data, total, type });
+                heads.append(Head { pre->server, pre->songId, data, total, type, validator });
                 while (heads.size() > kHeldSongs)
                     heads.removeFirst();
             }
@@ -707,6 +732,8 @@ void Conn::serve(const Shared::Entry &entry)
         }
         if (from < held->data.size()) {
             contentType = held->contentType;
+            songTotal = held->total;
+            songValidator = held->validator;
             next = from;
             last = to;
             sendHead(want.given ? 206 : 200, contentType, from, to, total, to - from + 1);
@@ -736,12 +763,18 @@ void Conn::ask()
     dropReply();
     QNetworkRequest request = detail::buildRequest(server.address, QStringLiteral("stream"), 0);
     request.setRawHeader("Accept-Encoding", "identity");
-    if (want.given || next > 0) {
+    widen(request);
+    // RM-RESUME: every ask after the client's answer has begun (a break, even before the first
+    // byte, or the rest after a held head) is a `Range` from the next byte, and `If-Range` when the
+    // first answer had a validator.
+    if (want.given || next > 0 || headersSent) {
         QByteArray range = "bytes=" + number(next) + '-';
         if (want.given && want.to >= 0)
             range += number(want.to);
         request.setRawHeader("Range", range);
     }
+    if (!songValidator.isEmpty())
+        request.setRawHeader("If-Range", songValidator);
     // RM-AUTH: the key is in the body of the POST, in no address.
     const QByteArray body = detail::formBody(server.apiKey,
         { { QStringLiteral("id"), songId }, { QStringLiteral("format"), QStringLiteral("raw") } });
@@ -791,8 +824,11 @@ void Conn::gotHeaders()
         return;
     }
     if (continuation) {
-        // what is passed on after the bytes already sent must start at the next byte
-        if (status != 206 || !range.ok || range.from != next) {
+        // RM-RESUME: what is passed on after the bytes already sent is the same song: a 206 from
+        // the next byte, of the same total, with the same validator. Anything else is never spliced
+        // on.
+        if (status != 206 || !range.ok || range.from != next || range.total != songTotal
+            || validatorOf(reply) != songValidator) {
             fail(unreachedWords());
             return;
         }
@@ -821,6 +857,8 @@ void Conn::gotHeaders()
         next = from;
         last = to;
         contentType = type;
+        songTotal = total;
+        songValidator = validatorOf(reply);
         if (want.given && to >= 0)
             sendHead(206, type, from, to, total, to - from + 1);
         else
