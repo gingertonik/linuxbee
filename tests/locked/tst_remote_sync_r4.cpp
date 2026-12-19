@@ -33,7 +33,9 @@ const QString kStale = QStringLiteral("more songs than its scan status counts");
 
 // N1-FLAKE: no row's own wait. Every row ends by itself (an honest pass when done, an endless server at its fake's ceiling),
 // so this wait is only a backstop: long, so that no runner's speed decides a row.
-std::optional<SyncReport> syncOnce(const Server &server, Catalogue &catalogue, int ms = 600000)
+// N-1L: 240 s, under QtTest's own 300 s limit for one function, so that a row that hangs fails with its own
+// words, not the watchdog's.
+std::optional<SyncReport> syncOnce(const Server &server, Catalogue &catalogue, int ms = 240000)
 {
     Sync sync(server, &catalogue);
     std::optional<SyncReport> report;
@@ -160,6 +162,12 @@ private slots:
     void albumsPastTheSongsOnAShortPage();
     void theReportCountsPlaylistsRemovedAndEmptied();
     void theOwnersSizeCompletes();
+    void aStaleLowCountWithShortPagesRemovesNothing();
+    void theEntryBudgetsEdge_data();
+    void theEntryBudgetsEdge();
+    void anAnswerOver16MiBIsNotRead_data();
+    void anAnswerOver16MiBIsNotRead();
+    void aHeldPassEmptiesNoPlaylist();
 
 private:
     QTemporaryDir m_dir;
@@ -536,6 +544,131 @@ void RemoteSyncRound4Test::theOwnersSizeCompletes()
     QCOMPARE(catalogue.playlistCount(), 5);
     // 16 full pages, then the empty one that ends them (a full last page is asked on, as in round 1).
     QCOMPARE(fake.requestsTo(QStringLiteral("search3")).size(), 17);
+}
+
+void RemoteSyncRound4Test::aStaleLowCountWithShortPagesRemovesNothing()
+{
+    // N-1L, RM-SYNC: once a short song page has not ended the songs, only an empty page ends them. A count
+    // of 2,000 for 2,500 songs, in pages of 500 for 1,000 asked, is read whole and removes nothing (the N-1
+    // review: count 19,000 of 20,000 removed 1,000).
+    FakeSubsonic fake;
+    QVERIFY(fake.listen());
+    library(fake, 2500);
+    Catalogue catalogue;
+    QVERIFY(catalogue.open(freshPath(), QStringLiteral("k1"), nullptr));
+    const Server server { QStringLiteral("k1"), fake.url(), fake.key };
+    QVERIFY(syncOnce(server, catalogue)->completed);
+    const Reshape count = edit(QStringLiteral("getScanStatus"), QStringLiteral("scanStatus"), put(QStringLiteral("count"), 2000));
+    const Reshape pages = edit(QStringLiteral("search3"), QStringLiteral("searchResult3"), [](QJsonObject *o) {
+        QJsonArray list = o->value(QStringLiteral("song")).toArray();
+        while (list.size() > 500)
+            list.removeLast();
+        o->insert(QStringLiteral("song"), list);
+    });
+    fake.reshape = [count, pages](const QString &e, QJsonObject *body) {
+        count(e, body);
+        pages(e, body);
+    };
+    const auto report = syncOnce(server, catalogue);
+    QVERIFY(report && report->completed);
+    QCOMPARE(report->removed, 0);
+    QCOMPARE(catalogue.songCount(), 2500);
+    QVERIFY(catalogue.track(QStringLiteral("s2499")).has_value());
+}
+
+void RemoteSyncRound4Test::theEntryBudgetsEdge_data()
+{
+    QTest::addColumn<int>("songs");
+    QTest::addColumn<bool>("completes");
+    QTest::newRow("200,000 entries") << 200000 << true;
+    QTest::newRow("200,001 entries") << 200001 << false;
+}
+
+void RemoteSyncRound4Test::theEntryBudgetsEdge()
+{
+    // N-1L, RM-BUDGET: 200,000 entries are read; the 200,001st is not (the review's M2b). Id-only songs in
+    // pages of 1,000, the count as sent, no album and no playlist: the songs are every entry.
+    QFETCH(int, songs);
+    QFETCH(bool, completes);
+    FakeSubsonic fake;
+    QVERIFY(fake.listen());
+    fake.fill(0);
+    auto sent = std::make_shared<int>(0);
+    const Reshape count = edit(QStringLiteral("getScanStatus"), QStringLiteral("scanStatus"), put(QStringLiteral("count"), songs));
+    fake.reshape = [sent, songs, count](const QString &e, QJsonObject *body) {
+        count(e, body);
+        if (e != QLatin1String("search3"))
+            return;
+        QJsonArray page;
+        while (page.size() < 1000 && *sent < songs)
+            page.append(QJsonObject { { QStringLiteral("id"), QStringLiteral("e%1").arg((*sent)++) } });
+        body->insert(QStringLiteral("searchResult3"), QJsonObject { { QStringLiteral("song"), page } });
+    };
+    Catalogue catalogue;
+    QVERIFY(catalogue.open(freshPath(), QStringLiteral("k1"), nullptr));
+    const auto report = syncOnce({ QStringLiteral("k1"), fake.url(), fake.key }, catalogue);
+    QVERIFY(report.has_value());
+    QCOMPARE(report->completed, completes);
+    if (completes) {
+        QCOMPARE(catalogue.songCount(), 200000);
+    } else {
+        QVERIFY2(report->refused.contains(kBudget), qPrintable(report->refused));
+        QCOMPARE(catalogue.songCount(), 0);
+    }
+}
+
+void RemoteSyncRound4Test::anAnswerOver16MiBIsNotRead_data()
+{
+    QTest::addColumn<qint64>("pad");
+    QTest::addColumn<bool>("completes");
+    QTest::newRow("15 MiB") << qint64(15) * 1024 * 1024 << true;
+    QTest::newRow("17 MiB") << qint64(17) * 1024 * 1024 << false;
+}
+
+void RemoteSyncRound4Test::anAnswerOver16MiBIsNotRead()
+{
+    // N-1L, RM-SIZE: 16 MiB, not 64 (parsing costs about 15 times an answer's size: the review measured a
+    // 63 MiB answer past 1 GB). Every answer is padded; a pass of a few answers of 15 MiB stays inside the
+    // budget's 128 MiB.
+    QFETCH(qint64, pad);
+    QFETCH(bool, completes);
+    FakeSubsonic fake;
+    QVERIFY(fake.listen());
+    fake.fill(5);
+    fake.padBytes = pad;
+    Catalogue catalogue;
+    QVERIFY(catalogue.open(freshPath(), QStringLiteral("k1"), nullptr));
+    const auto report = syncOnce({ QStringLiteral("k1"), fake.url(), fake.key }, catalogue);
+    QVERIFY(report.has_value());
+    QVERIFY2(report->completed == completes, qPrintable(report->refused));
+    QCOMPARE(catalogue.songCount(), completes ? 5 : 0);
+}
+
+void RemoteSyncRound4Test::aHeldPassEmptiesNoPlaylist()
+{
+    // N-1L, RM-SYNC: a held pass removes nothing, and empties no playlist: p1, empty on the server, keeps
+    // its entries, and the report counts no playlist (the review's M1b, M1c). A read playlist that still has
+    // entries is stored as read (p2).
+    FakeSubsonic fake;
+    QVERIFY(fake.listen());
+    library(fake, 2500);
+    Catalogue catalogue;
+    QVERIFY(catalogue.open(freshPath(), QStringLiteral("k1"), nullptr));
+    const Server server { QStringLiteral("k1"), fake.url(), fake.key };
+    QVERIFY(syncOnce(server, catalogue)->completed);
+    fake.playlists[0].songIds.clear();
+    fake.playlists[1].songIds = { QStringLiteral("s3"), QStringLiteral("s1") };
+    auto pages = std::make_shared<int>(0);
+    fake.reshape = [pages](const QString &e, QJsonObject *body) {
+        if (e == QLatin1String("search3") && ++*pages >= 2)
+            body->insert(QStringLiteral("searchResult3"), QJsonObject()); // empty from the second page
+    };
+    const auto report = syncOnce(server, catalogue);
+    QVERIFY(report && report->completed);
+    QVERIFY(report->removalsHeld);
+    QCOMPARE(report->playlistsRemoved, 0);
+    QCOMPARE(catalogue.playlistSongs(QStringLiteral("p1")), QStringList({ QStringLiteral("s1"), QStringLiteral("s2") }));
+    QCOMPARE(catalogue.playlistSongs(QStringLiteral("p2")), QStringList({ QStringLiteral("s3"), QStringLiteral("s1") }));
 }
 
 QTEST_MAIN(RemoteSyncRound4Test)
