@@ -81,7 +81,12 @@ bool isRemote(const QString &path)
 // asked whether it starts with `navidrome:`.
 bool claimsRemote(const QString &text)
 {
-    QString decoded = text;
+    // RM-GUARD (N-3L): every leading byte-order mark (U+FEFF) is not part of the text, so the rule
+    // does not rest on Qt's conversion dropping one. A mark anywhere else stays part of the text.
+    qsizetype first = 0;
+    while (first < text.size() && text.at(first) == QChar(0xFEFF))
+        ++first;
+    QString decoded = text.mid(first);
     for (;;) {
         const QString next = QUrl::fromPercentEncoding(decoded.toUtf8());
         if (next == decoded)
