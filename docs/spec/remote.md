@@ -107,8 +107,12 @@ length ends the sync with "Navidrome's answer was cut short.".
 
 ## RM-SIZE
 
-(round 2) An answer longer than 64 MiB is not read on (a page of 1000 songs is about 1 MB): the
-sync ends, storing nothing, with "Navidrome gave an answer linuxBee could not read.".
+(round 2; N-1L) An answer longer than **16 MiB** is not read on: the sync ends, storing nothing, with
+"Navidrome gave an answer linuxBee could not read.".
+- **Why 16 MiB:** parsing costs about 15 times an answer's size (the N-1 review measured a 63 MiB
+  answer past 1 GB), so 16 MiB peaks near 276 MB.
+- **What it still allows:** a page of 1,000 songs is about 1 MB, and a playlist entry about 0.7 KB, so
+  16 MiB holds a playlist of about 20,000 songs.
 
 ## RM-ONLY
 
@@ -162,7 +166,9 @@ Anything else stops the pass, storing nothing.
 - **Songs:**
   - an empty page ends them;
   - a short page ends them only when the songs read reach `count`; otherwise the next page is asked for
-    at the offset reached.
+    at the offset reached;
+  - (N-1L) once a short page has not ended them, the server pages by less than asked: from then on
+    only an empty page ends them. A stale-low `count` then cannot end the songs early.
 - **Albums:** only an empty page ends them; a short page is asked on from the offset reached.
 - **Any page:** a page that is not empty and holds no id the pass has not read already stops it.
 - **The bounds:** songs read ≤ `count` + 1,000 and albums read ≤ songs read + 500, checked after every
@@ -172,6 +178,12 @@ Anything else stops the pass, storing nothing.
 **Removals held:** a pass that completes having read fewer distinct songs than `count` stores what it
 read and removes nothing: no song, no album, no playlist, and no playlist it did not read is changed.
 Its report says `removalsHeld`.
+
+(N-1L) **A held pass empties no playlist either:** a read playlist that comes back with no entry keeps
+the entries it had, and is not counted in `playlistsRemoved`. A read playlist that has entries is
+stored as read, held or not. **Why that line:** a user who sees only part of Navidrome's libraries has
+every pass held, and freezing every playlist would leave his playlists stale for ever. Emptying is the
+change that loses what he had.
 
 ## RM-BUDGET
 
@@ -188,6 +200,16 @@ passed what one sync reads (128 MiB, 200,000 entries or 2,000 requests); nothing
 - `removed`: songs removed.
 - `playlistsRemoved`: playlists removed, and playlists emptied (they held entries and now hold none).
 - `removalsHeld`: as above.
+
+## Known (N-1L)
+
+- **Albums have no count to hold against:** an album list that ends early (an empty first page) on a
+  completed pass removes the albums not read. Albums are rebuilt by the next pass, and nothing of the
+  owner's is kept in them.
+- **A capped server whose whole library fits in its first page,** with a stale count, still ends there.
+- **`albumArtists: [{}, {"name":"B"}]`** is stored as ` • B`.
+- **Two answers near the cap can stand together** within the 128 MiB budget: the peak is bounded, but
+  above one answer's.
 
 ## Known (round 3)
 

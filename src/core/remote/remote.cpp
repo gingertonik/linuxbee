@@ -406,8 +406,11 @@ bool Catalogue::Private::store(
     QSet<QString> listsRead;
     for (const Playlist &p : all.playlists) {
         listsRead.insert(p.id);
-        if (p.songs.isEmpty() && entriesBefore.value(p.id, 0) > 0)
-            ++listsGone; // emptied
+        if (p.songs.isEmpty() && entriesBefore.value(p.id, 0) > 0) {
+            // (N-1L) A held pass empties no playlist: it keeps its entries and is not counted.
+            if (!hold)
+                ++listsGone; // emptied
+        }
     }
     if (!hold) {
         for (const QString &id : std::as_const(listsBefore)) {
@@ -451,10 +454,14 @@ bool Catalogue::Private::store(
             || !clear.prepare(QStringLiteral("DELETE FROM playlist_songs WHERE playlistId = ?")))
             return broke(list.lastError().isValid() ? list : entry);
         for (const Playlist &p : all.playlists) {
-            // A playlist that was read has its entries replaced, held removals or not.
-            clear.addBindValue(p.id);
-            if (!clear.exec())
-                return broke(clear);
+            // A playlist that was read has its entries replaced, held removals or not, unless it
+            // came back empty while it held some and removals are held (N-1L): then it is kept.
+            const bool keeps = hold && p.songs.isEmpty() && entriesBefore.value(p.id, 0) > 0;
+            if (!keeps) {
+                clear.addBindValue(p.id);
+                if (!clear.exec())
+                    return broke(clear);
+            }
             list.addBindValue(p.id);
             list.addBindValue(p.name);
             list.addBindValue(p.owner);
@@ -717,6 +724,7 @@ struct Sync::Private {
     bool timedOut = false; // RM-TIMEOUT: the whole answer's time ran out
     bool tooBig = false; // RM-SIZE: the answer passed the cap
     bool overBudget = false; // RM-BUDGET: the pass's answers passed their share of bytes
+    bool shortPageSeen = false; // RM-SYNC (N-1L): a short song page did not end the songs
 
     Catalogue::Private::Everything read;
     QSet<QString> seenSongs, seenAlbums; // RM-SYNC: what this pass has read
@@ -736,7 +744,7 @@ struct Sync::Private {
 
     static constexpr int songPage = 1000;
     static constexpr int albumPage = 500;
-    static constexpr qint64 sizeCap = qint64(64) * 1024 * 1024; // RM-SIZE
+    static constexpr qint64 sizeCap = qint64(16) * 1024 * 1024; // RM-SIZE
     // RM-BUDGET
     static constexpr qint64 budgetBytes = qint64(128) * 1024 * 1024;
     static constexpr qint64 budgetEntries = 200000;
@@ -1153,8 +1161,12 @@ void Sync::Private::songs(int offset)
                 return end(unreadableWords());
             // A short page ends them only once the songs read reach the count; otherwise the next
             // page is asked for at the offset reached.
-            if (page.size() < songPage && qint64(seenSongs.size()) >= firstScan.count)
-                return albums(0);
+            // (N-1L) Once a short page has not ended them, only an empty page does.
+            if (page.size() < songPage && !shortPageSeen) {
+                if (qint64(seenSongs.size()) >= firstScan.count)
+                    return albums(0);
+                shortPageSeen = true;
+            }
             songs(offset + int(page.size()));
         });
 }
@@ -1333,6 +1345,7 @@ void Sync::start()
     d->read = { };
     d->seenSongs.clear();
     d->seenAlbums.clear();
+    d->shortPageSeen = false;
     d->bytes = 0;
     d->entries = 0;
     d->requests = 0;
