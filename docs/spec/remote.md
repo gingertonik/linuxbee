@@ -347,7 +347,14 @@ The guards also cover where a file is **written**, not only what is read:
 - **Organise:** a target folder that claims remote: every entry is planned as a remote one (`remote`,
   `NotFound`, no target), so nothing moves.
 - **The library:** `Library::open` of a database path that claims remote returns nothing, with the
-  words as its error; no file or folder is made.
+  words as its error; no file or folder is made. (N-3L) `Library::openToRead` the same, before SQLite is
+  asked, so no `-shm` or `-wal` is made beside a real database at the folded place.
+- (N-3L) **Organise's inputs** are told apart by a key that keeps a claiming text as given. So a local
+  file whose clean path equals a claiming text's folded form is an input of its own, and is organised.
+
+(N-3L) **A leading byte-order mark** (U+FEFF, one or more) is not part of the text: what follows it
+decides. A claiming text after it still claims remote, and an absolute local path after it is still
+local. A mark anywhere else is part of the text.
 
 **The command line:** an argument that claims remote is refused, and so is an option's value given in
 the same argument (`--to=VALUE`: the text after the first `=` of an argument that starts with `-`). A
@@ -363,6 +370,11 @@ Known (round 2):
   nothing reads such a line as a local file, since every guard refuses it.
 - A refused remote input to the trash is reported with its text as given, not made absolute and clean.
 - A text argument that is not a path but starts with the scheme (a `tagtool` pattern) is refused too.
+- (N-3L) A positional argument after `--` that starts with `-` and holds `=navidrome:` (`-- -x=navidrome:a`)
+  is read by the option rule and refused, though it names a relative local file. L-PATH's local paths are
+  absolute, so `./-x=navidrome:a` reaches such a file.
+- (N-3L) `Library::openToRead` leaves `-shm` and `-wal` beside any local database in WAL mode, against
+  L-READ's "makes nothing". It is not a remote matter, and goes in a package of its own.
 
 ## RM-NODES
 
