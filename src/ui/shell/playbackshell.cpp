@@ -25,6 +25,7 @@ struct PlaybackShell::Private {
     std::function<QDateTime()> now;
     PlayQueue *queue = nullptr;
     Player *player = nullptr;
+    AudioBackend *backend = nullptr; // asked at each play request whether it plays remote (RM-PLAY)
     PlayerBar *bar = nullptr;
     PendingPlays *pending = nullptr;
     QString lastMessage;
@@ -97,6 +98,7 @@ PlaybackShell::PlaybackShell(MainWindow *window, ActionRegistry *actions, Librar
     d->library = library;
     d->libraryShell = libraryShell;
     d->settings = settings;
+    d->backend = backend;
     d->now = std::move(now);
 
     // PS-BUILD: the queue and the player are children of the shell; the bar
@@ -148,6 +150,13 @@ PlaybackShell::PlaybackShell(MainWindow *window, ActionRegistry *actions, Librar
     // PS-PLAY: the library shell asks for a list played from a row.
     connect(libraryShell, &LibraryShell::playRequested, this,
         [this](const QStringList &paths, int index) {
+            // PS-REMOTE (N-5b): with a backend that plays remote, the list is played as given,
+            // remote rows and local, from the chosen row. Asked now, not at construction: the
+            // window's backend is made on its own thread and answers false until it is.
+            if (d->backend->playsRemote()) {
+                d->queue->playNow(paths, index);
+                return;
+            }
             // PS-REMOTE (until N-5): nothing is played from a remote row. From a local row the
             // queue takes the list's local rows only; the chosen row's place is counted among them.
             QStringList local;

@@ -1134,6 +1134,11 @@ QString Relay::failure(const QString &address) const
     return entry.words;
 }
 
+bool Relay::refused(const Server &server) const
+{
+    return d->shared.isRefused(server);
+}
+
 void Relay::prefetch(const Server &server, const QString &songId)
 {
     if (songId.isEmpty() || !detail::addressProblem(server.address).isEmpty()

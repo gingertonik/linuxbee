@@ -3,6 +3,7 @@
 #include "remote/remote_p.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDevice>
 #include <QFileInfo>
@@ -24,10 +25,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <limits>
 #include <mutex>
+#include <thread>
 
 // RM-x: docs/spec/remote.md. Nothing in this file prints a request: the API key is in the form body
 // of every request (RM-AUTH, a POST) and in no other place (RM-SECRET), so no address holds it, and
@@ -673,6 +676,85 @@ std::optional<LibraryTrack> Catalogue::track(const QString &songId) const
     if (!query.exec() || !query.next())
         return std::nullopt;
     return trackFrom(query, d->serverKey);
+}
+
+namespace {
+
+// RM-PLAY: how long a read waits out a writer, at the open, the prepare and the step alike.
+constexpr int kReadWaitMs = 2000;
+std::atomic<int> nextReadConnection { 1 };
+
+// SQLite's BUSY (5) and LOCKED (6), also as their extended codes (the low byte keeps the kind).
+bool isBusy(const QSqlError &error)
+{
+    bool number = false;
+    const int code = error.nativeErrorCode().toInt(&number);
+    if (number && ((code & 0xff) == 5 || (code & 0xff) == 6))
+        return true;
+    const QString words = error.text();
+    return words.contains(QLatin1String("locked"), Qt::CaseInsensitive)
+        || words.contains(QLatin1String("busy"), Qt::CaseInsensitive);
+}
+
+enum class ReadOutcome { Found, NotThere, Busy, Failed };
+
+// One try, on a connection made for it and gone before this returns.
+ReadOutcome readSongOnce(const QString &databasePath, const QString &serverKey,
+    const QString &songId, std::optional<LibraryTrack> *found)
+{
+    const QString name
+        = QStringLiteral("linuxbee-remote-read-%1").arg(nextReadConnection.fetch_add(1));
+    ReadOutcome outcome = ReadOutcome::Failed;
+    {
+        QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+        db.setDatabaseName(databasePath);
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY")); // never makes the file
+        if (!db.open()) {
+            outcome = isBusy(db.lastError()) ? ReadOutcome::Busy : ReadOutcome::Failed;
+        } else {
+            QSqlQuery query(db);
+            if (!query.prepare(QStringLiteral("SELECT ") + songColumns
+                    + QStringLiteral(" FROM songs WHERE id = ?"))) {
+                outcome = isBusy(query.lastError()) ? ReadOutcome::Busy : ReadOutcome::Failed;
+            } else {
+                query.addBindValue(songId);
+                if (!query.exec()) {
+                    outcome = isBusy(query.lastError()) ? ReadOutcome::Busy : ReadOutcome::Failed;
+                } else if (query.next()) {
+                    *found = trackFrom(query, serverKey);
+                    outcome = ReadOutcome::Found;
+                } else if (query.lastError().isValid()) { // the step failed, no row was missing
+                    outcome = isBusy(query.lastError()) ? ReadOutcome::Busy : ReadOutcome::Failed;
+                } else {
+                    outcome = ReadOutcome::NotThere;
+                }
+            }
+        }
+        db.close();
+    }
+    QSqlDatabase::removeDatabase(name);
+    return outcome;
+}
+
+}
+
+std::optional<LibraryTrack> readCatalogueTrack(
+    const QString &databasePath, const QString &serverKey, const QString &songId)
+{
+    // The file is never made: a catalogue that is not there has no song.
+    if (databasePath.isEmpty() || songId.isEmpty() || !QFileInfo::exists(databasePath))
+        return std::nullopt;
+    QElapsedTimer clock;
+    clock.start();
+    for (;;) {
+        std::optional<LibraryTrack> found;
+        const ReadOutcome outcome = readSongOnce(databasePath, serverKey, songId, &found);
+        if (outcome == ReadOutcome::Found)
+            return found;
+        if (outcome != ReadOutcome::Busy || clock.hasExpired(kReadWaitMs))
+            return std::nullopt;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5)); // a writer holds it: ask again
+    }
 }
 
 QStringList Catalogue::playlistSongs(const QString &playlistId) const
