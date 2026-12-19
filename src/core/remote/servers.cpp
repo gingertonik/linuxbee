@@ -54,6 +54,36 @@ QString addressIdentity(const QUrl &address)
         .arg(path);
 }
 
+// RM-SAVE (N2L): every segment of the path, as decoded, holds only ASCII letters, digits and
+// - . _ ~, and none holds the API key (in any case, when one was given). Empty parts are skipped,
+// so a trailing slash and a doubled one pass.
+bool pathIsPlain(const QUrl &address, const QString &apiKey)
+{
+    const QStringList parts = address.path(QUrl::FullyDecoded).split(QLatin1Char('/'));
+    for (const QString &part : parts) {
+        if (part.isEmpty())
+            continue;
+        for (const QChar c : part) {
+            const char16_t u = c.unicode();
+            const bool plain = (u >= u'a' && u <= u'z') || (u >= u'A' && u <= u'Z')
+                || (u >= u'0' && u <= u'9') || u == u'-' || u == u'.' || u == u'_' || u == u'~';
+            if (!plain)
+                return false;
+        }
+        if (!apiKey.isEmpty() && part.contains(apiKey, Qt::CaseInsensitive))
+            return false;
+    }
+    return true;
+}
+
+// The key store's words as it gave them, ended by a full stop when they have none.
+QString withStop(const QString &words)
+{
+    if (words.isEmpty())
+        return QStringLiteral("the key store refused it.");
+    return words.endsWith(QLatin1Char('.')) ? words : words + QLatin1Char('.');
+}
+
 }
 
 ServerList::ServerList(QSettings *settings, KeyStore *keys)
@@ -110,6 +140,12 @@ QString ServerList::add(const QUrl &address, const QString &apiKey, ServerEntry 
         return QStringLiteral(
             "The address of Navidrome must not hold a user name, a password, a query or a "
             "fragment.");
+    // (N2L) the path holds only letters, digits and - . _ ~ between its slashes (as decoded), and
+    // never the API key, in any case. The words never repeat what was typed.
+    if (!pathIsPlain(address, apiKey))
+        return QStringLiteral(
+            "The address of Navidrome has a path with something in it that an address's path "
+            "may not hold (only letters, digits and - . _ ~ between slashes, and never the key).");
     // (round 2) one entry per address.
     const QString identity = addressIdentity(address);
     const QList<ServerEntry> listed = servers();
@@ -140,8 +176,7 @@ QString ServerList::add(const QUrl &address, const QString &apiKey, ServerEntry 
 
     QString error;
     if (!m_keys->write(entry.keyringEntry, apiKey, &error))
-        return QStringLiteral("The key could not be kept: %1")
-            .arg(error.isEmpty() ? QStringLiteral("the key store refused it.") : error);
+        return QStringLiteral("The key could not be kept: %1").arg(withStop(error));
 
     m_settings->beginGroup(serversGroup + QLatin1Char('/') + entry.key);
     m_settings->setValue(addressKey, address.toString(QUrl::FullyEncoded));
@@ -172,8 +207,7 @@ QString ServerList::remove(const QString &serverKey)
     // The key first: a refusal leaves the server listed, so that no key is left with no name.
     QString error;
     if (!m_keys->remove(found->keyringEntry, &error))
-        return QStringLiteral("The key could not be removed: %1")
-            .arg(error.isEmpty() ? QStringLiteral("the key store refused it.") : error);
+        return QStringLiteral("The key could not be removed: %1").arg(withStop(error));
     m_settings->remove(serversGroup + QLatin1Char('/') + serverKey);
     m_settings->sync();
     return { };

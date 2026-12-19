@@ -242,6 +242,11 @@ Adding a server checks, in this order, and keeps nothing at all on a refusal, wi
 1. the address is a valid `http` or `https` address, and RM-HTTP allows it;
    - (round 2) it holds no user name, password, query or fragment, any of which would be kept in the
      settings and shown in the list as typed;
+   - (N2L) its path holds only letters, digits and `-`, `.`, `_` and `~` between its slashes (as
+     decoded), and never the API key, in any case: so no `;apiKey=`, no `%3F`, no key as a segment. A
+     proxy's prefix (`/navidrome`, `/music/navidrome`) is still an address. The words never repeat
+     what was typed;
+   - (N2L) an `@` in the address's authority is refused, with or without anything before it;
    - (round 2) no server in the list has the same address (scheme, host, port and path, a trailing
      slash aside): one entry per address;
 2. an API key was given;
@@ -291,7 +296,17 @@ never sent to a server when it cannot be kept.**
 **Remove** that the key store refuses (a locked keyring) leaves the server in the list, and the line
 says the store's words and `Nothing was removed.`
 
+(N2L) **The key store's words** are shown as it gives them (they name what to look for), ended by a
+full stop when they have none, before the page's own: `The key could not be kept: <the store's
+words>. Nothing was kept.` A refused take-back says `<the check's words> The server could not be
+taken back out: The key could not be removed: <the store's words>.`, and never `Nothing was kept`.
+
 Adding and removing take effect at once: nothing on the page waits for the dialog's Apply.
+
+## Known (N2L)
+
+- `localhost`, `127.0.0.1` and `[::1]` (and `[::ffff:127.0.0.1]`, a trailing-dot host) are separate
+  entries: one entry per address, as written, not per machine.
 
 ## Known (N-2 round 2)
 
