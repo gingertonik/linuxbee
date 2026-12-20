@@ -37,6 +37,9 @@ public:
     void clearNext() override;
     void setGain(double gain) override;
     void setNextGain(double gain) override;
+    // AT-REMOTE (N-5b): what the backend made on the audio thread answers to playsRemote()
+    // (RM-PLAY); false until it is made.
+    bool playsRemote() const override;
 
 private:
     struct Private;

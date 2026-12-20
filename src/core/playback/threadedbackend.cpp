@@ -5,6 +5,7 @@
 #include <QMetaObject>
 #include <QThread>
 
+#include <atomic>
 #include <mutex>
 #include <utility>
 
@@ -26,6 +27,9 @@ struct Engine {
     // it, nothing is posted to the object, and a post that was under way has been finished.
     std::mutex lock;
     ThreadedAudioBackend *owner = nullptr;
+    // AT-REMOTE: what the backend made on the audio thread answers to playsRemote(); set once,
+    // there, after the factory has run, and read from the caller's thread without waiting.
+    std::atomic<bool> playsRemote { false };
 };
 
 // The part that lives on the audio thread. Its QObject side is only the address calls are posted
@@ -89,6 +93,7 @@ ThreadedAudioBackend::ThreadedAudioBackend(Factory factory, QObject *parent)
             side->inner = inner;
             if (!inner)
                 return;
+            engine->playsRemote.store(inner->playsRemote()); // AT-REMOTE: asked here, once
             // Every report carries the numbers of the last load/stop and seek this side had
             // handled when it was emitted; the caller's thread compares on arrival (AT-STALE,
             // AT-SEEK). The lambdas run on the audio thread (the inner backend's thread).
@@ -171,6 +176,12 @@ ThreadedAudioBackend::~ThreadedAudioBackend()
                                     .arg(d->endWait.count());
     }
     delete d;
+}
+
+// AT-REMOTE: false until the backend is made over there; no wait on the audio thread.
+bool ThreadedAudioBackend::playsRemote() const
+{
+    return d->engine->playsRemote.load();
 }
 
 void ThreadedAudioBackend::setEndWait(std::chrono::milliseconds wait)

@@ -12,14 +12,17 @@
 
 #include "library/library.h"
 #include "library/store.h"
+#include "remote/remote.h"
 
 namespace linuxbee {
 
 // L-STORE: a path is stored absolute and clean, so every lookup and every
 // stored path goes through this one function. An empty path stays empty.
+// RM-URI (N-5b round 2): so does a path that claims remote, which is no file however its song id is
+// spelt: nothing is looked up, counted or stored at it.
 inline QString libraryPath(const QString &path)
 {
-    if (path.isEmpty())
+    if (path.isEmpty() || remote::claimsRemote(path))
         return QString();
     return QDir::cleanPath(QFileInfo(path).absoluteFilePath());
 }

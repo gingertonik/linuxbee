@@ -15,6 +15,8 @@
 #include <memory>
 #include <thread>
 
+#include "remote/remote.h"
+
 namespace linuxbee {
 
 namespace {
@@ -55,6 +57,9 @@ struct Decoder {
     bool killing = false; // this engine is ending ffmpeg itself; its exit is no failure
     bool held = false; // AE-MEMORY: ffmpeg is stopped with SIGSTOP
     qint64 handedBytes = 0; // bytes given to the sink since the decode started
+    RemoteSource *source = nullptr; // RM-PLAY: whose address `opened` is (a remote path only)
+    QString opened; // RM-PLAY: the relay address this ffmpeg reads, until it is released
+    QString failWords; // RM-PLAY: why the source says that address failed; empty if it did not
 };
 
 // AE-NEXT: the file that follows the loaded one. Its decoder exists from the call to setNext; its
@@ -80,6 +85,9 @@ struct Mailbox {
 struct FfmpegAudioBackend::Private {
     // AE-READER: how a file's tags are read; empty means readTags.
     FfmpegAudioBackend::TagReader tagReader;
+    // RM-PLAY: where a remote path's bytes and tags come from; none means a remote path fails.
+    // Set on the engine's thread, read there and (as a copy) by the next file's tag thread.
+    RemoteSource *source = nullptr;
 
     Private(FfmpegAudioBackend *o, PcmSink *s, const QString &program)
         : owner(o)
@@ -120,6 +128,8 @@ struct FfmpegAudioBackend::Private {
                 appendErrorOutput(*dp);
                 if (!dp->killing && (status != QProcess::NormalExit || code != 0))
                     dp->failed = true;
+                if (!dp->killing)
+                    remoteEnded(*dp);
             });
         // Can be raised while play() is still running, so it only schedules the report.
         QObject::connect(
@@ -199,9 +209,62 @@ struct FfmpegAudioBackend::Private {
             d.errorOutput.remove(0, d.errorOutput.size() - kErrorTextLimit);
     }
 
-    // AE-FAIL: the last line ffmpeg wrote, or the default when it wrote none.
+    // RM-PLAY: the words of a remote path with no source to play it from (RM-READ's).
+    static QString noSourceWords()
+    {
+        return QStringLiteral("Navidrome songs cannot be played yet.");
+    }
+
+    // RM-PLAY: what a decoder's address is no longer needed for. Given back once.
+    static void releaseOpened(Decoder &d)
+    {
+        if (d.source && !d.opened.isEmpty())
+            d.source->release(d.opened);
+        d.opened.clear();
+    }
+
+    // RM-PLAY: ffmpeg's output has ended. The source is asked whether that address failed, whatever
+    // ffmpeg's own exit said (a cut answer can end as a whole file), and the address is released.
+    static void remoteEnded(Decoder &d)
+    {
+        if (!d.source || d.opened.isEmpty())
+            return;
+        const QString words = d.source->failure(d.opened);
+        if (!words.isEmpty()) {
+            d.failed = true;
+            d.failWords = words;
+        }
+        releaseOpened(d);
+    }
+
+    // RM-PLAY: starts a decoder's ffmpeg at `fromMs`. A remote path is given to ffmpeg as a fresh
+    // address of the source (never the path, never the server's address), asked for at every start.
+    // Empty when ffmpeg was started (its own failure to start is reported as before); otherwise the
+    // words for why it cannot be, and nothing was started.
+    QString startDecoder(Decoder &d, qint64 fromMs)
+    {
+        QString target = d.path;
+        if (remote::claimsRemote(d.path)) {
+            if (!source)
+                return noSourceWords();
+            QString error;
+            target = source->open(d.path, &error);
+            if (target.isEmpty())
+                return error.isEmpty() ? QStringLiteral("The server could not be reached.") : error;
+            d.source = source;
+            d.opened = target;
+            d.failWords.clear();
+        }
+        d.process.start(ffmpegProgram, decodeArguments(target, fromMs, format));
+        return { };
+    }
+
+    // AE-FAIL: the last line ffmpeg wrote, or the default when it wrote none. A remote address that
+    // failed says why in the source's words (RM-PLAY).
     QString decodeFailureMessage() const
     {
+        if (!cur->failWords.isEmpty())
+            return cur->failWords;
         const QStringList lines = QString::fromUtf8(cur->errorOutput).split(QLatin1Char('\n'));
         for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
             const QString line = it->trimmed();
@@ -223,8 +286,14 @@ struct FfmpegAudioBackend::Private {
             d.killing = false;
         }
         d.held = false;
-        d.process.readAll(); // whatever it wrote before it died
-        d.process.readAllStandardError();
+        // Whatever it wrote before it died. A decoder that never started is not open, and reading
+        // it prints a Qt warning.
+        if (d.process.isOpen()) {
+            d.process.readAll();
+            d.process.readAllStandardError();
+        }
+        releaseOpened(d); // RM-PLAY: its address is no longer needed
+        d.failWords.clear();
         d.errorOutput.clear();
         d.done = false;
         d.failed = false;
@@ -387,9 +456,16 @@ struct FfmpegAudioBackend::Private {
         std::shared_ptr<Mailbox> box = mailbox;
         Private *self = this; // used only inside the queued call, which an engine gone never runs
         const FfmpegAudioBackend::TagReader reader = tagReader; // a copy for the thread
-        std::thread([box, self, path, serial, reader] {
-            const ReadResult result
-                = reader ? reader(path) : readTags(path, ReadOptions { false, false });
+        // RM-PLAY: a remote path's tags come from the source (its catalogue), never readTags; the
+        // source outlives every tag read (RemoteSource's lifetime), this thread's included.
+        RemoteSource *const remoteSource = source;
+        const bool isRemote = remote::claimsRemote(path);
+        std::thread([box, self, path, serial, reader, remoteSource, isRemote] {
+            ReadResult result;
+            if (isRemote)
+                result = remoteSource ? remoteSource->tags(path) : ReadResult { };
+            else
+                result = reader ? reader(path) : readTags(path, ReadOptions { false, false });
             QMutexLocker locker(&box->lock);
             if (!box->target)
                 return; // the engine is gone
@@ -413,7 +489,10 @@ struct FfmpegAudioBackend::Private {
             return;
         }
         next->started = true;
-        n.process.start(ffmpegProgram, decodeArguments(n.path, 0, format));
+        // RM-PLAY: a remote file asks the source for a fresh address; one it cannot give drops the
+        // next file, as a start that failed does, and the ordinary load reports it.
+        if (!startDecoder(n, 0).isEmpty())
+            n.startFailed = true;
     }
 
     // AE-NEXT: a next file whose ffmpeg could not start, failed, or gave no audio is dropped.
@@ -613,13 +692,23 @@ FfmpegAudioBackend::~FfmpegAudioBackend()
 void FfmpegAudioBackend::load(const QString &path)
 {
     d->halt();
-    const ReadResult result
-        = d->tagReader ? d->tagReader(path) : readTags(path, ReadOptions { false, false });
+    // RM-PLAY: a remote path's tags are the source's (its catalogue), never readTags and never the
+    // network; with no source it is not read at all (RM-READ).
+    const bool isRemote = remote::claimsRemote(path);
+    ReadResult result;
+    if (isRemote)
+        result = d->source ? d->source->tags(path) : ReadResult { };
+    else
+        result = d->tagReader ? d->tagReader(path) : readTags(path, ReadOptions { false, false });
     d->cur->path = path;
     d->cur->info = result.tags.audio;
     d->cur->gain = 1.0; // AE-VOLUME: a file's own gain is 1 when it is loaded
     d->openError.clear();
-    if (result.status == ReadResult::Status::NotFound)
+    if (isRemote && !d->source)
+        d->openError = Private::noSourceWords();
+    else if (isRemote && result.status == ReadResult::Status::NotFound)
+        d->openError = QStringLiteral("The song is not in Navidrome's catalogue.");
+    else if (result.status == ReadResult::Status::NotFound)
         d->openError = QStringLiteral("The file was not found.");
     else if (result.status == ReadResult::Status::NotAudio)
         d->openError = QStringLiteral("The file is not a music file.");
@@ -668,7 +757,9 @@ void FfmpegAudioBackend::play()
     d->cur->failed = false;
     d->cur->pending.clear();
     d->boundRunning = false;
-    d->cur->process.start(d->ffmpegProgram, decodeArguments(d->cur->path, d->startMs, d->format));
+    const QString notStarted = d->startDecoder(*d->cur, d->startMs);
+    if (!notStarted.isEmpty()) // RM-PLAY: no address to read (words from the source)
+        d->failLater(notStarted);
     if (d->loaded) // a start that failed has already been scheduled as a failure
         d->timer.start();
 }
@@ -708,7 +799,10 @@ void FfmpegAudioBackend::seek(qint64 ms)
     d->retrying = false; // AE-LOST: a seek that starts a session ends the tries
     if (wasPaused)
         d->sink->setPaused(true);
-    d->cur->process.start(d->ffmpegProgram, decodeArguments(d->cur->path, d->startMs, d->format));
+    // RM-PLAY: a remote file is read through a fresh address, asked for here as at a play.
+    const QString notStarted = d->startDecoder(*d->cur, d->startMs);
+    if (!notStarted.isEmpty())
+        d->failLater(notStarted);
 }
 
 void FfmpegAudioBackend::setVolume(double linear)
@@ -747,6 +841,10 @@ void FfmpegAudioBackend::setNext(const QString &path, double gain, quint64 token
     const quint64 serial = n->serial;
     d->next = std::move(n);
     d->readNextTags(path, serial);
+    // RM-PLAY, RM-PREFETCH: the head of a remote next file is asked for now, so that a join of two
+    // remote files is as exact as one of two local files.
+    if (d->source && remote::claimsRemote(path))
+        d->source->prefetch(path);
 }
 
 void FfmpegAudioBackend::clearNext()
@@ -771,6 +869,17 @@ void FfmpegAudioBackend::setNextGain(double gain)
 void FfmpegAudioBackend::setTagReader(TagReader reader)
 {
     d->tagReader = std::move(reader);
+}
+
+// RM-PLAY: where a remote path's bytes and tags come from (not owned; it outlives this backend).
+void FfmpegAudioBackend::setRemoteSource(RemoteSource *source)
+{
+    d->source = source;
+}
+
+bool FfmpegAudioBackend::playsRemote() const
+{
+    return d->source != nullptr;
 }
 
 }

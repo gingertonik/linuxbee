@@ -38,6 +38,9 @@ public:
         Q_UNUSED(token);
     }
     virtual void clearNext() { }
+    // RM-PLAY (N-5b): true when this backend plays a remote path (RM-URI) itself. The player hands
+    // a remote path to no other backend (RM-READ).
+    virtual bool playsRemote() const { return false; }
     virtual void setGain(double gain) { Q_UNUSED(gain); } // AE-VOLUME: the loaded file's own factor
     virtual void setNextGain(double gain)
     {

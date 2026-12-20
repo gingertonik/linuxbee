@@ -11,6 +11,10 @@
 
 class QSettings;
 
+namespace linuxbee {
+class RemoteSource;
+}
+
 // Puts playback into the window: the play queue, the player and the player
 // bar, connected to the library shell. Contract:
 // docs/spec/playback-shell.md (PS-x). It owns no rule of its own.
@@ -38,6 +42,10 @@ public:
     // PS-TITLE: what the player bar is told for a path.
     QString titleFor(const QString &path) const;
     QString lastMessage() const; // PS-ERROR: what the status bar was last told
+    // PS-TITLE, PS-ERROR (N-5b round 2): a remote song is named from this source's catalogue (not
+    // owned; it must outlive the shell). Without one, or for a song it does not name, a remote song
+    // has no title.
+    void setRemoteSource(RemoteSource *source);
 
     void saveState(); // PS-STORE
 

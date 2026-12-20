@@ -36,6 +36,9 @@ public:
     State state(const QString &address) const;
     // The words for a failed address; empty otherwise.
     QString failure(const QString &address) const;
+    // RM-RELAY (N-5b): true once this server refused the key (RM-AUTH): the relay asks it nothing
+    // more.
+    bool refused(const Server &server) const;
 
     // RM-PREFETCH: the first 1 MiB of a song, asked for now and held, so that an address opened
     // later for it starts at once. At most two songs are held; a third pushes out the oldest.

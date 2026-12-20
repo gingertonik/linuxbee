@@ -19,6 +19,12 @@ it is (no format or length is assumed). `isRemote(path)` is true for exactly suc
 `parseSongUri` gives the two parts back. Every local path in the library is absolute and clean, so it starts with
 `/`, and no local path is ever taken as remote.
 
+(N-5b round 2) **A song id is opaque.** It may hold any character a server sends (`/`, `..`, `%2f` among
+them), and it is never joined to a path nor read as one: it goes to the server only as the value of `id`.
+So a remote path never reaches a local file, however its id is spelt: **the library** takes it for no
+file (a look-up by path finds nothing, and a play or skip of it changes no row), and the tag reader and
+the cover finder never read it (RM-READ).
+
 ## RM-STORE
 
 One server's catalogue is one SQLite file of its own, never the library's file: the songs, the
@@ -501,12 +507,15 @@ reads a file by its path asks `remote::claimsRemote(path)` first, and reads noth
     `Navidrome songs cannot be played yet.`;
   - a local track followed by a remote one names no next file.
 
-**N-5 changes the player's part only:** it plays a remote entry from the server's stream, and never
-falls back to a local path.
+**N-5b changes the player's part only:** the player hands a remote path to a backend that plays
+remote (`AudioBackend::playsRemote()`, RM-PLAY), to load and as the next file, and to no other. With
+any other backend the rules above stand as written. Nothing ever falls back to a local path.
 
 ## PS-REMOTE
 
-(N4-LOCKS; until N-5.) **Nothing is played from a remote row.** Every gesture that plays from a list
+(N4-LOCKS; N-5b.) **With a backend that does not play remote** (RM-PLAY), **nothing is played from a
+remote row.** With one that does, a play request plays the list as given, remote rows and local, from
+the chosen row. Every gesture that plays from a list
 reaches the playback shell as a play request: the track list's Return and double-click, and the album
 view's.
 - **A request whose chosen row is remote** changes neither the queue nor the player, and the status bar
@@ -514,7 +523,8 @@ view's.
 - **From a local row,** the queue takes the list's local rows only, in their order, and plays the
   chosen one.
 
-The play commands stay off (RM-WINDOW), and RM-READ holds beneath.
+The play commands (Play Now, Queue Next, Queue Last) stay off for a remote selection in N-5b
+(RM-WINDOW); turning them on is a follow-up of its own. RM-READ holds beneath.
 
 ## D40, the playlist node (N4-LOCKS)
 
@@ -616,16 +626,76 @@ and holds it.
 
 ## Known (N-5a round 2)
 
-- **Qt's six connections to one host:** with six clients stopped mid-answer, a seventh waits for a
-  connection, and is failed as a silent server after 45 s; that address is dead for good. N-5b opens a
-  fresh address after a failure. Playback uses one address at a time (two at a join).
+- **Qt's connections to one host** (16, raised from Qt's 6 in round 2): with all of them stopped
+  mid-answer, the next request waits for a connection, and is failed as a silent server after 45 s;
+  that address is dead for good. N-5b opens a fresh address for each play (RM-PLAY). Playback uses one
+  address at a time (two at a join).
 - **Idle connections:** the relay keeps 256 client slots, and resets the rest; any local process can
   hold a request off for up to 10 s. A single-user desktop's local processes are the user's own.
-- **A file replaced by one of the same size, with no `ETag` and no `Last-Modified`,** cannot be told
-  apart by any relay. Whether Navidrome 0.65 sends either on `stream` is not checked yet (to be read in
-  its source, for N-5b's review).
+- **What Navidrome 0.65 sends** for `stream` with `format=raw` (read in its source by the round 2
+  review, `logs/review-fix-n5ar2-review.md`): Go's `http.ServeContent`, so always a `Content-Length`,
+  `Last-Modified` from the file's modification time, and **no `ETag`**. Go ignores `If-Range` on a POST,
+  so the relay's own `Last-Modified` and size comparison is what catches a change.
+- **A file replaced on disk but not yet rescanned** keeps the old `Last-Modified`; only a change of size
+  tells it apart. A same-size replacement then cannot be told apart by any relay.
+- **One honest case fails:** the same bytes with a new modification time (rescanned during the 15 s
+  break) fail the address, as the validator rule requires.
 - **A server that ignores `Range`:** for `bytes=0-999` the relay answers 206 with the asked bytes, not
   the server's 200.
+
+## RM-PLAY
+
+(N-5b.) **How a remote track plays.** The audio engine is given a `RemoteSource` (the window's is a
+`RelaySource` over the relay and the catalogues); with one, `playsRemote()` is true.
+- **Tags:** a remote path's length and format come from the source (its catalogue), never from the
+  network or a file. A song no catalogue holds fails, with `The song is not in Navidrome's catalogue.`
+- **What ffmpeg opens:** a fresh relay address, asked of the source at every start of ffmpeg for that
+  file (a play, a seek, a join's next file). **The API key is in no argument of ffmpeg's**, nor in
+  anything else a process can read in `/proc`. An address that cannot be had fails with the source's
+  words (`The server could not be reached.`, or `Navidrome refused the key.`).
+- **Every end of ffmpeg's output** asks the source whether that address failed (RM-RESUME, RM-RELAY).
+  If it did, the file **fails** with the source's words: `failed()`, never `ended()`, and so it is never
+  counted as played (X-ERROR), even when ffmpeg ended as if the file were whole.
+- **A seek** is AE-SEEK unchanged: a new ffmpeg at `-ss`, on a fresh address, which asks the relay for
+  the bytes it needs by `Range`.
+- **The next file** (AE-NEXT): its head is prefetched (RM-PREFETCH) when it is named, so a join of two
+  remote files is as exact as one of two local files.
+- **Addresses are released** when ffmpeg is done with them.
+- **With no source,** a remote path fails with RM-READ's words, `Navidrome songs cannot be played yet.`,
+  and ffmpeg is never started for it.
+
+**The window's source** (after the N-5b proof):
+- **Servers and keys are read on the window's thread,** where the settings and the key store live, and
+  given to the source as one snapshot (`RelaySource::setServers`): at start, and whenever the list
+  changes. The engine's threads read the snapshot under a lock, and never wait on the window's thread.
+  A server not in it cannot be reached (`The server could not be reached.`).
+- **A song is read from its catalogue** with `readCatalogueTrack`: a connection of its own, read-only,
+  from any thread, and **it waits out a writer** (a sync storing) for up to 2 s, so a song loaded during
+  a sync is found.
+- **A refused key** (RM-AUTH) is the relay's to hold (`Relay::refused`): every play of that server's
+  songs fails with `Navidrome refused the key.`, and the server is asked nothing more.
+- **The window's backend** is a `ThreadedAudioBackend` over `makeDeviceBackendWith(source)`; it answers
+  `playsRemote()` as its engine does (AT-REMOTE), so the player and the shell hand it remote paths.
+- **Lifetime:** the source outlives the backend and every tag read the backend started, the next file's
+  on its detached thread included. The window keeps it until the program ends.
+
+**Round 2 (N-5b round 2):**
+- **Counts:** a remote song's play or skip changes nothing local: the player counts it (X-LISTEN) and
+  the library takes it for no file (RM-URI). Counting on the server (Navidrome's play count, a
+  scrobble) is N-6. A remote song that fails is never counted, however much was heard (X-ERROR).
+- **The list's changes:** `serverListChanges()` is told after every add and remove a `ServerList`
+  makes, and the window rebuilds its snapshot from it at once: a server removed in Preferences is asked
+  nothing more, and given its key no more, from that moment (not only after a sync).
+- **Releasing:** every address the engine opens is released when its ffmpeg is done with it (an end, a
+  seek, a next file, a stop); the relay then answers it 404.
+- **The 2 s wait** is linuxBee's own: `readCatalogueTrack` gives up after about 2 s of a writer's lock,
+  whatever the database driver's own wait (Qt's is 5 s), so the engine's thread is never held longer.
+- **Words:**
+  - a song the server no longer has (Subsonic's error 70 to `stream`): `The song is no longer on the
+    server.` The server answered, so it is not "could not be reached", and the key is not refused;
+  - a failure, and the bar's title, name a remote song as its catalogue holds it, `Artist - Title`
+    (PS-TITLE, PS-ERROR; the shell is given the source, `PlaybackShell::setRemoteSource`). A song the
+    catalogue does not name is `a Navidrome song`: never its id.
 
 ## Not in this version
 

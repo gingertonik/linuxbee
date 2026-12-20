@@ -117,6 +117,11 @@ gave up waiting.)
 A thread cannot be stopped from outside without risking whatever it
 holds, so it is not tried.
 
+## AT-REMOTE
+
+(N-5b.) `playsRemote()` answers what the backend made on the audio thread answers (RM-PLAY, in
+remote.md), and false until it is made. It is read without waiting on the audio thread.
+
 ## Not in this version
 
 - The program using it (the next package: the device sink and the

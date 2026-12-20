@@ -119,8 +119,9 @@ struct Player::Private : public QObject {
         std::optional<PlayQueue::Entry> peek;
         if (!stopAfterCurrentOn)
             peek = queue->peekNext(true);
-        // RM-READ: a remote entry is never named to the backend; it counts as no next file.
-        if (peek && remote::claimsRemote(peek->path))
+        // RM-READ: a remote entry is never named to a backend that does not play remote; it
+        // counts as no next file. One that does (RM-PLAY) is named it as any other.
+        if (peek && remote::claimsRemote(peek->path) && !backend->playsRemote())
             peek.reset();
         if (!peek) {
             if (namedEntryId != 0) {
@@ -157,7 +158,7 @@ struct Player::Private : public QObject {
         path = entry.path;
         setPosition(0);
         setDuration(0);
-        if (remote::claimsRemote(path)) {
+        if (remote::claimsRemote(path) && !backend->playsRemote()) {
             // RM-READ: the backend is given no remote path. The entry starts as any other and
             // fails from the event loop (X-BACKEND, X-ERROR), for this entry only.
             backend->stop();

@@ -86,6 +86,13 @@ QString withStop(const QString &words)
 
 }
 
+// RM-PLAY (N-5b round 2): the one object that says a list changed.
+ServerListChanges *serverListChanges()
+{
+    static ServerListChanges one;
+    return &one;
+}
+
 ServerList::ServerList(QSettings *settings, KeyStore *keys)
     : m_settings(settings)
     , m_keys(keys)
@@ -194,6 +201,7 @@ QString ServerList::add(const QUrl &address, const QString &apiKey, ServerEntry 
     }
     if (added)
         *added = entry;
+    emit serverListChanges() -> changed();
     return { };
 }
 
@@ -210,6 +218,7 @@ QString ServerList::remove(const QString &serverKey)
         return QStringLiteral("The key could not be removed: %1").arg(withStop(error));
     m_settings->remove(serversGroup + QLatin1Char('/') + serverKey);
     m_settings->sync();
+    emit serverListChanges() -> changed();
     return { };
 }
 

@@ -63,6 +63,10 @@ bool moveTrack(library::Store &store, qint64 id, const QString &newPath, QString
     if (!known)
         return false;
     const QString clean = libraryPath(newPath);
+    // RM-URI (N-5b round 2): a path that claims remote is no place for a file; the row is left as
+    // it is.
+    if (clean.isEmpty() && !newPath.isEmpty())
+        return false;
     const auto otherRead = store.readByPath(clean);
     if (otherRead.failed()) {
         *refused = otherRead.words();

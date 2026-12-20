@@ -26,6 +26,10 @@
 #include "playlists/playliststore.h"
 #include "audio/devicebackend.h"
 #include "playback/threadedbackend.h"
+#include "remote/relay.h"
+#include "remote/relaysource.h"
+#include "remote/remote.h"
+#include "remote/servers.h"
 #include "shell/albumviewing.h"
 #include "shell/artistbrowsing.h"
 #include "shell/autoplaylistnodes.h"
@@ -255,9 +259,35 @@ int main(int argc, char *argv[])
     // PS-MAIN: the real sound. The backend keeps the sound on a thread of its own, and makes
     // what plays there (makeDeviceBackend). The playback shell is over the backend. On the way
     // out the playback shell goes first, while the backend still exists.
-    linuxbee::ThreadedAudioBackend backend(linuxbee::ui::makeDeviceBackend);
+    //
+    // RM-PLAY (N-5b): a remote song plays through one relay (listening, on 127.0.0.1) and one
+    // source over it and the catalogues. Both are made before the backend, so they outlive it and
+    // every tag read it starts, the next file's on its detached thread included (RemoteSource's
+    // lifetime), and go after it. The source's servers are set below, on this thread, once the key
+    // store exists; until then no server can be reached.
+    linuxbee::remote::Relay relay;
+    QString relayError;
+    if (!relay.listen(&relayError))
+        QTextStream(stderr) << QStringLiteral("linuxbee: Navidrome songs cannot be played: ")
+                            << relayError << '\n';
+    linuxbee::remote::RelaySource remoteSource(&relay,
+        [dataDir](const QString &serverKey,
+            const QString &songId) -> std::optional<linuxbee::LibraryTrack> {
+            // The catalogue of RemoteShell: <data>/remote/<key>/remote.db, read on a connection of
+            // this call's own, from whichever thread asks. A key that names no folder of its own
+            // reads nothing.
+            if (serverKey == QStringLiteral(".") || serverKey == QStringLiteral(".."))
+                return std::nullopt;
+            return linuxbee::remote::readCatalogueTrack(
+                dataDir + QStringLiteral("/remote/") + serverKey + QStringLiteral("/remote.db"),
+                serverKey, songId);
+        });
+    linuxbee::ThreadedAudioBackend backend(
+        [&remoteSource] { return linuxbee::ui::makeDeviceBackendWith(&remoteSource); });
     auto playback = std::make_unique<linuxbee::ui::PlaybackShell>(
         &window, &registry, library.get(), &shell, &backend, &settings, hooks.now);
+    // PS-TITLE, PS-ERROR (N-5b round 2): a remote song is named from the source's catalogue.
+    playback->setRemoteSource(&remoteSource);
 
     // SP-MAIN (docs/spec/scan-runner.md): the scan's row in the status bar and File > Stop Scan,
     // with the default question; declared after the shell whose runner it watches, so it goes
@@ -340,6 +370,26 @@ int main(int argc, char *argv[])
     // catalogues show at once; the servers are synced behind them. Declared after the shell and
     // the tools shell, so it goes before them.
     linuxbee::ui::RemoteShell remoteShell(&shell, &settings, remoteKeys, dataDir);
+    // RM-PLAY: the source's servers and their keys, read here, on the window's thread, where the
+    // settings and the key store live (never from the audio thread), as one snapshot: now that the
+    // key store exists, after each sync, and (N-5b round 2) after every add and remove the list
+    // makes, so that a server taken out in Preferences is asked nothing more from that moment.
+    auto giveServers = [&settings, remoteKeys, &remoteSource] {
+        const linuxbee::remote::ServerList list(&settings, remoteKeys);
+        QList<linuxbee::remote::Server> servers;
+        for (const linuxbee::remote::ServerEntry &entry : list.servers()) {
+            QString error;
+            if (const auto server = list.server(entry.key, &error))
+                servers.append(*server);
+        }
+        remoteSource.setServers(servers);
+    };
+    giveServers();
+    QObject::connect(&remoteShell, &linuxbee::ui::RemoteShell::synced, &remoteShell,
+        [giveServers](const QString &, bool) { giveServers(); });
+    QObject::connect(linuxbee::remote::serverListChanges(),
+        &linuxbee::remote::ServerListChanges::changed, &remoteShell,
+        [giveServers] { giveServers(); });
     remoteShell.syncAll();
     window.show();
 
