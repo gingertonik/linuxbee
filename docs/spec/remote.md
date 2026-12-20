@@ -697,6 +697,37 @@ and holds it.
     (PS-TITLE, PS-ERROR; the shell is given the source, `PlaybackShell::setRemoteSource`). A song the
     catalogue does not name is `a Navidrome song`: never its id.
 
+## RM-PLAYS
+
+(N-6; design 14, section 5.1.) What linuxBee tells Navidrome of what was heard, by `scrobble`, a form POST with
+the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), and nothing for a local file
+(linuxBee has no Last.fm of its own; the server forwards, per its own switch).
+- **Now playing:** when a remote song becomes the current entry, `scrobble` with `submission=false`. It is never
+  queued and never sent again: a stale now-playing is worth nothing.
+- **A play:** when X-COUNT counts a remote song as played, the play is written to its server's queue (the
+  `pending` table of `<data>/remote/<key>/remote.db`, beside the catalogue) **before anything else is done with
+  it**, then sent as `scrobble` with `submission=true` and `time`, in ms since 1970: **when the play began**.
+  That is when its entry became current, or, under Repeat One, when the pass before it was counted. A skip,
+  or a play counted as neither, is sent nothing.
+- **Once per play:** X-COUNT decides once; a gapless join counts the song that ended once; Repeat One once
+  per pass.
+- **In order:** a server's queue is sent oldest first, one send at a time. A play counted while the server is
+  not reached (or not in the snapshot) is kept and sent later, unchanged, in its place.
+- **No answer** (the request went out and nothing came back, or the server was not reached): the same play is
+  sent again after a wait (30 s), **unchanged**, the same id and `time`, before any later play. The owner chose
+  this on 12-09: no play is lost, and a play may then count twice on the server.
+- **A refused key** (RM-AUTH): that server is asked nothing more until the program starts again; its queue is
+  kept.
+- **A vanished id:** Navidrome takes a `scrobble` for an id it does not hold and drops it, so before a play is
+  sent its id is looked for in the catalogue. Not there, the song is looked for again, by (album id, disc,
+  track), then by (album, album artist, disc, track, title), as they were when the play was counted. Found: the
+  play is sent with the id found. Not found: the play is **kept, never sent**, and said: `1 play could not be
+  sent: its song is no longer on the server` (`2 plays could not be sent: their songs are no longer on the
+  server`). A catalogue that holds no song yet looks nothing up. (The MBID, the design's first match, is not in
+  the catalogue: it comes with N-7's pins.)
+- **A crash** after a play is counted loses nothing: the queue is read again at start, and the window sends
+  it then, and after every sync and every change of the server list.
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.

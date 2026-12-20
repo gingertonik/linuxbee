@@ -96,6 +96,9 @@ public:
     int cutAtPercent = -1;
     int refuseForMs = 0;
     int streamDelayMs = 0;
+    // (N-6) `scrobble` is answered ok, for any id, as Navidrome does. The first `silentSubmissions` scrobbles with
+    // submission=true are read (and recorded) and then closed with no answer: a send whose fate is unknown.
+    int silentSubmissions = 0;
     // (N-5a) the bytes the stream answers still open have not yet handed to the system: a client that
     // reads no more holds the server back only if the relay between them stops reading too.
     qint64 streamUnsent() const
@@ -378,6 +381,14 @@ private:
             return stream(socket, r);
         if (r.endpoint == QLatin1String("ping"))
             return reply(socket, {});
+        if (r.endpoint == QLatin1String("scrobble")) { // (N-6)
+            if (q.queryItemValue(QStringLiteral("submission")) != QLatin1String("false") && silentSubmissions > 0) {
+                --silentSubmissions;
+                socket->abort();
+                return;
+            }
+            return reply(socket, {});
+        }
         if (r.endpoint == QLatin1String("getScanStatus"))
             return reply(socket,
                 { { QStringLiteral("scanStatus"),
