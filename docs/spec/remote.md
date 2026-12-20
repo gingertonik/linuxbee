@@ -598,6 +598,14 @@ reset) is not passed on at once.
   never spliced on: the client's answer ends before its length and the address fails, as past 15 s.
 - (N-5a round 2) **A break before the first byte** of the body is a break like any other: the relay
   asks again with `Range: bytes=0-`.
+- (N5A-LOCKS) **A weak `ETag`** (`W/"..."`) is kept beside the validator and compared too: a resumed
+  answer whose `ETag`, weak or strong, differs from the first one's is never spliced on. A weak tag is
+  never sent in `If-Range` (RFC 9110 lets a server match only a strong one there, so an unchanged song
+  would come back whole and fail).
+- (N5A-LOCKS) **An answer of unknown length** (chunked, with no `Content-Length`: a transcode's can be)
+  is not resumed after a break: with no total, nothing shows that a resume is the same song. The
+  address fails; the client's answer, which has no length either, may look whole, and the engine asks
+  the address's state at every end (RM-PLAY).
 - (N-5a round 2) **The resume time runs from the first break** until bytes flow again; headers alone
   do not stop it. The relay asks again from the next byte it has passed on to the client, never from
   what it had read and not yet passed on.

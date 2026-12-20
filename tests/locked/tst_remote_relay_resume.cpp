@@ -326,6 +326,7 @@ void RemoteRelayResumeTest::aSlowReaderGetsEveryByteAcrossABreak()
     client.connectToHost(QHostAddress::LocalHost, relay.port());
     QVERIFY(client.waitForConnected(3000));
     client.setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, 64 * 1024);
+    client.setReadBufferSize(64 * 1024); // (N5A-LOCKS) Qt's own buffer bounded too: a slow player, not a sink
     client.write("GET " + QUrl(a).path().toLatin1() + " HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
     QByteArray got;
     QElapsedTimer clock;
