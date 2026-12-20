@@ -56,6 +56,12 @@ QString unreachedWords()
     return QStringLiteral("The server could not be reached.");
 }
 
+// RM-PLAY (N-5b round 2): the server answered, and it no longer has the song.
+QString goneWords()
+{
+    return QStringLiteral("The song is no longer on the server.");
+}
+
 bool sameServer(const Server &a, const Server &b)
 {
     return a.key == b.key && a.address == b.address && a.apiKey == b.apiKey;
@@ -233,6 +239,8 @@ int subsonicError(const QByteArray &body)
                                   .toObject();
     return error.value(QLatin1String("code")).toInt(0);
 }
+
+constexpr int kSongNotFound = 70; // Subsonic: the data was not found
 
 bool keyRefused(const QByteArray &body)
 {
@@ -908,7 +916,10 @@ void Conn::finishBad()
     const bool refused = keyRefused(badBody);
     if (refused)
         e->shared->refuse(server);
-    fail(refused ? refusedWords() : unreachedWords());
+    // RM-PLAY (round 2): the server's error 70 is its answer that the song is gone, which is not
+    // "could not be reached" and not a refusal of the key.
+    const bool gone = !refused && subsonicError(badBody) == kSongNotFound;
+    fail(refused ? refusedWords() : gone ? goneWords() : unreachedWords());
 }
 
 // Pass on what the server has given, as far as the client takes it (RM-RELAY, at most 8 MiB held).

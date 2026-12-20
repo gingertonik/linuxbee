@@ -286,6 +286,8 @@ int main(int argc, char *argv[])
         [&remoteSource] { return linuxbee::ui::makeDeviceBackendWith(&remoteSource); });
     auto playback = std::make_unique<linuxbee::ui::PlaybackShell>(
         &window, &registry, library.get(), &shell, &backend, &settings, hooks.now);
+    // PS-TITLE, PS-ERROR (N-5b round 2): a remote song is named from the source's catalogue.
+    playback->setRemoteSource(&remoteSource);
 
     // SP-MAIN (docs/spec/scan-runner.md): the scan's row in the status bar and File > Stop Scan,
     // with the default question; declared after the shell whose runner it watches, so it goes
@@ -370,7 +372,8 @@ int main(int argc, char *argv[])
     linuxbee::ui::RemoteShell remoteShell(&shell, &settings, remoteKeys, dataDir);
     // RM-PLAY: the source's servers and their keys, read here, on the window's thread, where the
     // settings and the key store live (never from the audio thread), as one snapshot: now that the
-    // key store exists, and after each sync (which also follows a server taken out of the list).
+    // key store exists, after each sync, and (N-5b round 2) after every add and remove the list
+    // makes, so that a server taken out in Preferences is asked nothing more from that moment.
     auto giveServers = [&settings, remoteKeys, &remoteSource] {
         const linuxbee::remote::ServerList list(&settings, remoteKeys);
         QList<linuxbee::remote::Server> servers;
@@ -384,6 +387,9 @@ int main(int argc, char *argv[])
     giveServers();
     QObject::connect(&remoteShell, &linuxbee::ui::RemoteShell::synced, &remoteShell,
         [giveServers](const QString &, bool) { giveServers(); });
+    QObject::connect(linuxbee::remote::serverListChanges(),
+        &linuxbee::remote::ServerListChanges::changed, &remoteShell,
+        [giveServers] { giveServers(); });
     remoteShell.syncAll();
     window.show();
 

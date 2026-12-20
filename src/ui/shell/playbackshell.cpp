@@ -8,6 +8,7 @@
 #include "actions/actionregistry.h"
 #include "mainwindow/mainwindow.h"
 #include "navigator/navigatorpanel.h"
+#include "playback/remotesource.h"
 #include "playerbar/playerbar.h"
 #include "remote/remote.h"
 #include "shell/libraryshell.h"
@@ -15,6 +16,21 @@
 #include "sound/replaygain.h"
 
 namespace linuxbee::ui {
+
+namespace {
+
+// PS-TITLE: "Artist - Title", every artist joined as the tag reader joins them; the title alone
+// without an artist; empty without a title.
+QString nameOf(const TrackTags &tags)
+{
+    const QString title = tags.first(QStringLiteral("Title"));
+    if (title.isEmpty())
+        return { };
+    const QString artist = tags.joined(QStringLiteral("Artist"));
+    return artist.isEmpty() ? title : artist + QStringLiteral(" - ") + title;
+}
+
+}
 
 struct PlaybackShell::Private {
     Library *library = nullptr;
@@ -26,6 +42,7 @@ struct PlaybackShell::Private {
     PlayQueue *queue = nullptr;
     Player *player = nullptr;
     AudioBackend *backend = nullptr; // asked at each play request whether it plays remote (RM-PLAY)
+    RemoteSource *remoteSource = nullptr; // not owned: names a remote song from its catalogue
     PlayerBar *bar = nullptr;
     PendingPlays *pending = nullptr;
     QString lastMessage;
@@ -303,8 +320,17 @@ PlaybackShell::PlaybackShell(MainWindow *window, ActionRegistry *actions, Librar
     // PS-ERROR: the status bar says which file failed and why. Nothing is counted.
     connect(d->player, &Player::playbackError, this,
         [this](const QString &path, const QString &message) {
-            d->lastMessage = QStringLiteral("Cannot play ") + QFileInfo(path).fileName()
-                + QStringLiteral(": ") + message;
+            // (N-5b round 2) A remote song is named as its catalogue holds it, else "a Navidrome
+            // song": never by its id.
+            QString name;
+            if (remote::claimsRemote(path)) {
+                name = titleFor(path);
+                if (name.isEmpty())
+                    name = QStringLiteral("a Navidrome song");
+            } else {
+                name = QFileInfo(path).fileName();
+            }
+            d->lastMessage = QStringLiteral("Cannot play ") + name + QStringLiteral(": ") + message;
             d->window->statusBar()->showMessage(d->lastMessage);
         });
 }
@@ -339,15 +365,22 @@ QString PlaybackShell::titleFor(const QString &path) const
     // PS-TITLE: "Artist - Title", every artist joined as the tag reader joins
     // them; the title alone without an artist; empty without a title.
     // L-READFAIL 3: a title that cannot be read is empty, as for a path the library does not know.
+    // (N-5b round 2) A remote path is asked of the source's catalogue and never of the library.
+    if (remote::claimsRemote(path)) {
+        if (!d->remoteSource)
+            return { };
+        const ReadResult held = d->remoteSource->tags(path);
+        return held.status == ReadResult::Status::Ok ? nameOf(held.tags) : QString();
+    }
     const auto look = d->library->readTrackByPath(path);
     if (look.failed() || !look.value())
         return { };
-    const auto &track = look.value();
-    const QString title = track->tags.first(QStringLiteral("Title"));
-    if (title.isEmpty())
-        return { };
-    const QString artist = track->tags.joined(QStringLiteral("Artist"));
-    return artist.isEmpty() ? title : artist + QStringLiteral(" - ") + title;
+    return nameOf(look.value()->tags);
+}
+
+void PlaybackShell::setRemoteSource(RemoteSource *source)
+{
+    d->remoteSource = source;
 }
 
 QString PlaybackShell::lastMessage() const

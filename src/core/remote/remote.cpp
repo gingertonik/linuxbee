@@ -708,7 +708,9 @@ ReadOutcome readSongOnce(const QString &databasePath, const QString &serverKey,
     {
         QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
         db.setDatabaseName(databasePath);
-        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY")); // never makes the file
+        // Never makes the file. The driver waits for nothing (Qt's own is 5 s): the 2 s loop in
+        // readCatalogueTrack is the wait (RM-PLAY, N-5b round 2).
+        db.setConnectOptions(QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=0"));
         if (!db.open()) {
             outcome = isBusy(db.lastError()) ? ReadOutcome::Busy : ReadOutcome::Failed;
         } else {
