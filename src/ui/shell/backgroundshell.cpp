@@ -3,6 +3,8 @@
 #include "desktop/mprisservice.h"
 #include "library/foldermonitor.h"
 #include "mainwindow/mainwindow.h"
+#include "playback/remotesource.h"
+#include "remote/remote.h"
 #include "shell/playbackshell.h"
 #include "shell/scanrunner.h"
 
@@ -116,8 +118,22 @@ BackgroundShell::BackgroundShell(MainWindow *window, Library *library, PlaybackS
         if (quit)
             quit();
     };
-    mpris.describe = [library](const QString &path) {
+    mpris.describe = [library, playback](const QString &path) {
         MprisService::Track track;
+        // (N-5c, RM-SHOW) a remote song is named by its catalogue, through the playback shell's
+        // source, and never asked of the library.
+        if (remote::claimsRemote(path)) {
+            RemoteSource *const source = playback->remoteSource();
+            if (source) {
+                const ReadResult held = source->tags(path);
+                if (held.status == ReadResult::Status::Ok) {
+                    track.title = held.tags.first(QStringLiteral("Title"));
+                    track.artists = held.tags.fields.value(QStringLiteral("Artist"));
+                    track.album = held.tags.first(QStringLiteral("Album"));
+                }
+            }
+            return track;
+        }
         // L-READFAIL 3: a description that cannot be read is empty, as for an unknown path.
         const auto look = library->readTrackByPath(path);
         if (!look.failed() && look.value()) {

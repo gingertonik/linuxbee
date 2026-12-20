@@ -1,6 +1,7 @@
 #include "playerbar/playerbar_p.h"
 
 #include "actions/actionregistry.h"
+#include "remote/remote.h"
 
 #include <QAbstractSlider>
 #include <QFileInfo>
@@ -16,6 +17,15 @@
 namespace linuxbee::ui {
 
 namespace {
+
+// PB-TITLE: the file's name without folder and extension; for a remote path (RM-SHOW) `Navidrome
+// song`.
+QString fallbackTitle(const QString &path)
+{
+    if (remote::claimsRemote(path))
+        return PlayerBar::tr("Navidrome song");
+    return QFileInfo(path).completeBaseName();
+}
 
 // A time in ms as the seek bar's int range: clamped to 0 and to the largest int.
 int sliderValue(qint64 ms)
@@ -148,9 +158,10 @@ PlayerBar::PlayerBar(Player *player, PlayQueue *queue, ActionRegistry *actions, 
     connect(p, &Player::stateChanged, this, [this] { showState(); });
     connect(p, &Player::durationChanged, this, [this](qint64 ms) { showLength(ms); });
     // PB-TITLE: the file's name without folder and extension, lasting until the next track.
-    d->titleLabel->setText(QFileInfo(p->currentPath()).completeBaseName());
+    // (N-5c, RM-SHOW) a remote song has no file name: its fallback is never its id.
+    d->titleLabel->setText(fallbackTitle(p->currentPath()));
     connect(p, &Player::trackChanged, this, [this](const QString &path) {
-        d->titleLabel->setText(QFileInfo(path).completeBaseName());
+        d->titleLabel->setText(fallbackTitle(path));
         showLength(0); // PB-STATE: a new track starts with its length unknown
     });
     showLength(p->durationMs());

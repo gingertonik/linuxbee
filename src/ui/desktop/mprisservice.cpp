@@ -1,5 +1,6 @@
 #include "desktop/mprisservice.h"
 
+#include <QCoreApplication>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDBusObjectPath>
@@ -7,6 +8,7 @@
 #include <QUrl>
 
 #include "desktop/mprisservice_p.h"
+#include "remote/remote.h"
 
 // Being on the bus: MP-START, MP-ROOT, MP-METADATA and MP-CHANGED. The
 // requests themselves are in mprisadaptors.cpp.
@@ -98,12 +100,18 @@ QVariantMap metadataOf(const DesktopState &state)
         return map;
     }
     map.insert(kTrackIdKey, QVariant::fromValue(QDBusObjectPath(currentTrackIdOf(state))));
-    map.insert(kUrlKey, fileUrl(path));
+    // (N-5c, RM-SHOW) a remote song is no file: no url, and its id is never a value.
+    const bool isRemote = remote::claimsRemote(path);
+    if (!isRemote)
+        map.insert(kUrlKey, fileUrl(path));
 
     MprisService::Track known;
     if (state.hooks.describe)
         known = state.hooks.describe(path);
-    map.insert(kTitleKey, known.title.isEmpty() ? QFileInfo(path).completeBaseName() : known.title);
+    const QString fallbackTitle = isRemote
+        ? QCoreApplication::translate("linuxbee::ui::MprisService", "Navidrome song")
+        : QFileInfo(path).completeBaseName();
+    map.insert(kTitleKey, known.title.isEmpty() ? fallbackTitle : known.title);
     if (!known.artists.isEmpty())
         map.insert(kArtistKey, known.artists);
     if (!known.album.isEmpty())
