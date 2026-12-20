@@ -11,6 +11,9 @@
 #include <QFile>
 #include <QHash>
 #include <QProcess>
+#include <QMutex>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -215,6 +218,8 @@ private slots:
     void aSongNoCatalogueHoldsFails();
     void withNoSourceARemotePathFails();
     void aRefusedKeyIsSaidAndAskedOnce();
+    void everyAddressIsReleased();
+    void aSongGoneFromTheServerIsSaidSo();
     void aServerNotInTheSnapshotIsNotReached();
 
 private:
@@ -232,7 +237,7 @@ void AudioEngineRemoteTest::initTestCase()
     QVERIFY(piece(a, 0, 123457)); // 2.8 s
     QVERIFY(piece(b, 123457, 211657)); // 2.0 s
     c = m_dir.filePath(s(u"c.flac"));
-    QVERIFY(noiseFile(c, 10)); // about 340 KB
+    QVERIFY(noiseFile(c, 30)); // about 1 MB; past 4 MiB of PCM, so ffmpeg is held alive (AE-MEMORY)
     decA = decode(a);
     decB = decode(b);
     QCOMPARE(decA.size(), qsizetype(123457 * 8));
@@ -378,7 +383,9 @@ void AudioEngineRemoteTest::theKeyIsInNoArgumentOfFfmpeg()
     sink.instant = false; // held full: ffmpeg waits, alive
     FfmpegAudioBackend engine(&sink);
     engine.setRemoteSource(r.source.get());
-    engine.load(r.uri(u"s0"));
+    // (round 2) the 30 s noise: it decodes past the 4 MiB at which the engine holds ffmpeg (AE-MEMORY), so
+    // ffmpeg is alive when the row looks. a.flac decoded whole before that under ASan (the review: 14 of 20).
+    engine.load(r.uri(u"s2"));
     engine.play();
     QTRY_VERIFY_WITH_TIMEOUT(sink.queued >= sink.capacity, 10000);
     const QStringList lines = ffmpegChildren();
@@ -472,6 +479,114 @@ void AudioEngineRemoteTest::aServerNotInTheSnapshotIsNotReached()
     QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 10000);
     QCOMPARE(failed.first().at(0).toString(), s(u"The server could not be reached."));
     QVERIFY(r.fake.requestsTo(s(u"stream")).isEmpty());
+}
+
+namespace {
+
+// (round 2) A source over the relay source that keeps every address it opened and released.
+class Recording : public RemoteSource {
+public:
+    explicit Recording(RemoteSource *in)
+        : in(in)
+    {
+    }
+    QString open(const QString &path, QString *error) override
+    {
+        const QString a = in->open(path, error);
+        QMutexLocker hold(&lock);
+        if (!a.isEmpty())
+            opened.append(a);
+        return a;
+    }
+    QString failure(const QString &a) const override { return in->failure(a); }
+    void release(const QString &a) override
+    {
+        {
+            QMutexLocker hold(&lock);
+            released.append(a);
+        }
+        in->release(a);
+    }
+    void prefetch(const QString &path) override { in->prefetch(path); }
+    ReadResult tags(const QString &path) const override { return in->tags(path); }
+    QStringList openNow() const
+    {
+        QMutexLocker hold(&lock);
+        QStringList out;
+        for (const QString &a : opened)
+            if (!released.contains(a))
+                out.append(a);
+        return out;
+    }
+    qsizetype openedCount() const
+    {
+        QMutexLocker hold(&lock);
+        return opened.size();
+    }
+    RemoteSource *in;
+    mutable QMutex lock;
+    QStringList opened, released;
+};
+
+int statusOf(const QString &address)
+{
+    QNetworkAccessManager net;
+    QNetworkReply *reply = net.get(QNetworkRequest(QUrl(address)));
+    QSignalSpy done(reply, &QNetworkReply::finished);
+    done.wait(5000);
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    reply->abort();
+    delete reply;
+    return status;
+}
+
+}
+
+void AudioEngineRemoteTest::everyAddressIsReleased()
+{
+    // RM-PLAY (round 2, the review's X3): every address the engine opens is released when its ffmpeg is done
+    // with it: after a seek, a next file, and a stop. A released address answers 404.
+    Remote r;
+    QVERIFY(r.start(a, b, c));
+    Recording rec(r.source.get());
+    RecordingSink sink;
+    FfmpegAudioBackend engine(&sink);
+    engine.setRemoteSource(&rec);
+    QSignalSpy position(&engine, &AudioBackend::positionChanged);
+    engine.load(r.uri(u"s2"));
+    engine.play();
+    QTRY_VERIFY_WITH_TIMEOUT(position.count() > 0, 10000);
+    engine.seek(5000);
+    QTRY_VERIFY_WITH_TIMEOUT(rec.openedCount() >= 2, 10000);
+    QTest::qWait(300);
+    engine.load(r.uri(u"s0"));
+    engine.play();
+    QTRY_VERIFY_WITH_TIMEOUT(rec.openedCount() >= 3, 10000);
+    QTest::qWait(300);
+    engine.stop();
+    QTRY_VERIFY2_WITH_TIMEOUT(rec.openNow().isEmpty(), qPrintable(rec.openNow().join(u' ')), 5000);
+    for (const QString &address : rec.opened)
+        QCOMPARE(statusOf(address), 404);
+}
+
+void AudioEngineRemoteTest::aSongGoneFromTheServerIsSaidSo()
+{
+    // RM-RELAY (round 2): the catalogue holds s0, but the server no longer does (it answers Subsonic's error 70,
+    // "the requested data was not found"). The words say so, not that the server could not be reached.
+    Remote r;
+    QVERIFY(r.start(a, b, c));
+    r.fake.songs.removeFirst(); // s0
+    RecordingSink sink;
+    FfmpegAudioBackend engine(&sink);
+    engine.setRemoteSource(r.source.get());
+    QSignalSpy failed(&engine, &AudioBackend::failed);
+    QSignalSpy ended(&engine, &AudioBackend::ended);
+    engine.load(r.uri(u"s0"));
+    engine.play();
+    QTRY_COMPARE_WITH_TIMEOUT(failed.count(), 1, 10000);
+    QCOMPARE(failed.first().at(0).toString(), s(u"The song is no longer on the server."));
+    QCOMPARE(ended.count(), 0);
+    QVERIFY(!r.relay.refused(r.server()));
 }
 
 QTEST_MAIN(AudioEngineRemoteTest)

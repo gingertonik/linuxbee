@@ -33,6 +33,9 @@ public:
     void setNext(const QString &path, double, quint64) override { log.append(QStringLiteral("next ") + path); }
     void clearNext() override { log.append(QStringLiteral("clear")); }
     bool playsRemote() const override { return true; }
+    // (round 2) a test makes the backend speak
+    void say(qint64 duration, qint64 position) { emit durationChanged(duration); emit positionChanged(position); }
+    void fail(const QString &words) { emit failed(words); }
 };
 
 }
@@ -42,6 +45,7 @@ class PlayerRemoteTest : public QObject {
 private slots:
     void aRemoteEntryIsLoadedAndNamedNext();
     void aRemoteEntryIsNotFailedByThePlayer();
+    void aFailedRemoteSongIsNeverCounted();
 };
 
 void PlayerRemoteTest::aRemoteEntryIsLoadedAndNamedNext()
@@ -72,6 +76,29 @@ void PlayerRemoteTest::aRemoteEntryIsNotFailedByThePlayer()
     QTest::qWait(200);
     QCOMPARE(errors.count(), 0);
     QCOMPARE(player.state(), Player::State::Playing);
+}
+
+void PlayerRemoteTest::aFailedRemoteSongIsNeverCounted()
+{
+    // X-ERROR, RM-PLAY (round 2, the review's X1): a remote song that fails is reported and never counted,
+    // however much of it was heard (here 50 s of 60, past any count's mark).
+    PlayQueue queue;
+    RemoteTape tape;
+    Player player(&queue, &tape);
+    QSignalSpy plays(&player, &Player::playCounted);
+    QSignalSpy skips(&player, &Player::skipCounted);
+    QSignalSpy errors(&player, &Player::playbackError);
+    queue.playNow({ remote::songUri(s(u"n1"), s(u"s1")), remote::songUri(s(u"n1"), s(u"s2")) }, 0);
+    QTRY_VERIFY_WITH_TIMEOUT(tape.log.contains(QStringLiteral("play")), 5000);
+    for (qint64 at = 0; at <= 50000; at += 250) {
+        tape.say(60000, at);
+        QTest::qWait(1);
+    }
+    tape.fail(s(u"The server could not be reached."));
+    QTRY_COMPARE_WITH_TIMEOUT(errors.count(), 1, 5000);
+    QTest::qWait(200);
+    QCOMPARE(plays.count(), 0);
+    QCOMPARE(skips.count(), 0);
 }
 
 QTEST_MAIN(PlayerRemoteTest)

@@ -60,6 +60,7 @@ private slots:
     void aSongIsReadAsTheCatalogueHoldsIt();
     void nothingIsMadeOrFoundWhereThereIsNothing();
     void aReadWaitsOutAWriter();
+    void aReadGivesUpAfterTwoSeconds();
 };
 
 void RemoteCatalogueReadTest::aSongIsReadAsTheCatalogueHoldsIt()
@@ -130,6 +131,41 @@ void RemoteCatalogueReadTest::aReadWaitsOutAWriter()
         writer.close();
     }
     QSqlDatabase::removeDatabase(s(u"writer"));
+}
+
+void RemoteCatalogueReadTest::aReadGivesUpAfterTwoSeconds()
+{
+    // RM-PLAY (round 2): the wait is 2 s, not the database driver's own (Qt's is 5 s): a writer holding the
+    // catalogue for 3.5 s makes a read give up, finding nothing, after about 2 s, so the engine's thread is
+    // never held longer.
+    QTemporaryDir dir;
+    const QString path = dir.filePath(s(u"remote.db"));
+    FakeSubsonic fake;
+    QVERIFY(synced(fake, path));
+    {
+        QSqlDatabase writer = QSqlDatabase::addDatabase(s(u"QSQLITE"), s(u"writer2"));
+        writer.setDatabaseName(path);
+        QVERIFY(writer.open());
+        QSqlQuery q(writer);
+        QVERIFY(q.exec(s(u"BEGIN EXCLUSIVE")));
+        QVERIFY(q.exec(s(u"UPDATE songs SET title = title")));
+        std::optional<LibraryTrack> got;
+        qint64 took = -1;
+        std::thread reader([&] {
+            QElapsedTimer t;
+            t.start();
+            got = readCatalogueTrack(path, s(u"n1"), s(u"s2"));
+            took = t.elapsed();
+        });
+        QTest::qWait(3500);
+        const bool committed = q.exec(s(u"COMMIT"));
+        reader.join();
+        QVERIFY(committed);
+        QVERIFY2(!got.has_value(), qPrintable(QString::number(took)));
+        QVERIFY2(took >= 1500 && took <= 3200, qPrintable(QString::number(took)));
+        writer.close();
+    }
+    QSqlDatabase::removeDatabase(s(u"writer2"));
 }
 
 QTEST_MAIN(RemoteCatalogueReadTest)

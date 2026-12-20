@@ -19,6 +19,12 @@ it is (no format or length is assumed). `isRemote(path)` is true for exactly suc
 `parseSongUri` gives the two parts back. Every local path in the library is absolute and clean, so it starts with
 `/`, and no local path is ever taken as remote.
 
+(N-5b round 2) **A song id is opaque.** It may hold any character a server sends (`/`, `..`, `%2f` among
+them), and it is never joined to a path nor read as one: it goes to the server only as the value of `id`.
+So a remote path never reaches a local file, however its id is spelt: **the library** takes it for no
+file (a look-up by path finds nothing, and a play or skip of it changes no row), and the tag reader and
+the cover finder never read it (RM-READ).
+
 ## RM-STORE
 
 One server's catalogue is one SQLite file of its own, never the library's file: the songs, the
@@ -664,6 +670,24 @@ and holds it.
   `playsRemote()` as its engine does (AT-REMOTE), so the player and the shell hand it remote paths.
 - **Lifetime:** the source outlives the backend and every tag read the backend started, the next file's
   on its detached thread included. The window keeps it until the program ends.
+
+**Round 2 (N-5b round 2):**
+- **Counts:** a remote song's play or skip changes nothing local: the player counts it (X-LISTEN) and
+  the library takes it for no file (RM-URI). Counting on the server (Navidrome's play count, a
+  scrobble) is N-6. A remote song that fails is never counted, however much was heard (X-ERROR).
+- **The list's changes:** `serverListChanges()` is told after every add and remove a `ServerList`
+  makes, and the window rebuilds its snapshot from it at once: a server removed in Preferences is asked
+  nothing more, and given its key no more, from that moment (not only after a sync).
+- **Releasing:** every address the engine opens is released when its ffmpeg is done with it (an end, a
+  seek, a next file, a stop); the relay then answers it 404.
+- **The 2 s wait** is linuxBee's own: `readCatalogueTrack` gives up after about 2 s of a writer's lock,
+  whatever the database driver's own wait (Qt's is 5 s), so the engine's thread is never held longer.
+- **Words:**
+  - a song the server no longer has (Subsonic's error 70 to `stream`): `The song is no longer on the
+    server.` The server answered, so it is not "could not be reached", and the key is not refused;
+  - a failure, and the bar's title, name a remote song as its catalogue holds it, `Artist - Title`
+    (PS-TITLE, PS-ERROR; the shell is given the source, `PlaybackShell::setRemoteSource`). A song the
+    catalogue does not name is `a Navidrome song`: never its id.
 
 ## Not in this version
 

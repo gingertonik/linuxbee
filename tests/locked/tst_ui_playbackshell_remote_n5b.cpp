@@ -15,7 +15,9 @@
 #include "actions/actionregistry.h"
 #include "mainwindow/mainwindow.h"
 #include "playlists/playliststore.h"
+#include "playback/remotesource.h"
 #include "remote/remote.h"
+#include "tags/tagreader.h"
 #include "shell/libraryshell.h"
 #include "shell/playbackshell.h"
 
@@ -41,6 +43,21 @@ public:
     void setVolume(double) override { }
     void setNext(const QString &path, double, quint64) override { log.append(QStringLiteral("next ") + path); }
     bool playsRemote() const override { return true; }
+    void fail(const QString &words) { emit failed(words); } // (round 2)
+};
+
+// (round 2) A catalogue of one song, s1, with basic.flac's tags.
+class OneSong : public RemoteSource {
+public:
+    ReadResult held;
+    QString open(const QString &, QString *) override { return {}; }
+    QString failure(const QString &) const override { return {}; }
+    void release(const QString &) override { }
+    void prefetch(const QString &) override { }
+    ReadResult tags(const QString &path) const override
+    {
+        return path == remote::songUri(QStringLiteral("n1"), QStringLiteral("s1")) ? held : ReadResult { };
+    }
 };
 
 struct Rig {
@@ -100,6 +117,8 @@ class PlaybackShellRemoteN5bTest : public QObject {
 private slots:
     void aRemoteRowPlaysTheListAsGiven();
     void aLocalRowPlaysTheListAsGivenToo();
+    void aRemoteSongIsNamedByItsCatalogueTitle();
+    void aRemoteSongIsNeverNamedByItsId();
 };
 
 void PlaybackShellRemoteN5bTest::aRemoteRowPlaysTheListAsGiven()
@@ -123,6 +142,39 @@ void PlaybackShellRemoteN5bTest::aLocalRowPlaysTheListAsGivenToo()
     QTRY_COMPARE(r.play->queue()->currentPath(), r.a);
     QCOMPARE(r.queued(), list);
     QTRY_VERIFY(r.tape.log.contains(QStringLiteral("load ") + r.a));
+}
+
+void PlaybackShellRemoteN5bTest::aRemoteSongIsNamedByItsCatalogueTitle()
+{
+    // PS-TITLE, PS-ERROR (round 2): a remote song is named as its catalogue holds it, "Artist - Title", in the
+    // bar and in the words of a failure.
+    Rig r;
+    OneSong source;
+    source.held = readTags(r.a);
+    QCOMPARE(source.held.status, ReadResult::Status::Ok);
+    const QString title = source.held.tags.first(QStringLiteral("Title"));
+    const QString artist = source.held.tags.joined(QStringLiteral("Artist"));
+    QVERIFY(!title.isEmpty() && !artist.isEmpty());
+    r.play->setRemoteSource(&source);
+    QCOMPARE(r.play->titleFor(r.uri(u"s1")), artist + s(u" - ") + title);
+    emit r.lib->playRequested({ r.uri(u"s1") }, 0);
+    QTRY_VERIFY(r.tape.log.contains(QStringLiteral("load ") + r.uri(u"s1")));
+    r.tape.fail(s(u"The server could not be reached."));
+    QTRY_COMPARE(r.play->lastMessage(),
+        s(u"Cannot play ") + artist + s(u" - ") + title + s(u": The server could not be reached."));
+}
+
+void PlaybackShellRemoteN5bTest::aRemoteSongIsNeverNamedByItsId()
+{
+    // PS-ERROR (round 2): a song the catalogue does not name is "a Navidrome song", never its id.
+    Rig r;
+    OneSong source;
+    r.play->setRemoteSource(&source);
+    emit r.lib->playRequested({ r.uri(u"zq9") }, 0);
+    QTRY_VERIFY(r.tape.log.contains(QStringLiteral("load ") + r.uri(u"zq9")));
+    r.tape.fail(s(u"The song is no longer on the server."));
+    QTRY_COMPARE(r.play->lastMessage(), s(u"Cannot play a Navidrome song: The song is no longer on the server."));
+    QVERIFY(r.play->titleFor(r.uri(u"zq9")).isEmpty());
 }
 
 QTEST_MAIN(PlaybackShellRemoteN5bTest)

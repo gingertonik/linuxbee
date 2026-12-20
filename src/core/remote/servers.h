@@ -65,6 +65,16 @@ struct ServerEntry {
     State state = State::NotChecked;
 };
 
+// RM-PLAY (N-5b round 2): told after a ServerList adds or removes a server, on the thread that did
+// it, so that what plays from the list follows it at once (the window's source snapshot). One for
+// the program.
+class ServerListChanges : public QObject {
+    Q_OBJECT
+signals:
+    void changed();
+};
+ServerListChanges *serverListChanges();
+
 // RM-SAVE: the server list, kept in the settings (never with a key) and the key store.
 class ServerList {
 public:
