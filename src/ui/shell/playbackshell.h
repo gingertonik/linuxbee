@@ -46,6 +46,7 @@ public:
     // owned; it must outlive the shell). Without one, or for a song it does not name, a remote song
     // has no title.
     void setRemoteSource(RemoteSource *source);
+    RemoteSource *remoteSource() const; // (N-5c) what was set; null before (MP-METADATA reads it)
 
     void saveState(); // PS-STORE
 
