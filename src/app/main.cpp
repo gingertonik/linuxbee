@@ -26,6 +26,7 @@
 #include "playlists/playliststore.h"
 #include "audio/devicebackend.h"
 #include "playback/threadedbackend.h"
+#include "remote/plays.h"
 #include "remote/relay.h"
 #include "remote/relaysource.h"
 #include "remote/remote.h"
@@ -374,7 +375,20 @@ int main(int argc, char *argv[])
     // settings and the key store live (never from the audio thread), as one snapshot: now that the
     // key store exists, after each sync, and (N-5b round 2) after every add and remove the list
     // makes, so that a server taken out in Preferences is asked nothing more from that moment.
-    auto giveServers = [&settings, remoteKeys, &remoteSource] {
+    // RM-PLAYS (N-6): what is heard of a Navidrome song goes to its server: now-playing, and each
+    // counted play through the queue of <data>/remote/<key>/remote.db, on the real clock (UTC). It
+    // is given the same snapshot as the source, and sends what is waiting at start, after each sync
+    // and after each change of the list (giveServers). A play kept because its song is gone is said
+    // in the status bar. Declared after the playback shell, so it goes before it.
+    linuxbee::remote::Plays plays(
+        dataDir + QStringLiteral("/remote"), [] { return QDateTime::currentDateTimeUtc(); });
+    plays.watch(playback->player());
+    QObject::connect(&plays, &linuxbee::remote::Plays::notSent, &remoteShell,
+        [&window](const QString &, int count) {
+            if (count > 0)
+                window.statusBar()->showMessage(linuxbee::remote::Plays::notSentWords(count));
+        });
+    auto giveServers = [&settings, remoteKeys, &remoteSource, &plays] {
         const linuxbee::remote::ServerList list(&settings, remoteKeys);
         QList<linuxbee::remote::Server> servers;
         for (const linuxbee::remote::ServerEntry &entry : list.servers()) {
@@ -383,6 +397,8 @@ int main(int argc, char *argv[])
                 servers.append(*server);
         }
         remoteSource.setServers(servers);
+        plays.setServers(servers);
+        plays.sendWaiting();
     };
     giveServers();
     QObject::connect(&remoteShell, &linuxbee::ui::RemoteShell::synced, &remoteShell,
