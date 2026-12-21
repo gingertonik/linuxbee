@@ -388,6 +388,12 @@ int main(int argc, char *argv[])
             if (count > 0)
                 window.statusBar()->showMessage(linuxbee::remote::Plays::notSentWords(count));
         });
+    // RM-PLAYS (round 2): plays the queue cannot take are held in memory, and said.
+    QObject::connect(&plays, &linuxbee::remote::Plays::notWritten, &remoteShell,
+        [&window](const QString &, int count) {
+            if (count > 0)
+                window.statusBar()->showMessage(linuxbee::remote::Plays::notWrittenWords(count));
+        });
     auto giveServers = [&settings, remoteKeys, &remoteSource, &plays] {
         const linuxbee::remote::ServerList list(&settings, remoteKeys);
         QList<linuxbee::remote::Server> servers;
@@ -402,7 +408,11 @@ int main(int argc, char *argv[])
     };
     giveServers();
     QObject::connect(&remoteShell, &linuxbee::ui::RemoteShell::synced, &remoteShell,
-        [giveServers](const QString &, bool) { giveServers(); });
+        [giveServers, &plays](const QString &key, bool completed) {
+            giveServers();
+            if (completed) // RM-PLAYS (round 2): its queue is sent nothing before this
+                plays.catalogueSynced(key);
+        });
     QObject::connect(linuxbee::remote::serverListChanges(),
         &linuxbee::remote::ServerListChanges::changed, &remoteShell,
         [giveServers] { giveServers(); });
