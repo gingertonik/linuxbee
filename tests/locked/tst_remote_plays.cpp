@@ -115,6 +115,7 @@ struct Rig {
         plays->setTimeoutMs(2000);
         plays->setRetryMs(200);
         plays->watch(&player);
+        plays->catalogueSynced(QStringLiteral("n1")); // (N-6 round 2) the rig synced before it made this
     }
     // The scrobbles the fake was sent: (id, time) of the submissions, or of the now-playings.
     QList<std::pair<QString, qint64>> scrobbles(bool submissions = true) const

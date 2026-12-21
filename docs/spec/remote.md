@@ -725,6 +725,29 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
   sent: its song is no longer on the server` (`2 plays could not be sent: their songs are no longer on the
   server`). A catalogue that holds no song yet looks nothing up. (The MBID, the design's first match, is not in
   the catalogue: it comes with N-7's pins.)
+- (N-6 round 2) **A play the queue cannot take** (a full disk, a second writer holding `remote.db` past its wait, a
+  folder that cannot be written) is held in memory, in its place, written at the next try (before every send), and
+  meanwhile sent from memory after the plays of the file. It is said: `notWritten(key, count)`, `1 play could not be
+  saved: it is sent when the server answers, and lost if linuxBee closes first`; and 0 once all are written. Only
+  then can a play be lost, and never silently.
+- (N-6 round 2) **A queue is sent nothing until a sync of this run has completed** for its server
+  (`catalogueSynced`): a song re-tagged while linuxBee was closed has a new id, and the server takes a stale one and
+  drops the play. Now-playing goes at once. A server whose syncs never complete keeps its queue.
+- (N-6 round 2) **A re-added server:** Remove and Add (the only way to change a key) gives a new server name. Plays
+  waiting under a server name no longer in the snapshot are carried to the server of the same address (scheme, host,
+  port and path, a trailing `/` aside), before that server's own, in order, and sent there. A server removed and not
+  added again keeps its queue on disk, sent nothing.
+- (N-6 round 2) **Plays kept** (their songs gone) are said again after every completed sync, so the words come after
+  the sync's own.
+- (N-6 round 2) **One play, sent again only after the wait:** after a send with no answer, that server is sent
+  nothing until the wait (30 s) is over, however many plays are counted, syncs complete, or lists change
+  meanwhile. A play may count twice on the server; it is never sent at every event.
+- (N-6 round 2) **An impossible time:** a play whose time is 0 or less, or more than a day after now, is kept and
+  never sent; it is not among the plays whose songs are gone, and the plays after it are sent.
+- (N-6 round 2) **A re-match takes a song only when exactly one fits,** under the first key that fits any; two that
+  fit both keys keep the play. **Each play goes to its own server** only.
+- (N-6 round 2) **Speed** (not locked: a timing row would be the kind LOAD-LOCKS widened): a send reads the oldest
+  rows it needs, not the whole queue each time, and the keys a re-match looks up are indexed.
 - **A crash** after a play is counted loses nothing: the queue is read again at start, and the window sends
   it then, and after every sync and every change of the server list.
 
