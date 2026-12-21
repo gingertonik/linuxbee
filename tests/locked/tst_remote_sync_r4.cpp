@@ -35,9 +35,13 @@ const QString kStale = QStringLiteral("more songs than its scan status counts");
 // so this wait is only a backstop: long, so that no runner's speed decides a row.
 // N-1L: 240 s, under QtTest's own 300 s limit for one function, so that a row that hangs fails with its own
 // words, not the watchdog's.
-std::optional<SyncReport> syncOnce(const Server &server, Catalogue &catalogue, int ms = 240000)
+std::optional<SyncReport> syncOnce(const Server &server, Catalogue &catalogue, int ms = 600000)
 {
     Sync sync(server, &catalogue);
+    // (LOAD-LOCKS) No row here is about RM-TIMEOUT, and the fake builds its answers (200,000 entries in one) on
+    // this thread, so a loaded machine can keep a request silent past the 10 s bound: 60 s here. The whole wait is
+    // over twice the slowest row (45 s unloaded) at the slowdown a loaded gate showed (2.1 times).
+    sync.setTimeoutMs(60000);
     std::optional<SyncReport> report;
     QObject::connect(&sync, &Sync::finished, &sync, [&report](const SyncReport &r) { report = r; });
     sync.start();
