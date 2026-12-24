@@ -6,6 +6,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <optional>
 #include <random>
 
@@ -51,6 +52,13 @@ public:
     // Q-PEEK: the entry next(automatic) would make current. Changes nothing.
     std::optional<Entry> peekNext(bool automatic) const;
 
+    // Q-PASS (N-9c1a): the entries that cannot be played just now, by path. Next, Previous and
+    // what is foretold of them go past these; an entry chosen by setCurrent or playNow is made
+    // current whatever it is. It is asked often, for many paths in one call: it must answer from
+    // memory. Whoever sets it calls passOverChanged() when its answers changed.
+    void setPassOver(std::function<bool(const QString &path)> cannotPlay);
+    void passOverChanged();
+
     Repeat repeat() const;
     void setRepeat(Repeat repeat);
     bool shuffle() const;
@@ -63,6 +71,9 @@ signals:
     void nextChanged(); // Q-PEEK: peekNext(true) or peekNext(false) may now answer differently
 
 private:
+    struct Ahead; // what next() would do, found without doing it
+    Ahead lookAhead(bool automatic) const;
+    bool canPlay(int index) const; // Q-PASS
     void reshuffle();
     QList<qint64> dealRound(
         std::mt19937 &random) const; // every entry but the current one, shuffled
@@ -78,6 +89,7 @@ private:
     QList<qint64> m_upcoming; // shuffle: entry ids still to play, in order
     QList<qint64> m_history; // shuffle: entry ids played before the current one
     QSet<qint64> m_waiting; // Q-EDIT: queueNext entries that have not yet become current
+    std::function<bool(const QString &path)> m_passOver; // Q-PASS: empty, nothing is passed over
 };
 
 // Q-COUNT: what a finished play does to the statistics.

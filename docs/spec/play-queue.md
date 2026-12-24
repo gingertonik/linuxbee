@@ -148,6 +148,38 @@ other signal tells of that call.
 The player uses the two together to have the next file ready before
 the current one ends.
 
+## Q-PASS: entries that cannot be played just now
+
+(N-9c1a; remote.md, a server not reached.) `setPassOver` gives the queue a
+function that says of a path whether it cannot be played just now. With none
+set, everything is as above.
+
+- **Next, Previous, `peekNext` and `hasNext` go past such entries** to the
+  first one that can be played, the automatic Next and the user's alike.
+  With none to go to they answer -1 (or nothing), and nothing changes: not
+  the current entry, the round, the way back, nor any later draw.
+- **An entry that is chosen is taken:** `setCurrent` and `playNow` make it
+  current whatever the function says. The mark is what was last known, not
+  a lock.
+- **`Repeat::All`** goes round at most once. When every other entry is
+  passed over, the current one follows itself, if it can be played.
+- **`Repeat::One`** repeats a current entry that can be played. One that
+  cannot is not repeated: `next(true)` answers -1. So a song whose server
+  went is not tried over and over.
+- **Under shuffle** an entry passed over keeps its place in the round, and
+  is played when its turn comes to be asked again and it can be: Next takes
+  the first of the round that can. With only such entries left the round is
+  used up; under `Repeat::All` a new one is dealt. Previous moves the ones
+  it goes past back into the round, in their order, so Next retraces them.
+- **`passOverChanged()`** says that the function's answers changed, and
+  emits `nextChanged`. So does `setPassOver`.
+- **Cost:** one call asks the function at most twice for each entry, and
+  the time grows with the number of entries, not with its square.
+
+An entry passed over is not a failure (player.md, X-ERROR): it is never
+given to the backend, not reported and not counted. When nothing is left to
+play the player stops, as at the list's end.
+
 ## Q-SIGNALS
 
 `entriesChanged` after the list changed. `currentChanged(index)` after the
