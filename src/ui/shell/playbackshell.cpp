@@ -383,6 +383,11 @@ void PlaybackShell::setRemoteSource(RemoteSource *source)
     d->remoteSource = source;
 }
 
+RemoteSource *PlaybackShell::remoteSource() const
+{
+    return d->remoteSource;
+}
+
 QString PlaybackShell::lastMessage() const
 {
     return d->lastMessage;

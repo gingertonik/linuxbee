@@ -444,8 +444,10 @@ library, or a local playlist is off:
 **In a remote node, Remove from Library is off as well.** In Playing Tracks, Remove keeps its own
 meaning, taking the track off the queue.
 
-**Until N-5,** Play Now, Queue Next and Queue Last are off for remote tracks too. Commands that
-change nothing stay on. RM-GUARD stays the backstop beneath all of this.
+(N-5c) **Play Now, Queue Next and Queue Last are on** for a remote selection, as for a local one: they
+change no file, and a remote track plays (RM-PLAY). They are on whatever the backend: with one that does
+not play remote, the player never hands it a remote path and says `Navidrome songs cannot be played
+yet.` (RM-READ). Commands that change nothing stay on. RM-GUARD stays the backstop beneath all of this.
 
 **Speed (D40), counted by `catalogueReads()`:** choosing a remote node reads its catalogue's songs
 once; a selection change reads none; Playing Tracks reads each server's catalogue at most once for
@@ -483,13 +485,17 @@ catalogue later, or implemented later, is off until it is ruled onto this list.
 - `file.addFiles`, `file.scanFolders`, `file.scanStop`, `file.library.import`, `file.library.relink`,
   `file.library.statistics`, `file.playlists.import`, `file.playlists.new`, `file.playlists.newAuto` and
   `file.quit`, which act on no selected track;
-- `help.*`, `tools.rescanAll` and `view.*`.
+- `help.*`, `tools.rescanAll` and `view.*`;
+- (N-5c) `track.playNow`, `track.queueNext` and `track.queueLast`.
 
 **Off, with the reason where it is not plain:**
 - `edit.copyTags`, which would read the selection's files;
 - `edit.undo`, which writes, though not to the selection; off while a remote track is selected, as the
   cheaper rule;
-- `playing.rate.*`, which acts on the playing track. N-5 rules it with the remote track that plays;
+- `playing.rate.*`, which acts on the playing track. (N-5c) No shell implements it yet. Whichever does
+  rates a library file only: **with a remote track playing it is off**, whatever is selected, since a
+  rating there would be the server's to keep (N-6). With a remote track selected it stays off, as the
+  cheaper rule;
 - `file.locate` and `file.playlists.export`;
 - everything else that acts on the selection.
 
@@ -769,6 +775,19 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
   records with its plays, in one transaction, so plays handed back to it later are not taken for plays it has had.
 - **A crash** after a play is counted loses nothing: the queue is read again at start, and the window sends
   it then, and after every sync and every change of the server list.
+
+## RM-SHOW
+
+(N-5c.) How a remote song is shown where a file's name would be:
+- **The player bar** (PB-TITLE): its fallback, before PS-TITLE names the song, is `Navidrome song`, never
+  the id. PS-TITLE then gives the catalogue's `Artist - Title` (N-5b round 2).
+- **MPRIS** (MP-METADATA): a remote song has **no `xesam:url`**: it is no file, and `navidrome://` is no
+  address another program can open. Its title, artists and album come from its catalogue, through the
+  playback shell's source (`PlaybackShell::remoteSource()`), as a file's come from the library. One the
+  catalogue does not name is titled `Navidrome song`. No value holds the song's id.
+- **Not in N-5c:** activating a server's playlist node plays nothing (PS-NODE reads library playlists
+  only); the album view's fallback title for a track with no title is its file name, which for a remote
+  track is its id (Navidrome sends a title for every song).
 
 ## Not in this version
 

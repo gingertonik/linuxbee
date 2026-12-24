@@ -331,7 +331,9 @@ void RemoteRelayResumeTest::aSlowReaderGetsEveryByteAcrossABreak()
     QByteArray got;
     QElapsedTimer clock;
     clock.start();
-    while (client.state() == QAbstractSocket::ConnectedState && clock.elapsed() < 30000) {
+    // (LOAD-LOCKS) 12.3 s unloaded, paced by this loop's ticks, so it stretches with any load: a gate at load 5-7
+    // ran this test 6.6 times slower (about 81 s for this row). The wait is over twice that.
+    while (client.state() == QAbstractSocket::ConnectedState && clock.elapsed() < 180000) {
         QTest::qWait(10);
         got += client.read(20 * 1024); // about 2 MB a second: the relay's buffers are full at the cut
     }

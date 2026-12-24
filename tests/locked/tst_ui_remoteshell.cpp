@@ -75,8 +75,10 @@ const QStringList kReadOnlyCommands {
     QStringLiteral("view.fullScreen"), QStringLiteral("view.miniPlayer"), QStringLiteral("view.navigator"),
     QStringLiteral("view.refresh"), QStringLiteral("view.rightPanel"), QStringLiteral("view.skins.add"),
     QStringLiteral("view.skins.choose"), QStringLiteral("view.skins.none"), QStringLiteral("view.statusBar"),
+    // (N-5c) the play commands: they change no file, and a remote track plays (RM-PLAY)
+    QStringLiteral("track.playNow"), QStringLiteral("track.queueNext"), QStringLiteral("track.queueLast"),
 };
-// N-4 only: nothing can play a remote track until N-5.
+// (N-5c) on for a remote selection, as for a local one; N-4 had them off until N-5.
 const QStringList kPlayCommands { QStringLiteral("track.playNow"), QStringLiteral("track.queueNext"),
     QStringLiteral("track.queueLast") };
 
@@ -192,7 +194,7 @@ private slots:
     void theLastCatalogueIsShownBeforeAnySync();
     void aRefusedKeyIsSaidAndTheNodeKept();
     void viewRefreshSyncsAgain();
-    void writeAndPlayCommandsAreOffForRemoteTracks();
+    void writeCommandsAreOffAndPlayOnForRemoteTracks();
     void playingTracksShowsARemoteTrack();
     void aNotCheckedServerIsCheckedOnceBeforeItsSync();
     void aRefusedServerIsAskedNothingMore();
@@ -332,7 +334,7 @@ void RemoteShellTest::viewRefreshSyncsAgain()
     QCOMPARE(fake.requests.size(), before);
 }
 
-void RemoteShellTest::writeAndPlayCommandsAreOffForRemoteTracks()
+void RemoteShellTest::writeCommandsAreOffAndPlayOnForRemoteTracks()
 {
     Rig r;
     FakeSubsonic fake;
@@ -347,12 +349,13 @@ void RemoteShellTest::writeAndPlayCommandsAreOffForRemoteTracks()
     QTRY_COMPARE(r.shell->model()->rowCount(), 1);
     r.shell->trackList()->selectTracks({ r.shell->model()->trackId(0) });
     QTRY_COMPARE(r.offAmong(kWriteCommands + kPlayCommands), QStringList());
-    // Remote tracks: every one of them off, and Remove from Library too.
+    // Remote tracks: every write command off, and Remove from Library too; (N-5c) the play commands on.
     QVERIFY(r.shell->navigator()->selectNode(QStringLiteral("remote:n1")));
     QTRY_COMPARE(r.shell->model()->rowCount(), 30);
     r.shell->trackList()->selectTracks({ r.shell->model()->trackId(0), r.shell->model()->trackId(1) });
-    QTRY_COMPARE(r.offAmong(kWriteCommands + kPlayCommands + QStringList { s(u"file.remove") }),
-        kWriteCommands + kPlayCommands + QStringList { s(u"file.remove") });
+    QTRY_COMPARE(r.offAmong(kWriteCommands + QStringList { s(u"file.remove") }),
+        kWriteCommands + QStringList { s(u"file.remove") });
+    QCOMPARE(r.offAmong(kPlayCommands), QStringList());
     // Commands that change nothing stay on.
     QCOMPARE(r.offAmong({ s(u"view.refresh"), s(u"edit.find"), s(u"edit.preferences") }), QStringList());
 }
@@ -507,7 +510,7 @@ void RemoteShellTest::theCommandsComeBackForALocalSelection()
     r.addServer(fake);
     r.start();
     QVERIFY(r.syncAndWait());
-    const QStringList all = kWriteCommands + kPlayCommands + QStringList { s(u"file.remove") };
+    const QStringList all = kWriteCommands + QStringList { s(u"file.remove") }; // (N-5c) play is on throughout
     QVERIFY(r.shell->navigator()->selectNode(QStringLiteral("remote:n1")));
     QTRY_COMPARE(r.shell->model()->rowCount(), 30);
     r.shell->trackList()->selectTracks({ r.shell->model()->trackId(0) });
@@ -585,7 +588,7 @@ void RemoteShellTest::everyCommandButTheReadOnlyOnesIsOff()
 void RemoteShellTest::theContextMenuOffersNothingForARemoteTrack()
 {
     // RM-WINDOW: the track list's own context menu, every entry and submenu, for a remote track and for a
-    // mixed selection in Playing Tracks (the N-4 review's probe).
+    // mixed selection in Playing Tracks (the N-4 review's probe): (N-5c) the play commands, and nothing else.
     Rig r;
     FakeSubsonic fake;
     QVERIFY(fake.listen());
@@ -613,14 +616,19 @@ void RemoteShellTest::theContextMenuOffersNothingForARemoteTrack()
     r.shell->trackList()->selectTracks({ r.shell->model()->trackId(0) });
     QTest::qWait(50);
     walk(menu);
-    QCOMPARE(on, QStringList());
+    QStringList play = kPlayCommands;
+    play.sort();
+    on.sort();
+    QCOMPARE(on, play);
+    on.clear();
     r.shell->setPlayingPaths({ r.local, remote::songUri(QStringLiteral("n1"), QStringLiteral("s3")) });
     QVERIFY(r.shell->navigator()->selectNode(QStringLiteral("playing")));
     QTRY_COMPARE(r.shell->model()->rowCount(), 2);
     r.shell->trackList()->selectTracks({ r.shell->model()->trackId(0), r.shell->model()->trackId(1) });
     QTest::qWait(50);
     walk(menu);
-    QCOMPARE(on, QStringList());
+    on.sort();
+    QCOMPARE(on, play);
 }
 
 void RemoteShellTest::viewRefreshAsksARefusedServerNothing()

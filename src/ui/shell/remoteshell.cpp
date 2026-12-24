@@ -520,6 +520,10 @@ RemoteShell::RemoteShell(LibraryShell *shell, QSettings *settings, remote::KeySt
         QStringLiteral("file.scanFolders"),
         QStringLiteral("file.scanStop"),
         QStringLiteral("tools.rescanAll"),
+        // (N-5c) they change no file, and a remote track plays (RM-PLAY)
+        QStringLiteral("track.playNow"),
+        QStringLiteral("track.queueNext"),
+        QStringLiteral("track.queueLast"),
     };
     for (const QString &id : d->registry->ids()) {
         const bool stays = readOnly.contains(id) || id.startsWith(QStringLiteral("controls."))
