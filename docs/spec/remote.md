@@ -862,7 +862,7 @@ plays, ratings and list edits go in the order they were made.
   an ok at the third try, ends it: the version is kept (a delete is dropped), and said: `Navidrome did not take "Name": your
   version is kept as "...".`, `Navidrome did not delete "Name".` An answer too long or unreadable is an answer; so is a
   plain HTTP error of 400 to 499 but 401, 403, 408 and 429. **No answer** waits, as a play does, however often; so do those
-  four, and 500 and above.
+  four, and 500 and above but at the write (round 3, below).
 - (N-8a round 2) **A copy is made once.** The ids of the server's lists of that name are written to its row before the first
   send; at a later send of the row a list of that name that is not among them is the copy, whose answer was lost.
 - (N-8a round 2) **An edit whose answer was lost** is recognised: the server's list is the one asked for. No conflict.
@@ -871,6 +871,32 @@ plays, ratings and list edits go in the order they were made.
   those before ours is someone else's, and stays as the sync read it.
 - (N-8a round 2) **Kept versions** go with the queue to a server added again with the same address.
 - (N-8a round 2) **An empty name** (spaces aside) is refused at the call: `A playlist needs a name.`
+- (N-8a round 3) **`changed` alone does not say a list is the one the owner saw.** Navidrome does not move it when files
+  hide or return, nor for a reorder on its own page, and a sync can put the owner's version under someone else's
+  `changed`. **The queued row keeps the list the owner saw** (its name and songs), **and the server's must still be that
+  list at the send,** as well as have that `changed`; for a delete too. If not, it is a change there: the version is kept,
+  or the list not deleted, and said with the words above. That list follows linuxBee's own writes, a carry, and song ids
+  that changed. A row with no such list (made before round 3) is not sent: its version is kept.
+- (N-8a round 3) **A list the last sync saw short** (`getPlaylists` counts more songs than `getPlaylist` showed) is not
+  edited: refused at the call, nothing changed or queued, with `Some songs of "Name" cannot be found on Navidrome just now,
+  so it cannot be changed. Sync again when their files are back, or have been removed for good under Missing Files in
+  Navidrome's settings.` (Navidrome keeps a file that is gone as missing until an administrator removes it there; that
+  takes it out of the lists.) **It may be deleted:** the owner asked for the whole list to go.
+- (N-8a round 3) **After a conflict the catalogue shows the server's list at once,** as `getPlaylist` just gave it (its
+  name, songs and `changed`), unless a newer edit of it waits. So for a delete that was not sent.
+- (N-8a round 3) **A write that comes out short:** the answer to `createPlaylist` holds the whole list. When it shows fewer
+  songs than were sent, the version is kept, the catalogue shows what is there, and it is said: `Navidrome shows "Name"
+  without 1 of its songs: your version is kept as "...".`, `... without 2 of its songs: ...`. A copy: as one sent short, with
+  the count of all that are missing; nothing is kept, the local list is there.
+- (N-8a round 3) **A rename is two requests.** When the first was taken and its answer lost, it goes on from the second.
+  When the second is refused, no version is kept, for the songs are there; the catalogue has the old name again, and it is
+  said: `The songs of "Old" are on Navidrome, but it did not take the new name "New".`
+- (N-8a round 3) **500 and above at the write itself** (the check before it was answered) is an answer, and counts. At the
+  check it waits. **The tries are counted in the row,** so a restart does not begin them again; a server added again does.
+- (N-8a round 3) **A copy is recognised by its name and its owner:** a list marked `readonly` is another user's (Navidrome
+  marks every list so that is not the key's own user's, an administrator's key too), or a smart one.
+- (N-8a round 3) **The memory of written lists** is dropped after the next completed sync, so that a server put back from a
+  backup is shown by the second sync. **Known:** the moment between the last look and the write.
 - **Not in N-8a:** no command in the window; N-8b brings the editing commands on an owned remote list, the kept
   versions shown in the node with their actions (send as a new list, discard), and "Copy to Navidrome".
 

@@ -107,7 +107,8 @@ public:
     bool nd = true; // createPlaylist as Navidrome 0.65 does (core/playlists/playlists.go Create)
     std::function<int(const Request &)> pre; // before an answer: 0 go on, >0 that error, -1 close with no answer,
                                             // -100 or less: a plain HTTP answer of that status (a proxy's)
-    std::function<int(const Request &)> post; // after a change was made: 0 answer, -1 close, -2 truncated JSON, -3 empty ok, -4 answer very late
+    std::function<int(const Request &)> post; // after a change was made: 0 answer, -1 close, -2 truncated JSON, -3 empty ok, -4 answer very late,
+                                             // (N-8a round 3) -100 or less: a plain HTTP answer of that status
     std::function<void(const QString &)> checked; // getPlaylist has been answered for this id
     int madeNew = 0; // lists made by createPlaylist without playlistId
     QByteArray rawBodies; // every form body
@@ -203,7 +204,7 @@ private:
             socket->abort();
             return;
         }
-        const QString id = r.query.queryItemValue(QStringLiteral("id"));
+        const QString id = r.query.queryItemValue(QStringLiteral("id"), QUrl::FullyDecoded); // (N-9b1) any id
         const auto song = std::find_if(songs.cbegin(), songs.cend(), [&id](const Song &s) { return s.id == id; });
         if (song == songs.cend())
             return error(socket, 70);
@@ -286,7 +287,8 @@ private:
             r.query = r.urlQuery;
             const QUrlQuery form(QString::fromUtf8(body).replace(QLatin1Char('+'), QLatin1Char(' ')));
             for (const auto &item : form.queryItems(QUrl::FullyDecoded))
-                r.query.addQueryItem(item.first, item.second);
+                r.query.addQueryItem(item.first, // (N-9b1) decoded once: a `%` in a value stays one
+                    QString(item.second).replace(QLatin1Char('%'), QStringLiteral("%25")));
             for (const QByteArray &line : lines) {
                 if (line.toLower().startsWith("user-agent:"))
                     r.userAgent = line.mid(11).trimmed();
@@ -376,6 +378,28 @@ private:
             false);
     }
 
+    void page(QTcpSocket *socket, int status) // not Navidrome's own: a proxy's, or a broken server's
+    {
+        const QByteArray text("<html>not Navidrome</html>");
+        socket->write("HTTP/1.1 " + QByteArray::number(status) + " Fake\r\nContent-Type: text/html\r\nConnection: close\r\n"
+                                                                 "Content-Length: "
+            + QByteArray::number(text.size()) + "\r\n\r\n" + text);
+        socket->disconnectFromHost();
+    }
+
+    // The songs getPlaylist shows of a list, in order: those the server holds, but the hidden ones.
+    QJsonArray shownOf(const Playlist &p) const
+    {
+        QJsonArray entries;
+        for (const QString &songId : p.songIds)
+            for (const Song &s : songs)
+                if (s.id == songId && !p.hidden.contains(songId)) {
+                    entries.append(songJson(s));
+                    break;
+                }
+        return entries;
+    }
+
     void answer(QTcpSocket *socket, const Request &r)
     {
         answering = r.endpoint;
@@ -406,14 +430,8 @@ private:
             const int what = pre(r);
             if (what > 0)
                 return error(socket, what == 9999 ? 0 : what);
-            if (what <= -100) {
-                const QByteArray page("<html>not Navidrome</html>");
-                socket->write("HTTP/1.1 " + QByteArray::number(-what) + " Fake\r\nContent-Type: text/html\r\nConnection: close\r\n"
-                                                                       "Content-Length: "
-                    + QByteArray::number(page.size()) + "\r\n\r\n" + page);
-                socket->disconnectFromHost();
-                return;
-            }
+            if (what <= -100)
+                return page(socket, -what);
             if (what < 0) {
                 socket->abort();
                 return;
@@ -431,15 +449,23 @@ private:
                 QList<int> out;
                 for (const QString &at : q.allQueryItemValues(QStringLiteral("songIndexToRemove")))
                     out.append(at.toInt());
+                // (N-8a round 3) the indexes count the songs shown, not the hidden ones (core/playlists/playlists.go:214-225)
+                QList<int> shown;
+                for (int at = 0; at < p.songIds.size(); ++at)
+                    if (!p.hidden.contains(p.songIds.at(at)))
+                        shown.append(at);
                 std::sort(out.begin(), out.end(), std::greater<int>());
                 for (int at : out)
-                    if (at >= 0 && at < p.songIds.size())
-                        p.songIds.removeAt(at);
+                    if (at >= 0 && at < shown.size())
+                        p.songIds.removeAt(shown.at(at));
                 p.songIds.append(q.allQueryItemValues(QStringLiteral("songIdToAdd")));
                 if (q.hasQueryItem(QStringLiteral("name")))
                     p.name = q.queryItemValue(QStringLiteral("name"));
                 p.changed = QStringLiteral("2026-12-21T07:%1:00Z").arg(++listChanges, 2, 10, QLatin1Char('0'));
-                if (post && post(r) == -1) {
+                const int what = post ? post(r) : 0;
+                if (what <= -100)
+                    return page(socket, -what);
+                if (what == -1) {
                     socket->abort();
                     return;
                 }
@@ -476,7 +502,9 @@ private:
                 p->songIds = songsGiven;
             } else if (!songsGiven.isEmpty()) { // playlist_repository.go:135-138: no tracks given, none changed
                 p->songIds.clear();
-                p->hidden.clear(); // the whole list is replaced (:271-306), what was hidden with it
+                // the whole list is replaced (:271-306), what was hidden with it; a song given whose file is missing
+                // is taken (keepAccessible asks for no file), and stays hidden
+                p->hidden.removeIf([&songsGiven](const QString &each) { return !songsGiven.contains(each); });
                 for (const QString &given : songsGiven) // :310-326 keepAccessible: an unknown id is dropped
                     for (const Song &each : songs)
                         if (each.id == given) {
@@ -499,11 +527,17 @@ private:
                     return reply(socket, {});
                 if (what == -4)
                     return; // never answered
+                if (what <= -100)
+                    return page(socket, -what);
             }
-            return reply(socket,
-                { { QStringLiteral("playlist"),
-                    QJsonObject { { QStringLiteral("id"), p->id }, { QStringLiteral("name"), p->name },
-                        { QStringLiteral("changed"), p->changed }, { QStringLiteral("songCount"), int(p->songIds.size()) } } } });
+            // (N-8a round 3) the answer is getPlaylist's (server/subsonic/playlists.go:79): the songs shown, and their count
+            const QJsonArray entries = shownOf(*p);
+            QJsonObject o { { QStringLiteral("id"), p->id }, { QStringLiteral("name"), p->name },
+                { QStringLiteral("owner"), p->owner }, { QStringLiteral("songCount"), int(entries.size()) },
+                { QStringLiteral("changed"), p->changed }, { QStringLiteral("readonly"), p->readonly } };
+            if (!entries.isEmpty())
+                o.insert(QStringLiteral("entry"), entries);
+            return reply(socket, { { QStringLiteral("playlist"), o } });
         }
         if (r.endpoint == QLatin1String("deletePlaylist")) { // (N-8a)
             const QString id = q.queryItemValue(QStringLiteral("id"));
@@ -606,13 +640,7 @@ private:
             for (const Playlist &p : playlists) {
                 if (p.id != id)
                     continue;
-                QJsonArray entries;
-                for (const QString &songId : p.songIds)
-                    for (const Song &s : songs)
-                        if (s.id == songId && !p.hidden.contains(songId)) {
-                            entries.append(songJson(s));
-                            break;
-                        }
+                const QJsonArray entries = shownOf(p);
                 QJsonObject o { { QStringLiteral("id"), p.id }, { QStringLiteral("name"), p.name },
                     { QStringLiteral("owner"), p.owner }, { QStringLiteral("songCount"), int(entries.size()) },
                     { QStringLiteral("changed"), p.changed }, { QStringLiteral("readonly"), p.readonly } };

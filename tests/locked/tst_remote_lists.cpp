@@ -300,7 +300,10 @@ void RemoteListsTest::anEditIsSentAsOneWholeList()
         qPrintable(error));
     QCOMPARE(listOf(r, s(u"pl1")), (QStringList { s(u"s3"), s(u"s1"), s(u"s1") }));
     QCOMPARE(nameOf(r, s(u"pl1")), s(u"Mix 2"));
-    QTRY_COMPARE(sentLog(r), (QStringList { s(u"getPlaylist pl1"), s(u"createPlaylist pl1 Mix 2 s3,s1,s1") }));
+    QTRY_VERIFY(r.plays->waiting(s(u"n1")).isEmpty()); // the end: a list waited for in the middle is there for a moment
+    QCOMPARE(sentLog(r), // round 2: the new name goes in an updatePlaylist, and getPlaylist then gives the `changed`
+        (QStringList { s(u"getPlaylist pl1"), s(u"createPlaylist pl1 Mix 2 s3,s1,s1"), s(u"getPlaylist pl1") }));
+    QCOMPARE(onServer(r, s(u"pl1"))->name, s(u"Mix 2"));
     QCOMPARE(onServer(r, s(u"pl1"))->songIds, (QStringList { s(u"s3"), s(u"s1"), s(u"s1") }));
     for (const FakeSubsonic::Request &x : r.fake.requestsTo(s(u"createPlaylist"))) {
         QCOMPARE(x.method, QByteArray("POST"));

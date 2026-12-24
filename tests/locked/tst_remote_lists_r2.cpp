@@ -488,9 +488,8 @@ void RemoteListsRound2Test::songsNavidromeHidesAreNotRemoved()
     // written, the version is kept, and that is said. With the files back an edit goes as ever.
     QFETCH(bool, emptied);
     Rig r;
-    r.before = [](FakeSubsonic &f) { f.playlists[0].hidden = { s(u"s3") }; }; // in the list, its file missing
     QVERIFY(r.start());
-    QCOMPARE(listOf(r, s(u"pl1")), (QStringList { s(u"s1"), s(u"s2") }));
+    r.fake.playlists[0].hidden = { s(u"s3") }; // in the list, its file missing since the sync (round 3)
     r.plays->setServers({ r.server() });
     QSignalSpy said(r.plays.get(), &Plays::listNotSent);
     QVERIFY(r.plays->replacePlaylist(s(u"n1"), s(u"pl1"), s(u"Mix"), emptied ? QStringList() : QStringList { s(u"s1"), s(u"s2"), s(u"s4") }));
