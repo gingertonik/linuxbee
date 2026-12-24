@@ -806,14 +806,8 @@ persisted queue as the plays (RM-PLAYS): **one queue, one order**, plays and cha
   replaces the catalogue's. Ratings are single values: there is no merge beyond that.
 - **A change the file cannot take** (another writer holds it, read-only) is refused whole: it cannot be written just
   then, nothing is shown, queued or sent, and the call says so. It does not wait on the window's thread (RM-PLAYS).
-- **A change the file cannot take** (another writer holds it, read-only) is refused whole: it cannot be written just
-  then, nothing is shown, queued or sent, and the call says so. It does not wait on the window's thread (RM-PLAYS).
-- **A change the file cannot take** (another writer holds it, read-only) is refused whole: it cannot be written just
-  then, nothing is shown, queued or sent, and the call says so. It does not wait on the window's thread (RM-PLAYS).
-- **A change the file cannot take** (another writer holds it, read-only) is refused whole: it cannot be written just
-  then, nothing is shown, queued or sent, and the call says so. It does not wait on the window's thread (RM-PLAYS).
-- **A change the file cannot take** (another writer holds it, read-only) is refused whole: it cannot be written just
-  then, nothing is shown, queued or sent, and the call says so. It does not wait on the window's thread (RM-PLAYS).
+- **Known:** a change the server confirms while a sync is still reading has left the queue when that sync stores, so
+  the catalogue can show the older value until the next sync. The server has the change.
 - **Not in N-7a:** no command in the window sets a rating or Love. The menus' `track.rate.*` and `playing.rate.*`,
   and a Love command, come with N-7b, after the owner rules whether menu rating comes to local files first.
 
