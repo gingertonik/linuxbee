@@ -486,6 +486,10 @@ bool Catalogue::Private::store(
             }
         }
     }
+    // RM-RATE: a change still waiting is the owner's latest act, whatever the server said.
+    QString why;
+    if (!detail::reapplyWaitingChanges(db, &why))
+        return undo(QStringLiteral("The catalogue could not be written: ") + why);
     if (!db.commit())
         return undo(QStringLiteral("The catalogue could not be written: ") + db.lastError().text());
     if (removed)

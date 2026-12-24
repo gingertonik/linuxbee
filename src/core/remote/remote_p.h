@@ -2,6 +2,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QNetworkRequest>
+#include <QSqlDatabase>
 #include <QString>
 #include <QUrl>
 
@@ -26,5 +27,11 @@ QByteArray formBody(const QString &apiKey, const QList<std::pair<QString, QStrin
 // RM-AUTH, RM-TIMEOUT: a request for an endpoint, as a form POST, with the user agent, the bound on
 // silence and no redirect followed.
 QNetworkRequest buildRequest(const QUrl &address, const QString &endpoint, int timeoutMs);
+
+// RM-RATE: put every change still waiting in the queue of this remote.db (kept rows aside) over
+// what its catalogue says, in order. For the sync's store, inside its transaction. A file with no
+// queue, or with one that holds no changes yet, is left as it is. False when the file refused.
+// Defined in plays.cpp.
+bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error);
 
 }

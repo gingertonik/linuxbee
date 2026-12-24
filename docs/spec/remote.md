@@ -789,6 +789,28 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
   only); the album view's fallback title for a track with no title is its file name, which for a remote
   track is its id (Navidrome sends a title for every song).
 
+## RM-RATE
+
+(N-7a; design 14, section 5.2.) A remote song's rating and Love are the server's, set through `Plays`, the same
+persisted queue as the plays (RM-PLAYS): **one queue, one order**, plays and changes as they were made.
+- **Rating:** whole stars, 0 to 5; 0 clears. Sent as `setRating` with that number. A half star (3.5), a value out
+  of range, a local path, or a song its catalogue does not hold is refused, and nothing is changed or queued.
+  linuxBee's half stars are not available for remote songs: that is the loss, said.
+- **Love** is the server's star: `star` or `unstar` on the song.
+- **Ban** has no server counterpart, and is refused for a remote song.
+- **At once:** the catalogue shows the change when it is made, and it is written to the queue before the call
+  returns. It is sent as a play is: in order, the same id again when it vanished (matched again, or kept), the
+  same change again after no answer, nothing more to a server that refused the key.
+- **Conflicts:** a change still waiting is the owner's latest act: a sync that says otherwise leaves the catalogue
+  showing the change, and the change is still sent. With nothing waiting for a song, the server's value at a sync
+  replaces the catalogue's. Ratings are single values: there is no merge beyond that.
+- **A change the file cannot take** (another writer holds it, read-only) is refused whole: it cannot be written just
+  then, nothing is shown, queued or sent, and the call says so. It does not wait on the window's thread (RM-PLAYS).
+- **Known:** a change the server confirms while a sync is still reading has left the queue when that sync stores, so
+  the catalogue can show the older value until the next sync. The server has the change.
+- **Not in N-7a:** no command in the window sets a rating or Love. The menus' `track.rate.*` and `playing.rate.*`,
+  and a Love command, come with N-7b, after the owner rules whether menu rating comes to local files first.
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.

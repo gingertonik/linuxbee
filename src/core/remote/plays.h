@@ -48,6 +48,17 @@ public:
     // kept, so it is said after the sync's own words.
     void catalogueSynced(const QString &serverKey);
 
+    // RM-RATE (N-7a): a remote song's rating, in whole stars 0-5 (0 clears), and its Love (the
+    // server's star). Refused (false, nothing changed or queued): a half star or a value out of
+    // range, a local path, a song its catalogue does not hold. Otherwise the catalogue shows it at
+    // once, and the change is written to the same queue as the plays before this returns, then sent
+    // in that queue's order (setRating; star or unstar).
+    bool setRating(const QString &path, double stars);
+    bool setLoved(const QString &path, bool loved);
+    // RM-RATE: Ban has no server counterpart: refused for a remote song (false), and nothing is
+    // done.
+    bool setBanned(const QString &path);
+
     QList<PendingPlay> waiting(const QString &serverKey) const; // in order, kept ones among them
     int keptCount(const QString &serverKey) const;
 
