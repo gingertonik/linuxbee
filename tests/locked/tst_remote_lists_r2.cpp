@@ -573,13 +573,13 @@ void RemoteListsRound2Test::anAnswerAboutAnotherListChangesNothing()
 
 void RemoteListsRound2Test::aChangeBeforeTheLastLookIsSeen()
 {
-    // RM-LISTS (round 2): someone else changes the list after getPlaylist was answered and before getPlaylists is: the
-    // last look sees another `changed`, and nothing is written.
+    // RM-LISTS (round 2; the order is N8A-LOCKS'): someone else changes the list after getPlaylists was answered and
+    // before getPlaylist is: the last look sees another `changed`, and nothing is written.
     Rig r;
     QVERIFY(r.start());
     r.plays->setServers({ r.server() });
     QSignalSpy said(r.plays.get(), &Plays::listNotSent);
-    r.fake.checked = [&r](const QString &) { r.fake.changeListElsewhere(s(u"pl1"), { s(u"s4") }); };
+    r.fake.listed = [&r] { r.fake.changeListElsewhere(s(u"pl1"), { s(u"s4") }); };
     QVERIFY(r.plays->replacePlaylist(s(u"n1"), s(u"pl1"), s(u"Mix"), { s(u"s2") }));
     QTRY_COMPARE(said.size(), 1);
     QCOMPARE(onServer(r, s(u"pl1"))->songIds, QStringList { s(u"s4") });

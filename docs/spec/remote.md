@@ -897,6 +897,32 @@ plays, ratings and list edits go in the order they were made.
   marks every list so that is not the key's own user's, an administrator's key too), or a smart one.
 - (N-8a round 3) **The memory of written lists** is dropped after the next completed sync, so that a server put back from a
   backup is shown by the second sync. **Known:** the moment between the last look and the write.
+- (N8A-LOCKS) **`getPlaylist` is the last look.** Before a replacement `getPlaylists` is asked first, for its `songCount`,
+  then `getPlaylist`: only that one shows a list put in another order. The count is stored with the list and does not move
+  when files go missing, so asking for it first still tells of hidden songs. This replaces round 2's order. A delete asks
+  `getPlaylist` only. **Known:** the moment between that answer and the write.
+- (N8A-LOCKS) **When only the name is left** (the songs are on the server) only `updatePlaylist` is sent: a list whose files
+  are partly missing is not written a second time, and no second version is kept.
+- (N8A-LOCKS) **After the third answer to a write that is not an ok** the server is looked at once more, at once: it may
+  have taken it and failed after. The list is as sent: taken, nothing said. If not: refused, as before. Never a fourth write,
+  also when the file cannot be written meanwhile. Errors 50 and 10 end it with no look.
+- (N8A-LOCKS) **A copy with no ok** is looked for by name twice, a wait apart, before it is sent again: a gateway may give up
+  before Navidrome has made it.
+- (N8A-LOCKS) **A delete that finds the list gone** is done, whoever deleted it: nothing is said, and a sync that read the
+  list before does not bring it back.
+- (N8A-LOCKS) **After "did not take" and "did not delete"** the catalogue shows the server's list at once, as after a conflict.
+- (N8A-LOCKS) **The server's list after a conflict is remembered** as our own writes are, until the next completed sync: a
+  sync that read the list before stores nothing older over it.
+- (N8A-LOCKS) **A write that came out short and was not answered ok** is known at the next look: the list has the songs
+  sent, in their order, less some. It is said as a write that came out short, not as a change of someone else's. **Known:**
+  not after a restart, unless a try was counted in the row.
+- (N8A-LOCKS) **When every song's file is missing** the write comes out short too (the answer shows none and counts them):
+  the version is kept, and that is said. **A copy** goes by the count: a song whose file is missing is in the list, so it is
+  not said to be gone.
+- (N8A-LOCKS) **An edit made while another write of the same list is on its way** began from linuxBee's own last version,
+  also when the queue's file was held and has been written since: it is no conflict.
+- (N8A-LOCKS) **No answer** is also a redirect, and an answer that was cut: these wait, as a play does.
+- (N8A-LOCKS) A file with no `playlists` table shows no list; a version is kept in it all the same.
 - **Not in N-8a:** no command in the window; N-8b brings the editing commands on an owned remote list, the kept
   versions shown in the node with their actions (send as a new list, discard), and "Copy to Navidrome".
 
