@@ -6,6 +6,7 @@
 #include <QString>
 #include <QStringList>
 
+#include <functional>
 #include <optional>
 #include <random>
 
@@ -50,6 +51,13 @@ public:
     bool hasNext(bool automatic) const;
     // Q-PEEK: the entry next(automatic) would make current. Changes nothing.
     std::optional<Entry> peekNext(bool automatic) const;
+
+    // Q-PASS (N-9c1a): the entries that cannot be played just now, by path. Next, Previous and
+    // what is foretold of them go past these; an entry chosen by setCurrent or playNow is made
+    // current whatever it is. It is asked often, for many paths in one call: it must answer from
+    // memory. Whoever sets it calls passOverChanged() when its answers changed.
+    void setPassOver(std::function<bool(const QString &path)> cannotPlay);
+    void passOverChanged();
 
     Repeat repeat() const;
     void setRepeat(Repeat repeat);
