@@ -300,6 +300,10 @@ void Check::Private::ask()
         = detail::buildRequest(server.address, QStringLiteral("ping"), timeoutMs);
     timedOut = false;
     unreachable = false;
+    // RM-REACH: two facts for the window, as properties of the Check: Navidrome answered, or a
+    // gateway said it could not reach it. Neither is set by a page of something else.
+    owner->setProperty("answered", false);
+    owner->setProperty("gateway", false);
     QNetworkReply *r = network.post(request, detail::formBody(server.apiKey, { }));
     reply = r;
     // RM-TIMEOUT: one shot for the whole answer, however the bytes come.
@@ -335,7 +339,10 @@ void Check::Private::ask()
         const QJsonDocument document = QJsonDocument::fromJson(body, &parsed);
         const QJsonObject top
             = document.object().value(QStringLiteral("subsonic-response")).toObject();
-        if (parsed.error == QJsonParseError::NoError && !top.isEmpty()) {
+        const bool navidrome = parsed.error == QJsonParseError::NoError && !top.isEmpty();
+        owner->setProperty("answered", navidrome);
+        owner->setProperty("gateway", !navidrome && httpStatus >= 502 && httpStatus <= 504);
+        if (navidrome) {
             const QString status = top.value(QStringLiteral("status")).toString();
             if (status == QLatin1String("ok") && r->error() == QNetworkReply::NoError) {
                 const QString version = top.value(QStringLiteral("serverVersion")).toString();

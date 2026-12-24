@@ -14,6 +14,7 @@
 
 #include "actions/actionregistry.h"
 #include "navigator/navigatorpanel.h"
+#include "remote/reach.h"
 #include "remote/remote.h"
 #include "shell/libraryshell.h"
 #include "tracklist/tracklistpage.h"
@@ -42,6 +43,7 @@ struct RemoteShell::Private {
         QPointer<remote::Sync> sync;
         bool busy = false; // a check or a sync is under way (one at a time per server)
         int waiting = 0; // requests made meanwhile; each is answered by one cycle of its own
+        bool noAnswer = false; // RM-REACH: the last check or sync got none; it is due
         // RM-WINDOW: the whole catalogue as Playing Tracks asked it, held for one read of the node.
         QHash<QString, LibraryTrack> resolved;
         bool resolvedValid = false;
@@ -52,6 +54,7 @@ struct RemoteShell::Private {
     ActionRegistry *registry = nullptr;
     QSettings *settings = nullptr;
     remote::KeyStore *keys = nullptr;
+    remote::Reach *reach = nullptr; // not owned; none until setReach
     QString dataFolder;
     int timeoutMs = 0;
     int reads = 0; // RM-WINDOW: whole catalogues read, for catalogueReads()
@@ -378,6 +381,44 @@ struct RemoteShell::Private {
             sync(entry, *server);
     }
 
+    // RM-REACH: what a check or a sync found. An answer that is not Navidrome's says neither.
+    // Reach's signals come from in here.
+    void tell(Entry &entry, bool none, bool answered, bool keyRefused)
+    {
+        entry.noAnswer = none;
+        if (!reach)
+            return;
+        const QString key = entry.server.key;
+        if (none)
+            reach->noAnswer(key);
+        else if (answered)
+            reach->answered(key, keyRefused);
+    }
+
+    // RM-REACH: the server is back. A check or sync that got no answer is made again, once; one
+    // under way says for itself how it went.
+    void serverBack(const QString &key)
+    {
+        Entry *entry = find(key);
+        if (!entry || !entry->noAnswer || entry->busy)
+            return;
+        entry->noAnswer = false;
+        request(key);
+    }
+
+    // RM-REACH, RM-STATE: back, it refuses the key: marked and said, and nothing follows.
+    void serverRefused(const QString &key)
+    {
+        Entry *entry = find(key);
+        if (!entry)
+            return;
+        remote::ServerList list(settings, keys);
+        list.setState(key, remote::ServerEntry::State::Refused);
+        entry->server.state = remote::ServerEntry::State::Refused;
+        entry->noAnswer = false;
+        say(*entry, RemoteShell::tr("Navidrome refused the key."));
+    }
+
     // RM-STATE: a server not checked is checked once before its first sync.
     void check(Entry &entry, const remote::Server &server)
     {
@@ -389,8 +430,14 @@ struct RemoteShell::Private {
         QObject::connect(run, &remote::Check::finished, owner,
             [this, key, server, run](bool ok, bool keyRefused, const QString &words) {
                 const bool silent = run->unreachable();
+                const bool none = silent || run->property("gateway").toBool();
+                const bool answered = ok || keyRefused || run->property("answered").toBool();
                 run->deleteLater();
                 Entry *entry = find(key);
+                if (!entry)
+                    return;
+                tell(*entry, none, answered, keyRefused); // before synced()
+                entry = find(key); // a listener may have changed the list
                 if (!entry)
                     return;
                 remote::ServerList list(settings, keys);
@@ -427,8 +474,14 @@ struct RemoteShell::Private {
         QObject::connect(run, &remote::Sync::finished, owner,
             [this, key, run](const remote::SyncReport &report) {
                 const bool refused = run->refusedByServer();
+                const bool answered
+                    = report.completed || refused || run->property("answered").toBool();
                 run->deleteLater();
                 Entry *entry = find(key);
+                if (!entry)
+                    return;
+                tell(*entry, report.noAnswer, answered, refused); // before synced()
+                entry = find(key); // a listener may have changed the list
                 if (!entry)
                     return;
                 remote::ServerList list(settings, keys);
@@ -439,7 +492,8 @@ struct RemoteShell::Private {
                     entry->server.state = remote::ServerEntry::State::Refused;
                     words = RemoteShell::tr("Navidrome refused the key.");
                 } else if (report.completed) {
-                    if (entry->server.state != remote::ServerEntry::State::Checked) {
+                    // A refusal heard while this ran stays.
+                    if (entry->server.state == remote::ServerEntry::State::NotChecked) {
                         list.setState(key, remote::ServerEntry::State::Checked);
                         entry->server.state = remote::ServerEntry::State::Checked;
                     }
@@ -605,6 +659,16 @@ int RemoteShell::catalogueReads() const
 void RemoteShell::setTimeoutMs(int ms)
 {
     d->timeoutMs = ms;
+}
+
+void RemoteShell::setReach(remote::Reach *reach)
+{
+    d->reach = reach;
+    if (!reach)
+        return;
+    connect(reach, &remote::Reach::back, this, [this](const QString &key) { d->serverBack(key); });
+    connect(reach, &remote::Reach::keyRefused, this,
+        [this](const QString &key) { d->serverRefused(key); });
 }
 
 }

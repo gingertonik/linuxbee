@@ -632,6 +632,15 @@ enum class Answer { Ok, Refused, Other };
 // RM-LISTS: why the server does not get a list row.
 enum class NotTaken { Changed, Gone, Refused, SongsGone, Hidden };
 
+// A reply given up: its end is not heard (RM-REACH).
+const char *const kLetGo = "letGo";
+
+void letGo(QNetworkReply *reply)
+{
+    reply->setProperty(kLetGo, true);
+    reply->abort();
+}
+
 // What a reply came to. RM-AUTH: error 40 to 44 is a key that is not taken. `top` is given the
 // server's answer, when it is one.
 Answer classify(QNetworkReply *reply, bool unreadable, QJsonObject *answer)
@@ -956,13 +965,13 @@ void Plays::Private::lose(const QString &key)
         // let go of it first: its answer, which comes at once, is then not acted on
         QPointer<QNetworkReply> flight = state.reply;
         state.reply.clear();
-        flight->abort();
+        letGo(flight);
     }
     state.memSending = 0;
     state.flightSeq = 0;
     state.listSeq = 0;
     if (state.nowPlaying)
-        state.nowPlaying->abort();
+        letGo(state.nowPlaying);
     if (state.retry)
         state.retry->stop();
     state.sending = false;
@@ -1665,8 +1674,8 @@ QNetworkReply *Plays::Private::post(const Server &server, const QString &endpoin
     const bool write = endpoint == QLatin1String("createPlaylist")
         || endpoint == QLatin1String("updatePlaylist")
         || endpoint == QLatin1String("deletePlaylist");
-    QObject::connect(
-        reply, &QNetworkReply::finished, owner, [flight, reply, write, done = std::move(done)] {
+    QObject::connect(reply, &QNetworkReply::finished, owner,
+        [flight, reply, write, done = std::move(done), plays = owner, key = server.key] {
             reply->deleteLater();
             QJsonObject top;
             const Answer answer = classify(reply, flight->timedOut || flight->tooBig, &top);
@@ -1681,7 +1690,17 @@ QNetworkReply *Plays::Private::post(const Server &server, const QString &endpoin
             if (top.isEmpty()
                 && (flight->tooBig || (!flight->timedOut && (refusal || unreadable || broken))))
                 top.insert(QStringLiteral("answered"), true);
+            // RM-REACH: what was heard, read before `done` acts on it. Navidrome's answer has a
+            // status of its own; none is no status at all, out of time, or a gateway's.
+            const bool navidrome = !top.value(QStringLiteral("status")).toString().isEmpty();
+            const bool none = !navidrome && !flight->tooBig
+                && (flight->timedOut || status == 0 || (status >= 502 && status <= 504)
+                    || reply->error() == QNetworkReply::TimeoutError
+                    || reply->error() == QNetworkReply::OperationCanceledError);
+            const bool heard = !reply->property(kLetGo).toBool() && (navidrome || none);
             done(reply, answer, top);
+            if (heard)
+                emit plays->heard(key, navidrome, answer == Answer::Refused);
         });
     return reply;
 }
@@ -1692,7 +1711,7 @@ void Plays::Private::sendNowPlaying(const Server &server, const QString &songId)
     if (isRefused(server.key, server))
         return;
     if (state.nowPlaying) // a stale now-playing is worth nothing
-        state.nowPlaying->abort();
+        letGo(state.nowPlaying);
     const QString key = server.key;
     QNetworkReply *reply = post(server, QStringLiteral("scrobble"),
         { { QStringLiteral("id"), songId },
