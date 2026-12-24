@@ -59,6 +59,33 @@ public:
     // done.
     bool setBanned(const QString &path);
 
+    // RM-LISTS (N-8a): an owned list's edit (add, remove, move, rename) as its whole new song list
+    // and name, shown in the catalogue at once and queued, before this returns, with the `changed`
+    // it began from. Sent in the queue's order as one createPlaylist with playlistId, once
+    // getPlaylist shows the list unchanged since. Refused (false, *error set, nothing changed): a
+    // list the catalogue does not hold, a read-only one, a song it does not hold.
+    bool replacePlaylist(const QString &serverKey, const QString &playlistId, const QString &name,
+        const QStringList &songIds, QString *error = nullptr);
+    // RM-LISTS: the same for deleting an owned list (deletePlaylist).
+    bool deletePlaylist(
+        const QString &serverKey, const QString &playlistId, QString *error = nullptr);
+    // RM-LISTS, "Copy to Navidrome": a new server list named `name` of the songs matching the
+    // tracks (album, disc, track; a missing disc is 1), queued. *unmatched is how many had no
+    // match. Refused when none match.
+    bool copyToServer(const QString &serverKey, const QString &name,
+        const QList<LibraryTrack> &tracks, int *unmatched = nullptr, QString *error = nullptr);
+
+    // RM-LISTS: an edit not sent because the server's list had changed meanwhile, kept beside the
+    // catalogue.
+    struct KeptList {
+        QString playlistId;
+        QString name; // keptListName of the edit's name
+        QStringList songIds;
+    };
+    QList<KeptList> keptLists(const QString &serverKey) const;
+    static QString keptListName(
+        const QString &name); // "Name (edited on <this computer's name>, not sent)"
+
     QList<PendingPlay> waiting(const QString &serverKey) const; // in order, kept ones among them
     int keptCount(const QString &serverKey) const;
 
@@ -73,6 +100,8 @@ public:
 signals:
     void sent(const QString &serverKey, const QString &songId, qint64 timeMs);
     void notSent(const QString &serverKey, int count); // the kept count of that server changed
+    void listNotSent(
+        const QString &serverKey, const QString &words); // RM-LISTS: an edit met a changed list
     // RM-PLAYS (round 2): how many plays of that server are held in memory only, its queue not
     // taking them (a full disk, a second writer); said when it changes, 0 once every one is
     // written.

@@ -811,6 +811,95 @@ persisted queue as the plays (RM-PLAYS): **one queue, one order**, plays and cha
 - **Not in N-7a:** no command in the window sets a rating or Love. The menus' `track.rate.*` and `playing.rate.*`,
   and a Love command, come with N-7b, after the owner rules whether menu rating comes to local files first.
 
+## RM-LISTS
+
+(N-8a; design 14, section 5.3, and the rulings of 12-20: the core now, the window in N-8b; the version not sent kept
+beside the catalogue, not as a file.) A server's playlists, changed through `Plays` and its one queue (RM-PLAYS):
+plays, ratings and list edits go in the order they were made.
+- **Which lists:** an owned one. A list the server marks `readonly` (a smart list, another user's) is refused with
+  `This playlist is read-only on Navidrome.`; one its catalogue does not hold with `The playlist is not in Navidrome's
+  catalogue.`; a song it does not hold with `A song is not in Navidrome's catalogue.` Nothing is changed or queued.
+- **An edit** (add, remove, move, rename) is the **whole new list** and its name, shown in the catalogue at once and
+  queued with the `changed` the catalogue held for the list. A newer edit of the same list, made before the older is
+  sent, replaces it and keeps the `changed` the older began from: only the last list matters. A delete is queued the
+  same way.
+- **Sending:** `getPlaylist` first, and its `changed` compared with the one the edit began from.
+  - **The same:** `createPlaylist` with `playlistId` and every `songId` in order (duplicates kept; the name and an
+    empty list go otherwise: round 2, below); or
+    `deletePlaylist`. An edit queued behind one on its way begins, once that is sent, from the `changed` the server
+    then gives.
+  - **Changed meanwhile** (or gone): **the server's list stays.** A replacement is kept beside the catalogue as
+    `Name (edited on <this computer's name>, not sent)` (`keptLists`), never as a playlist file: RM-GUARD keeps every
+    remote path out of the playlist folder. A delete is dropped. Either is said: `"Name" changed on Navidrome
+    meanwhile: your version is kept as "Name (edited on <this computer's name>, not sent)".` or `"Name" changed on Navidrome meanwhile:
+    it was not deleted.` Nothing is merged.
+- **The file held or read-only** (RM-PLAYS, round 4): an edit the server took is not sent again though its row
+  cannot be taken out. A version not sent is never said to be kept before it is: until the file takes it, it waits, and
+  is looked at again after the wait. The `changed` the server gave for an edit is remembered in this run when it cannot
+  be written, so the next edit of the list is not taken for a conflict.
+- **A list's answers are long:** `getPlaylist` and `createPlaylist` give the whole list back, and are read up to 16 MiB,
+  as a sync reads them (RM-SIZE). The few KiB a scrobble's answer is held to would leave a list of 100 songs unedited.
+- **A sync** with edits still waiting shows them over what the server said, as RM-RATE does.
+- **Copy to Navidrome:** a new server list of the songs matching a local list's tracks, by album, disc and track (a
+  missing disc is 1; the album artist too, case aside, when both sides have one), in order, queued. The count of tracks with no match is given; none matching is refused with
+  `None of these songs is on Navidrome.` Not by MBID: the local library does not keep a file's.
+- (N-8a round 2) **What Navidrome 0.65 does** (read in its source, v0.65.0): `createPlaylist` with `playlistId` reads no
+  name, and with no `songId` changes no song, and answers ok to both; it drops an id it does not hold, and answers ok. So:
+  - **a name** that the answer does not show goes in an `updatePlaylist` of its own;
+  - **an empty list** goes as `updatePlaylist` with every `songIndexToRemove`;
+  - **the `changed`** after an `updatePlaylist` is read by `getPlaylist`, and taken for ours only when the list is exactly
+    the one asked for.
+- (N-8a round 2) **Songs whose ids changed** are matched again, as a play is (RM-PLAYS), before a send and when a sync shows
+  a waiting edit. **One that is nowhere:** a replacement is not sent short of it: the version is kept, and said (`"Name"
+  has songs that are no longer on Navidrome: your version is kept as "...".`). A copy is sent short, and said (`"Name" was
+  made on Navidrome without 1 song that is no longer there.`, `... without 2 songs that are no longer there.`); with no
+  song left it is kept, like a replacement.
+- (N-8a round 2) **Songs Navidrome hides:** `getPlaylist` leaves out the songs whose files are missing just then (a drive
+  not mounted), and a replacement would remove them. So before a replacement `getPlaylists` is asked last. When its
+  `songCount` is more than `getPlaylist` showed, nothing is written; the version is kept, and said: `"Name" has songs whose
+  files Navidrome cannot find just now: your version is kept as "...".` Its `changed` must still be the one expected.
+- (N-8a round 2) **An edit never holds the queue back for good.** Error 50 or 10 at once, and any other answer that is not
+  an ok at the third try, ends it: the version is kept (a delete is dropped), and said: `Navidrome did not take "Name": your
+  version is kept as "...".`, `Navidrome did not delete "Name".` An answer too long or unreadable is an answer; so is a
+  plain HTTP error of 400 to 499 but 401, 403, 408 and 429. **No answer** waits, as a play does, however often; so do those
+  four, and 500 and above but at the write (round 3, below).
+- (N-8a round 2) **A copy is made once.** The ids of the server's lists of that name are written to its row before the first
+  send; at a later send of the row a list of that name that is not among them is the copy, whose answer was lost.
+- (N-8a round 2) **An edit whose answer was lost** is recognised: the server's list is the one asked for. No conflict.
+- (N-8a round 2) **A sync that read a list before linuxBee's edit went and stores it after** undoes nothing: the catalogue
+  is given the list as linuxBee wrote it, and the next edit begins from that. A list with a `changed` that is not one of
+  those before ours is someone else's, and stays as the sync read it.
+- (N-8a round 2) **Kept versions** go with the queue to a server added again with the same address.
+- (N-8a round 2) **An empty name** (spaces aside) is refused at the call: `A playlist needs a name.`
+- (N-8a round 3) **`changed` alone does not say a list is the one the owner saw.** Navidrome does not move it when files
+  hide or return, nor for a reorder on its own page, and a sync can put the owner's version under someone else's
+  `changed`. **The queued row keeps the list the owner saw** (its name and songs), **and the server's must still be that
+  list at the send,** as well as have that `changed`; for a delete too. If not, it is a change there: the version is kept,
+  or the list not deleted, and said with the words above. That list follows linuxBee's own writes, a carry, and song ids
+  that changed. A row with no such list (made before round 3) is not sent: its version is kept.
+- (N-8a round 3) **A list the last sync saw short** (`getPlaylists` counts more songs than `getPlaylist` showed) is not
+  edited: refused at the call, nothing changed or queued, with `Some songs of "Name" cannot be found on Navidrome just now,
+  so it cannot be changed. Sync again when their files are back, or have been removed for good under Missing Files in
+  Navidrome's settings.` (Navidrome keeps a file that is gone as missing until an administrator removes it there; that
+  takes it out of the lists.) **It may be deleted:** the owner asked for the whole list to go.
+- (N-8a round 3) **After a conflict the catalogue shows the server's list at once,** as `getPlaylist` just gave it (its
+  name, songs and `changed`), unless a newer edit of it waits. So for a delete that was not sent.
+- (N-8a round 3) **A write that comes out short:** the answer to `createPlaylist` holds the whole list. When it shows fewer
+  songs than were sent, the version is kept, the catalogue shows what is there, and it is said: `Navidrome shows "Name"
+  without 1 of its songs: your version is kept as "...".`, `... without 2 of its songs: ...`. A copy: as one sent short, with
+  the count of all that are missing; nothing is kept, the local list is there.
+- (N-8a round 3) **A rename is two requests.** When the first was taken and its answer lost, it goes on from the second.
+  When the second is refused, no version is kept, for the songs are there; the catalogue has the old name again, and it is
+  said: `The songs of "Old" are on Navidrome, but it did not take the new name "New".`
+- (N-8a round 3) **500 and above at the write itself** (the check before it was answered) is an answer, and counts. At the
+  check it waits. **The tries are counted in the row,** so a restart does not begin them again; a server added again does.
+- (N-8a round 3) **A copy is recognised by its name and its owner:** a list marked `readonly` is another user's (Navidrome
+  marks every list so that is not the key's own user's, an administrator's key too), or a smart one.
+- (N-8a round 3) **The memory of written lists** is dropped after the next completed sync, so that a server put back from a
+  backup is shown by the second sync. **Known:** the moment between the last look and the write.
+- **Not in N-8a:** no command in the window; N-8b brings the editing commands on an owned remote list, the kept
+  versions shown in the node with their actions (send as a new list, discard), and "Copy to Navidrome".
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.
