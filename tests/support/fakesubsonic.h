@@ -381,6 +381,19 @@ private:
             return stream(socket, r);
         if (r.endpoint == QLatin1String("ping"))
             return reply(socket, {});
+        if (r.endpoint == QLatin1String("setRating") || r.endpoint == QLatin1String("star")
+            || r.endpoint == QLatin1String("unstar")) { // (N-7a) kept, so a later sync sees it
+            const QString id = q.queryItemValue(QStringLiteral("id"));
+            for (Song &song : songs) {
+                if (song.id != id)
+                    continue;
+                if (r.endpoint == QLatin1String("setRating"))
+                    song.userRating = q.queryItemValue(QStringLiteral("rating")).toInt();
+                else
+                    song.starred = r.endpoint == QLatin1String("star");
+            }
+            return reply(socket, {});
+        }
         if (r.endpoint == QLatin1String("scrobble")) { // (N-6)
             if (q.queryItemValue(QStringLiteral("submission")) != QLatin1String("false") && silentSubmissions > 0) {
                 --silentSubmissions;
