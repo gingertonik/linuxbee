@@ -51,6 +51,9 @@ struct SyncReport {
     // removed
     bool removalsHeld = false;
     QString refused; // why it did not complete, in words; empty when it did
+    // RM-REACH (N-9d): it did not complete because a request got no answer: no connection, none in
+    // time, or a gateway's 502, 503 or 504. Whatever `refused` says.
+    bool noAnswer = false;
 };
 
 // RM-STORE: the catalogue of one server, in its own SQLite file.

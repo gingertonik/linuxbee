@@ -905,3 +905,23 @@ plays, ratings and list edits go in the order they were made.
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.
 - Folder browsing (`getIndexes`, `getMusicDirectory`): the ID3 endpoints are used.
 - More than one library on the server (`musicFolderId`): all the user can see is one catalogue.
+
+## RM-REACH
+
+(N-9d; design 14, section 3.4, and the rulings of 12-24.) Whether a server is **not reached**, and the trying again.
+
+- **Not reached:** the last request of this run got **no answer**: no connection, nothing in time, or a gateway's 502, 503
+  or 504. A sync (`SyncReport::noAnswer`), a check, and what `Plays` sends tell it. A sync's words do not: a server that is
+  off is `The connection to Navidrome was lost.`, one that is silent `Navidrome did not answer.`, and both got none. Never before anything was tried, and nothing of it
+  is kept over a start.
+- **Any answer of Navidrome's clears it at once,** a refusal of the key included: that is a state of its own (RM-STATE).
+- **The try:** while a server is not reached it is sent one `ping` (RM-CHECK's request) a minute, one at a time, and
+  nothing else is sent on this account. An answer that is not Navidrome's (a proxy's page) is not its answer: it stays not
+  reached. **None is sent** to a server that is reached, that refused the key, or that is not in the snapshot; with none
+  not reached no timer runs.
+- **When it is back** (it answered and takes the key), by the try or by any other request:
+  - a check or sync that got no answer is made again, once; one that had completed is not;
+  - the plays that wait are sent: after that sync, or at once when none is due.
+- **When the try is refused:** the server is marked refused, that is said (`Navidrome refused the key.`), and neither a sync
+  nor another try follows: each refused key counts towards Navidrome's lockout. The same when a play was refused.
+- **It shows nothing yet:** the line on the node and the greyed songs are N-9c's.
