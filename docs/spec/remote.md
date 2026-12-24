@@ -703,6 +703,79 @@ and holds it.
     (PS-TITLE, PS-ERROR; the shell is given the source, `PlaybackShell::setRemoteSource`). A song the
     catalogue does not name is `a Navidrome song`: never its id.
 
+## RM-PLAYS
+
+(N-6; design 14, section 5.1.) What linuxBee tells Navidrome of what was heard, by `scrobble`, a form POST with
+the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), and nothing for a local file
+(linuxBee has no Last.fm of its own; the server forwards, per its own switch).
+- **Now playing:** when a remote song becomes the current entry, `scrobble` with `submission=false`. It is never
+  queued and never sent again: a stale now-playing is worth nothing.
+- **A play:** when X-COUNT counts a remote song as played, the play is written to its server's queue (the
+  `pending` table of `<data>/remote/<key>/remote.db`, beside the catalogue) **before anything else is done with
+  it**, then sent as `scrobble` with `submission=true` and `time`, in ms since 1970: **when the play began**.
+  That is when its entry became current, or, under Repeat One, when the pass before it was counted. A skip,
+  or a play counted as neither, is sent nothing.
+- **Once per play:** X-COUNT decides once; a gapless join counts the song that ended once; Repeat One once
+  per pass.
+- **In order:** a server's queue is sent oldest first, one send at a time. A play counted while the server is
+  not reached (or not in the snapshot) is kept and sent later, unchanged, in its place.
+- **No answer** (the request went out and nothing came back, or the server was not reached): the same play is
+  sent again after a wait (30 s), **unchanged**, the same id and `time`, before any later play. The owner chose
+  this on 12-09: no play is lost, and a play may then count twice on the server.
+- **A refused key** (RM-AUTH): that server is asked nothing more until the program starts again; its queue is
+  kept.
+- **A vanished id:** Navidrome takes a `scrobble` for an id it does not hold and drops it, so before a play is
+  sent its id is looked for in the catalogue. Not there, the song is looked for again, by (album id, disc,
+  track), then by (album, album artist, disc, track, title), as they were when the play was counted. Found: the
+  play is sent with the id found. Not found: the play is **kept, never sent**, and said: `1 play could not be
+  sent: its song is no longer on the server` (`2 plays could not be sent: their songs are no longer on the
+  server`). A catalogue that holds no song yet looks nothing up. (The MBID, the design's first match, is not in
+  the catalogue: it comes with N-7's pins.)
+- (N-6 round 2) **A play the queue cannot take** (a full disk, a second writer holding `remote.db` past its wait, a
+  folder that cannot be written) is held in memory, in its place, written at the next try (before every send), and
+  meanwhile sent from memory after the plays of the file. It is said: `notWritten(key, count)`, `1 play could not be
+  saved: it is sent when the server answers, and lost if linuxBee closes first`; and 0 once all are written. Only
+  then can a play be lost, and never silently.
+- (N-6 round 2) **A queue is sent nothing until a sync of this run has completed** for its server
+  (`catalogueSynced`): a song re-tagged while linuxBee was closed has a new id, and the server takes a stale one and
+  drops the play. Now-playing goes at once. A server whose syncs never complete keeps its queue.
+- (N-6 round 2) **A re-added server:** Remove and Add (the only way to change a key) gives a new server name. Plays
+  waiting under a server name no longer in the snapshot are carried to the server of the same address (scheme, host,
+  port and path, a trailing `/` aside), before that server's own, in order, and sent there. A server removed and not
+  added again keeps its queue on disk, sent nothing.
+- (N-6 round 2) **Plays kept** (their songs gone) are said again after every completed sync, so the words come after
+  the sync's own.
+- (N-6 round 2) **One play, sent again only after the wait:** after a send with no answer, that server is sent
+  nothing until the wait (30 s) is over, however many plays are counted, syncs complete, or lists change
+  meanwhile. A play may count twice on the server; it is never sent at every event.
+- (N-6 round 2) **An impossible time:** a play whose time is 0 or less, or more than a day after now, is kept and
+  never sent; it is not among the plays whose songs are gone, and the plays after it are sent.
+- (N-6 round 2) **A re-match takes a song only when exactly one fits,** under the first key that fits any; two that
+  fit both keys keep the play. **Each play goes to its own server** only.
+- (N-6 round 2) **Speed** (not locked: a timing row would be the kind LOAD-LOCKS widened): a send reads the oldest
+  rows it needs, not the whole queue each time, and the keys a re-match looks up are indexed.
+- (N-6 round 3) **A carry is carried once:** the receiving queue records, with the plays it takes, how far each
+  donor was carried, so a donor that cannot be emptied (read-only, held) is never carried, nor sent, again. The
+  receiving queue records its own address at once, so it can be carried again in the same run. Donors go in the
+  order of their numbers (`n2` before `n10`).
+- (N-6 round 3) **A held play is looked up before it is sent from memory,** as a play of the file is: re-matched, or
+  kept (not sent) when its song is gone or two fit.
+- (N-6 round 3) **No write of the queue waits for another writer on the window's thread:** it gives up at once and is
+  tried again at the next send, retry, sync or change. Only the last write, when linuxBee closes, waits (2 s).
+- (N-6 round 3) **When linuxBee closes,** plays still held are written if the file takes them then. Those it does not
+  are lost, and said on the error output only: the window is closing. That is the one way a play is lost.
+- (N-6 round 3) **Plays held** are said again after every completed sync; the window clears the words when the count
+  is 0.
+- (N-6 round 4) **A play the server confirmed is not sent again in this run,** though its row cannot be taken out of
+  the queue (held by another writer, read-only). It is remembered as confirmed: passed over by the next send, not
+  waiting, not carried. Taking it out is tried again at every send, retry, sync and change of the list, and when
+  linuxBee closes. Only a start that comes before the row is out may send it once more.
+- (N-6 round 4) **A name used again** (the settings begun anew, the data folder kept) takes its queue back: a donor's
+  record that names the receiver is passed over, and stops nothing. A queue emptied by a carry lets go of its own
+  records with its plays, in one transaction, so plays handed back to it later are not taken for plays it has had.
+- **A crash** after a play is counted loses nothing: the queue is read again at start, and the window sends
+  it then, and after every sync and every change of the server list.
+
 ## RM-SHOW
 
 (N-5c.) How a remote song is shown where a file's name would be:
