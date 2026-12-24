@@ -217,16 +217,37 @@ QList<Row> readRowsAfter(const Db &handle, qint64 after, int limit)
     return rows;
 }
 
-// How many rows after `after` are kept because their song is gone (an impossible time is apart).
-int keptAfter(const Db &handle, qint64 after, qint64 nowMs)
+// RM-PLAYS (round 4): the rows the server has confirmed that are still in the file, seq to time.
+// The time is kept too: a seq can be given again (rows carried in are numbered downward), and a
+// row with another time is another play, neither passed over nor taken out.
+using Confirmed = QHash<qint64, qint64>;
+
+bool isConfirmed(const Confirmed &confirmed, const Row &row)
+{
+    const auto found = confirmed.constFind(row.seq);
+    return found != confirmed.constEnd() && *found == row.timeMs;
+}
+
+// How many rows after `after` are kept because their song is gone (an impossible time and a
+// confirmed row are apart).
+int keptAfter(const Db &handle, qint64 after, qint64 nowMs, const Confirmed &confirmed)
 {
     QSqlQuery query(handle.db());
-    if (!query.prepare(QStringLiteral("SELECT count(*) FROM pending WHERE seq > ? AND kept = 1 "
+    if (!query.prepare(QStringLiteral("SELECT seq, timeMs FROM pending WHERE seq > ? AND kept = 1 "
                                       "AND timeMs > 0 AND timeMs <= ?")))
         return 0;
     query.addBindValue(after);
     query.addBindValue(nowMs + kDayMs);
-    return query.exec() && query.next() ? query.value(0).toInt() : 0;
+    if (!query.exec())
+        return 0;
+    int kept = 0;
+    while (query.next()) {
+        Row row;
+        row.seq = query.value(0).toLongLong();
+        row.timeMs = query.value(1).toLongLong();
+        kept += isConfirmed(confirmed, row) ? 0 : 1;
+    }
+    return kept;
 }
 
 bool catalogueHoldsSongs(const Db &handle)
@@ -402,6 +423,7 @@ struct Plays::Private {
         QList<Mem> memory; // plays its queue could not take, oldest first (RM-PLAYS, round 2)
         qint64 memSending = 0; // the id of the memory play on its way, or 0
         int writtenSeen = 0; // the count notWritten last said
+        Confirmed confirmed; // sent and confirmed, their rows not yet taken out (round 4)
     };
     QHash<QString, State> states;
     bool closing = false; // the destructor is running: answers to what it aborts are not acted on
@@ -431,6 +453,8 @@ struct Plays::Private {
     void skipped(const QString &path);
     void enqueue(const QString &key, const QString &songId, qint64 timeMs);
     void sendNext(const QString &key, bool force = false);
+    void takeOut(const QString &key, int busyMs = 0);
+    Confirmed confirmedOf(const QString &key) const { return states.value(key).confirmed; }
     bool flush(const QString &key, bool lastTry = false);
     void sayWritten(const QString &key);
     void rememberAddress(const QString &key);
@@ -460,7 +484,11 @@ Plays::~Plays()
         d->lose(key);
         // RM-PLAYS (round 3): the one write that waits for another writer (2 s): what is still held
         // is written if the file takes it now; what it does not is lost, and said here.
+        // RM-PLAYS (round 4): the confirmed rows are taken out too. One wait, not one for each:
+        // when there were plays to write, that write has waited already.
+        const bool waited = !d->states[key].memory.isEmpty();
         d->flush(key, true);
+        d->takeOut(key, waited ? 0 : kLastWriteBusyMs);
         if (const qsizetype held = d->states[key].memory.size(); held > 0)
             qWarning().noquote() << QStringLiteral(
                 "linuxbee: %1 play(s) of server %2 were not saved and are lost")
@@ -498,6 +526,9 @@ void Plays::setServers(const QList<Server> &servers)
         if (!now || !sameServer(*now, old))
             d->lose(old.key);
     }
+    // RM-PLAYS (round 4): taken out before any carry, for every name, in the snapshot or not.
+    for (const QString &key : d->states.keys())
+        d->takeOut(key);
     // RM-PLAYS (round 2): the address of each server of the snapshot is written beside its queue,
     // and the plays waiting under a name no longer in it, of the same address, are carried here.
     for (const Server &server : std::as_const(d->servers)) {
@@ -647,6 +678,33 @@ void Plays::Private::sayWritten(const QString &key)
     emit owner->notWritten(key, held);
 }
 
+// RM-PLAYS (round 4): take the confirmed rows out of a queue, all or none, in one transaction (so
+// a wait for another writer is one wait). A row is forgotten once it is gone.
+void Plays::Private::takeOut(const QString &key, int busyMs)
+{
+    const auto state = states.find(key);
+    if (state == states.end() || state->confirmed.isEmpty())
+        return;
+    const QString path = dbPath(key);
+    if (!QFileInfo::exists(path)) {
+        state->confirmed.clear();
+        return;
+    }
+    Db handle(path, false, busyMs);
+    if (!handle.ok() || !QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE")))
+        return;
+    bool wrote = true;
+    for (auto it = state->confirmed.constBegin(); wrote && it != state->confirmed.constEnd(); ++it)
+        wrote = runWith(handle, QStringLiteral("DELETE FROM pending WHERE seq = ? AND timeMs = ?"),
+            { it.key(), it.value() });
+    if (wrote)
+        wrote = QSqlQuery(handle.db()).exec(QStringLiteral("COMMIT"));
+    if (wrote)
+        state->confirmed.clear();
+    else
+        QSqlQuery(handle.db()).exec(QStringLiteral("ROLLBACK"));
+}
+
 // The address of a server of the snapshot, written beside its queue (once a run, when changed).
 void Plays::Private::rememberAddress(const QString &key)
 {
@@ -710,8 +768,12 @@ void Plays::Private::carryTo(const Server &server)
         }
         if (!donor.rows.isEmpty()) {
             donor.inFile = true;
-            donor.fileRows = donor.rows.size();
             donor.last = donor.rows.last().seq;
+            // RM-PLAYS (round 4): a confirmed play is not carried; `last` still covers its seq.
+            const Confirmed confirmed = confirmedOf(name);
+            donor.rows.removeIf(
+                [&confirmed](const Row &row) { return isConfirmed(confirmed, row); });
+            donor.fileRows = donor.rows.size();
         }
         const auto was = states.constFind(name);
         if (was != states.constEnd()) {
@@ -720,7 +782,7 @@ void Plays::Private::carryTo(const Server &server)
                 donor.memory = true;
             }
         }
-        if (!donor.rows.isEmpty())
+        if (donor.inFile || !donor.rows.isEmpty())
             donors.append(donor);
     }
     if (donors.isEmpty())
@@ -789,8 +851,11 @@ void Plays::Private::carryTo(const Server &server)
             if (donor.inFile)
                 wrote = record(donor.key, donor.last);
             for (auto it = donor.carried.constBegin(); wrote && it != donor.carried.constEnd();
-                ++it)
-                wrote = it.key() != server.key && record(it.key(), it.value());
+                ++it) {
+                // RM-PLAYS (round 4): a record that names the receiver is passed over
+                if (it.key() != server.key)
+                    wrote = record(it.key(), it.value());
+            }
         }
         if (!QSqlQuery(handle.db())
                 .exec(wrote ? QStringLiteral("COMMIT") : QStringLiteral("ROLLBACK")))
@@ -805,11 +870,25 @@ void Plays::Private::carryTo(const Server &server)
     // may count twice, never zero). A donor that cannot be emptied is tried again at the next
     // carry; its rows are not taken again, for the record above says they are here.
     for (const Donor &donor : std::as_const(donors)) {
-        if (donor.inFile) {
-            Db handle(dbPath(donor.key), false);
-            if (handle.ok())
-                runWith(
+        // RM-PLAYS (round 4): its rows and its own records go together or not at all: a record
+        // left behind would take plays handed back later for plays it has had.
+        Db handle(dbPath(donor.key), false);
+        if (handle.ok() && QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE"))) {
+            bool emptied = !donor.inFile
+                || runWith(
                     handle, QStringLiteral("DELETE FROM pending WHERE seq <= ?"), { donor.last });
+            // a file with no `carried` table has no record to let go of
+            if (emptied && handle.db().tables().contains(QStringLiteral("carried")))
+                emptied = runWith(handle, QStringLiteral("DELETE FROM carried"), { });
+            if (emptied)
+                emptied = QSqlQuery(handle.db()).exec(QStringLiteral("COMMIT"));
+            if (!emptied) {
+                QSqlQuery(handle.db()).exec(QStringLiteral("ROLLBACK"));
+            } else if (const auto state = states.find(donor.key); state != states.end()) {
+                if (donor.inFile) // their rows are gone with the rest
+                    state->confirmed.removeIf(
+                        [&donor](const auto &row) { return row.key() <= donor.last; });
+            }
         }
         if (donor.memory) {
             states[donor.key].memory.clear();
@@ -893,6 +972,7 @@ void Plays::Private::say(const QString &key, int kept, bool again)
 
 void Plays::Private::sendNext(const QString &key, bool force)
 {
+    takeOut(key); // RM-PLAYS (round 4): tried again at every send, whatever comes of this one
     const std::optional<Server> server = serverFor(key);
     if (!server || !safeKey(key))
         return;
@@ -916,15 +996,15 @@ void Plays::Private::sendNext(const QString &key, bool force)
             // a catalogue with no song looks nothing up
             const bool looks = catalogueHoldsSongs(handle);
             if (looks && !state.indexed) { // the keys of a re-match are looked up by an index
-                state.indexed = true;
-                runWith(handle,
+                const bool byAlbum = runWith(handle,
                     QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_album ON songs "
                                    "(albumId, disc, track)"),
                     { });
-                runWith(handle,
+                const bool byTitle = runWith(handle,
                     QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_title ON songs "
                                    "(album, albumArtist, disc, track, title)"),
                     { });
+                state.indexed = byAlbum && byTitle;
             }
             qint64 after = std::numeric_limits<qint64>::min();
             constexpr int kBatch = 16; // only the oldest rows a send needs are read
@@ -932,6 +1012,8 @@ void Plays::Private::sendNext(const QString &key, bool force)
                 const QList<Row> rows = readRowsAfter(handle, after, kBatch);
                 for (Row row : rows) {
                     after = row.seq;
+                    if (isConfirmed(state.confirmed, row)) // the server has it (round 4)
+                        continue;
                     if (impossibleTime(row.timeMs, now)) // kept apart, never sent
                         continue;
                     if (looks) {
@@ -960,7 +1042,7 @@ void Plays::Private::sendNext(const QString &key, bool force)
                     break;
             }
             if (found) // the rows after the one chosen keep the mark they had
-                kept += keptAfter(handle, chosen.seq, now);
+                kept += keptAfter(handle, chosen.seq, now, state.confirmed);
         }
     }
     say(key, kept, force);
@@ -1034,9 +1116,9 @@ void Plays::Private::answered(const QString &key, qint64 seq, qint64 memId, cons
             }
             sayWritten(key);
         } else {
-            Db handle(dbPath(key), false);
-            if (handle.ok())
-                runWith(handle, QStringLiteral("DELETE FROM pending WHERE seq = ?"), { seq });
+            // RM-PLAYS (round 4): confirmed until its row is out, so it is never sent again here
+            state.confirmed.insert(seq, timeMs);
+            takeOut(key);
         }
         emit owner->sent(key, songId, timeMs);
         sendNext(key);
@@ -1063,8 +1145,11 @@ QList<PendingPlay> Plays::waiting(const QString &serverKey) const
         return out;
     Db handle(d->dbPath(serverKey), false);
     const qint64 now = d->nowMs();
-    for (const Row &row : readRows(handle))
-        out.append({ row.songId, row.timeMs, row.kept || impossibleTime(row.timeMs, now) });
+    const Confirmed confirmed = d->confirmedOf(serverKey);
+    for (const Row &row : readRows(handle)) {
+        if (!isConfirmed(confirmed, row))
+            out.append({ row.songId, row.timeMs, row.kept || impossibleTime(row.timeMs, now) });
+    }
     // What is held in memory only is not in the queue, and not listed: waiting() is the file.
     return out;
 }
@@ -1086,8 +1171,11 @@ int Plays::keptCount(const QString &serverKey) const
         return kept;
     Db handle(d->dbPath(serverKey), false);
     const qint64 now = d->nowMs();
-    for (const Row &row : readRows(handle))
-        kept += row.kept && !impossibleTime(row.timeMs, now) ? 1 : 0; // an impossible time is apart
+    const Confirmed confirmed = d->confirmedOf(serverKey);
+    for (const Row &row : readRows(handle)) { // an impossible time is apart
+        if (!isConfirmed(confirmed, row))
+            kept += row.kept && !impossibleTime(row.timeMs, now) ? 1 : 0;
+    }
     return kept;
 }
 
