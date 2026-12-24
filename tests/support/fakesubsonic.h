@@ -99,6 +99,16 @@ public:
     // (N-6) `scrobble` is answered ok, for any id, as Navidrome does. The first `silentSubmissions` scrobbles with
     // submission=true are read (and recorded) and then closed with no answer: a send whose fate is unknown.
     int silentSubmissions = 0;
+    int listChanges = 0; // (N-8a) how many lists createPlaylist or deletePlaylist changed; each moves `changed`
+    // (N-8a) a list changed by someone else: its songs and a new `changed`
+    void changeListElsewhere(const QString &id, const QStringList &songIds)
+    {
+        for (Playlist &p : playlists)
+            if (p.id == id) {
+                p.songIds = songIds;
+                p.changed = QStringLiteral("2026-12-21T09:%1:00Z").arg(++listChanges, 2, 10, QLatin1Char('0'));
+            }
+    }
     // (N-5a) the bytes the stream answers still open have not yet handed to the system: a client that
     // reads no more holds the server back only if the relay between them stops reading too.
     qint64 streamUnsent() const
@@ -381,6 +391,46 @@ private:
             return stream(socket, r);
         if (r.endpoint == QLatin1String("ping"))
             return reply(socket, {});
+        if (r.endpoint == QLatin1String("createPlaylist")) { // (N-8a) with playlistId: the whole list replaced
+            const QString id = q.queryItemValue(QStringLiteral("playlistId"));
+            const QStringList songsGiven = q.allQueryItemValues(QStringLiteral("songId"));
+            Playlist *p = nullptr;
+            if (id.isEmpty()) {
+                Playlist made;
+                made.id = QStringLiteral("pl-new%1").arg(playlists.size());
+                playlists.append(made);
+                p = &playlists.last();
+            } else {
+                for (Playlist &each : playlists)
+                    if (each.id == id)
+                        p = &each;
+                if (!p)
+                    return error(socket, 70);
+                if (p->readonly)
+                    return error(socket, 50);
+            }
+            if (q.hasQueryItem(QStringLiteral("name")))
+                p->name = q.queryItemValue(QStringLiteral("name"));
+            p->songIds = songsGiven;
+            p->changed = QStringLiteral("2026-12-21T08:%1:00Z").arg(++listChanges, 2, 10, QLatin1Char('0'));
+            return reply(socket,
+                { { QStringLiteral("playlist"),
+                    QJsonObject { { QStringLiteral("id"), p->id }, { QStringLiteral("name"), p->name },
+                        { QStringLiteral("changed"), p->changed }, { QStringLiteral("songCount"), int(p->songIds.size()) } } } });
+        }
+        if (r.endpoint == QLatin1String("deletePlaylist")) { // (N-8a)
+            const QString id = q.queryItemValue(QStringLiteral("id"));
+            for (qsizetype i = 0; i < playlists.size(); ++i) {
+                if (playlists.at(i).id != id)
+                    continue;
+                if (playlists.at(i).readonly)
+                    return error(socket, 50);
+                playlists.removeAt(i);
+                ++listChanges;
+                return reply(socket, {});
+            }
+            return error(socket, 70);
+        }
         if (r.endpoint == QLatin1String("setRating") || r.endpoint == QLatin1String("star")
             || r.endpoint == QLatin1String("unstar")) { // (N-7a) kept, so a later sync sees it
             const QString id = q.queryItemValue(QStringLiteral("id"));

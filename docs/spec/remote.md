@@ -811,6 +811,40 @@ persisted queue as the plays (RM-PLAYS): **one queue, one order**, plays and cha
 - **Not in N-7a:** no command in the window sets a rating or Love. The menus' `track.rate.*` and `playing.rate.*`,
   and a Love command, come with N-7b, after the owner rules whether menu rating comes to local files first.
 
+## RM-LISTS
+
+(N-8a; design 14, section 5.3, and the rulings of 12-20: the core now, the window in N-8b; the version not sent kept
+beside the catalogue, not as a file.) A server's playlists, changed through `Plays` and its one queue (RM-PLAYS):
+plays, ratings and list edits go in the order they were made.
+- **Which lists:** an owned one. A list the server marks `readonly` (a smart list, another user's) is refused with
+  `This playlist is read-only on Navidrome.`; one its catalogue does not hold with `The playlist is not in Navidrome's
+  catalogue.`; a song it does not hold with `A song is not in Navidrome's catalogue.` Nothing is changed or queued.
+- **An edit** (add, remove, move, rename) is the **whole new list** and its name, shown in the catalogue at once and
+  queued with the `changed` the catalogue held for the list. A newer edit of the same list, made before the older is
+  sent, replaces it and keeps the `changed` the older began from: only the last list matters. A delete is queued the
+  same way.
+- **Sending:** `getPlaylist` first, and its `changed` compared with the one the edit began from.
+  - **The same:** `createPlaylist` with `playlistId`, the name, and every `songId` in order (duplicates kept); or
+    `deletePlaylist`. An edit queued behind one on its way begins, once that is sent, from the `changed` the server
+    then gives.
+  - **Changed meanwhile** (or gone): **the server's list stays.** A replacement is kept beside the catalogue as
+    `Name (edited on <this computer's name>, not sent)` (`keptLists`), never as a playlist file: RM-GUARD keeps every
+    remote path out of the playlist folder. A delete is dropped. Either is said: `"Name" changed on Navidrome
+    meanwhile: your version is kept as "Name (edited on <this computer's name>, not sent)".` or `"Name" changed on Navidrome meanwhile:
+    it was not deleted.` Nothing is merged.
+- **The file held or read-only** (RM-PLAYS, round 4): an edit the server took is not sent again though its row
+  cannot be taken out. A version not sent is never said to be kept before it is: until the file takes it, it waits, and
+  is looked at again after the wait. The `changed` the server gave for an edit is remembered in this run when it cannot
+  be written, so the next edit of the list is not taken for a conflict.
+- **A list's answers are long:** `getPlaylist` and `createPlaylist` give the whole list back, and are read up to 16 MiB,
+  as a sync reads them (RM-SIZE). The few KiB a scrobble's answer is held to would leave a list of 100 songs unedited.
+- **A sync** with edits still waiting shows them over what the server said, as RM-RATE does.
+- **Copy to Navidrome:** a new server list of the songs matching a local list's tracks, by album, disc and track (a
+  missing disc is 1), in order, queued. The count of tracks with no match is given; none matching is refused with
+  `None of these songs is on Navidrome.` Not by MBID: the local library does not keep a file's.
+- **Not in N-8a:** no command in the window; N-8b brings the editing commands on an owned remote list, the kept
+  versions shown in the node with their actions (send as a new list, discard), and "Copy to Navidrome".
+
 ## Not in this version
 
 - Playing, offline copies, write-back, the window and the keyring: N-2 to N-9.
