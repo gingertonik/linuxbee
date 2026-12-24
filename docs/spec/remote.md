@@ -760,6 +760,13 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
   are lost, and said on the error output only: the window is closing. That is the one way a play is lost.
 - (N-6 round 3) **Plays held** are said again after every completed sync; the window clears the words when the count
   is 0.
+- (N-6 round 4) **A play the server confirmed is not sent again in this run,** though its row cannot be taken out of
+  the queue (held by another writer, read-only). It is remembered as confirmed: passed over by the next send, not
+  waiting, not carried. Taking it out is tried again at every send, retry, sync and change of the list, and when
+  linuxBee closes. Only a start that comes before the row is out may send it once more.
+- (N-6 round 4) **A name used again** (the settings begun anew, the data folder kept) takes its queue back: a donor's
+  record that names the receiver is passed over, and stops nothing. A queue emptied by a carry lets go of its own
+  records with its plays, in one transaction, so plays handed back to it later are not taken for plays it has had.
 - **A crash** after a play is counted loses nothing: the queue is read again at start, and the window sends
   it then, and after every sync and every change of the server list.
 
