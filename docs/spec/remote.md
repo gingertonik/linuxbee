@@ -33,7 +33,7 @@ to be sent and the pins. Opening a file that does not exist creates it and its t
 
 (round 2) The file is made readable and writable by its owner only (0600), and a folder the
 catalogue makes for it, 0700; a folder that was there is left as it is. The file carries a schema
-version (`PRAGMA user_version`, 1).
+version (`PRAGMA user_version`; 1, and 2 from N-9a: RM-MBID).
 
 ## RM-TRACK
 
@@ -149,7 +149,7 @@ pass cannot complete having misread it. In an `ok` answer of any endpoint:
 - each entry of a list is a JSON object;
 - an id (`id`, a playlist entry's `id`) is a non-empty string or a whole number;
 - every other field read is absent or of its own type:
-  - text: a string;
+  - text (N-9a: `musicBrainzId` too): a string;
   - `track`, `discNumber`, `year`, `duration`, `bitRate`, `samplingRate`, `channelCount`, `userRating`,
     `playCount`, `size`, an album's `year` and `songCount`: a number;
   - `starred`: a string or a bool;
@@ -729,8 +729,7 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
   track), then by (album, album artist, disc, track, title), as they were when the play was counted. Found: the
   play is sent with the id found. Not found: the play is **kept, never sent**, and said: `1 play could not be
   sent: its song is no longer on the server` (`2 plays could not be sent: their songs are no longer on the
-  server`). A catalogue that holds no song yet looks nothing up. (The MBID, the design's first match, is not in
-  the catalogue: it comes with N-7's pins.)
+  server`). A catalogue that holds no song yet looks nothing up. (N-9a) The song's recording id is tried before both: RM-MBID.
 - (N-6 round 2) **A play the queue cannot take** (a full disk, a second writer holding `remote.db` past its wait, a
   folder that cannot be written) is held in memory, in its place, written at the next try (before every send), and
   meanwhile sent from memory after the plays of the file. It is said: `notWritten(key, count)`, `1 play could not be
@@ -925,3 +924,23 @@ plays, ratings and list edits go in the order they were made.
 - **When the try is refused:** the server is marked refused, that is said (`Navidrome refused the key.`), and neither a sync
   nor another try follows: each refused key counts towards Navidrome's lockout. The same when a play was refused.
 - **It shows nothing yet:** the line on the node and the greyed songs are N-9c's.
+
+## RM-MBID
+
+(N-9a; design 14, section 4.4.) A song's `musicBrainzId` is the MusicBrainz id of its **recording**. The same recording
+on an album and on a compilation is two songs with one id, so the id names a song only when one song has it.
+
+- **Stored** by a sync with the song (`songs.mbid`), as sent. Absent or empty: the song has none. It is no field of
+  RM-TRACK: nothing shows it.
+- **A waiting play or change keeps it** beside its other keys (`pending.mbid`), as it was when it was queued, through
+  memory and through a carry.
+- **A vanished id** (RM-PLAYS) is looked for by it first. Exactly one song has it: that song. None or several: the other
+  keys decide, as before. A row or a song with no recording id matches nothing by it.
+- **An older `remote.db`** (schema 1) is brought to 2 when the catalogue is opened, in one transaction: the columns are
+  added and nothing else changes. Every waiting play and change stays, in its order, with its kept mark, its value, its
+  songs and its base; so do the songs, the lists and the records of carries. If it fails, the file is as it was.
+- **A queue is read whatever its age.** A column an older file lacks reads as no value (`kind`: a play). A file that
+  cannot be brought up now (held, read-only, a removed server's) is never taken for an empty queue: what waits in it is
+  listed, counted and carried.
+- **A newer file** (a version above 2) keeps its version.
+- **Not in N-9a:** Copy to Navidrome by recording id. The local library does not keep a file's MusicBrainz id.
