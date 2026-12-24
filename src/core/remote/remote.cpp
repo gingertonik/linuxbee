@@ -22,6 +22,7 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QSqlRecord>
 
 #include <algorithm>
 #include <atomic>
@@ -249,6 +250,9 @@ struct Catalogue::Private {
     struct Playlist {
         QString id, name, owner, changed;
         bool readonly = false;
+        // RM-LISTS (round 3): getPlaylists counts more songs than getPlaylist showed: Navidrome
+        // leaves out those whose files it cannot find just now
+        bool partial = false;
         QStringList songs;
     };
     struct Everything {
@@ -455,8 +459,12 @@ bool Catalogue::Private::store(
         QSqlQuery list(db);
         QSqlQuery entry(db);
         QSqlQuery clear(db);
+        // RM-LISTS (round 3): a file made before gains the column, in this transaction
+        if (!db.record(QStringLiteral("playlists")).contains(QStringLiteral("partial"))
+            && !list.exec(QStringLiteral("ALTER TABLE playlists ADD COLUMN partial INTEGER")))
+            return broke(list);
         if (!list.prepare(QStringLiteral("INSERT OR REPLACE INTO playlists (id, name, owner, "
-                                         "changed, readonly) VALUES (?,?,?,?,?)"))
+                                         "changed, readonly, partial) VALUES (?,?,?,?,?,?)"))
             || !entry.prepare(QStringLiteral(
                 "INSERT INTO playlist_songs (playlistId, position, songId) VALUES (?,?,?)"))
             || !clear.prepare(QStringLiteral("DELETE FROM playlist_songs WHERE playlistId = ?")))
@@ -475,6 +483,7 @@ bool Catalogue::Private::store(
             list.addBindValue(p.owner);
             list.addBindValue(p.changed);
             list.addBindValue(p.readonly ? 1 : 0);
+            list.addBindValue(p.partial ? 1 : 0);
             if (!list.exec())
                 return broke(list);
             for (qsizetype i = 0; i < p.songs.size(); ++i) {
@@ -573,7 +582,7 @@ bool Catalogue::open(const QString &databasePath, const QString &serverKey, QStr
                 "year INTEGER, songCount INTEGER)"),
             QStringLiteral(
                 "CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT, owner TEXT, "
-                "changed TEXT, readonly INTEGER)"),
+                "changed TEXT, readonly INTEGER, partial INTEGER)"),
             QStringLiteral(
                 "CREATE TABLE IF NOT EXISTS playlist_songs (playlistId TEXT, position INTEGER, "
                 "songId TEXT, PRIMARY KEY (playlistId, position))"),
@@ -834,6 +843,7 @@ struct Sync::Private {
     Scan firstScan; // RM-SCAN
     QList<QString> playlistIds; // the playlists to read one by one
     qsizetype nextPlaylist = 0;
+    QHash<QString, int> playlistCounts; // RM-LISTS (round 3): getPlaylists' songCount, by id
 
     static constexpr int songPage = 1000;
     static constexpr int albumPage = 500;
@@ -1318,6 +1328,7 @@ void Sync::Private::playlists()
         [this](const QJsonObject &top) {
             playlistIds.clear();
             nextPlaylist = 0;
+            playlistCounts.clear();
             QJsonArray lists;
             if (!listOf(top.value(QStringLiteral("playlists")).toObject(),
                     QStringLiteral("playlist"), &lists))
@@ -1331,6 +1342,8 @@ void Sync::Private::playlists()
                 if (!value.isObject() || !idOf(value.toObject().value(QStringLiteral("id")), &id))
                     return end(unreadableWords());
                 playlistIds.append(id);
+                playlistCounts.insert(
+                    id, value.toObject().value(QStringLiteral("songCount")).toInt(-1));
             }
             playlist();
         });
@@ -1371,6 +1384,7 @@ void Sync::Private::playlist()
                     return end(unreadableWords());
                 list.songs.append(songId);
             }
+            list.partial = playlistCounts.value(id, -1) > list.songs.size();
             read.playlists.append(list);
             ++nextPlaylist;
             playlist();
