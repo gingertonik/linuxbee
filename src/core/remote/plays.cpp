@@ -21,6 +21,7 @@
 #include <QTimer>
 #include <QVariant>
 
+#include <algorithm>
 #include <atomic>
 #include <limits>
 #include <memory>
@@ -41,7 +42,10 @@ namespace {
 
 std::atomic<int> nextConnection { 0 };
 
-constexpr int kBusyMs = 2000; // the wait for a writer of remote.db, in a call of this file
+// RM-PLAYS (round 3): no connection waits for another writer of remote.db on the window's thread: a
+// write that cannot be made gives up at once and is tried again later. Only the last write, when
+// the owner is destroyed, waits this long.
+constexpr int kLastWriteBusyMs = 2000;
 constexpr qint64 kDayMs
     = 24 * 60 * 60 * 1000; // RM-PLAYS: a time further ahead than this is impossible
 constexpr qint64 kAnswerCap = 64 * 1024; // a scrobble's answer is a few bytes: more is not read
@@ -90,8 +94,9 @@ struct Row {
 class Db {
 public:
     // create: make the folder and the file when they are not there (an enqueue); otherwise a file
-    // that is not there is not made.
-    Db(const QString &path, bool create)
+    // that is not there is not made. busyMs: how long a statement waits for another writer; 0 is
+    // not at all.
+    Db(const QString &path, bool create, int busyMs = 0)
         : m_name(QStringLiteral("linuxbee-remote-plays-%1").arg(nextConnection.fetch_add(1)))
     {
         if (!create && !QFileInfo::exists(path))
@@ -113,7 +118,7 @@ public:
         }
         QSqlDatabase conn = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_name);
         conn.setDatabaseName(path);
-        conn.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=%1").arg(kBusyMs));
+        conn.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=%1").arg(busyMs));
         m_added = true;
         m_ok = conn.open();
         if (m_ok && create) {
@@ -126,6 +131,10 @@ public:
             if (m_ok)
                 m_ok = QSqlQuery(conn).exec(
                     QStringLiteral("CREATE TABLE IF NOT EXISTS queue_for (address TEXT NOT NULL)"));
+            if (m_ok)
+                m_ok = QSqlQuery(conn).exec(QStringLiteral(
+                    "CREATE TABLE IF NOT EXISTS carried (donor TEXT PRIMARY KEY, last INTEGER NOT "
+                    "NULL)"));
         }
     }
     ~Db()
@@ -322,6 +331,45 @@ Answer classify(QNetworkReply *reply, bool unreadable)
     return Answer::Other;
 }
 
+// RM-PLAYS (round 3): server names in the order of their numbers, `n2` before `n10`: a run of
+// digits is compared by its value, any other character by its code. Equal values fall back to the
+// plain text, so the order is total.
+bool numberOrderLess(const QString &a, const QString &b)
+{
+    qsizetype i = 0;
+    qsizetype j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a.at(i).isDigit() && b.at(j).isDigit()) {
+            qsizetype ie = i;
+            qsizetype je = j;
+            while (ie < a.size() && a.at(ie).isDigit())
+                ++ie;
+            while (je < b.size() && b.at(je).isDigit())
+                ++je;
+            QStringView runA = QStringView(a).mid(i, ie - i);
+            QStringView runB = QStringView(b).mid(j, je - j);
+            while (runA.size() > 1 && runA.startsWith(QLatin1Char('0')))
+                runA = runA.mid(1);
+            while (runB.size() > 1 && runB.startsWith(QLatin1Char('0')))
+                runB = runB.mid(1);
+            if (runA.size() != runB.size())
+                return runA.size() < runB.size();
+            if (const int by = runA.compare(runB); by != 0)
+                return by < 0;
+            i = ie;
+            j = je;
+        } else {
+            if (a.at(i) != b.at(j))
+                return a.at(i) < b.at(j);
+            ++i;
+            ++j;
+        }
+    }
+    if (i < a.size() || j < b.size())
+        return i >= a.size(); // the shorter one first
+    return a < b;
+}
+
 }
 
 struct Plays::Private {
@@ -383,7 +431,7 @@ struct Plays::Private {
     void skipped(const QString &path);
     void enqueue(const QString &key, const QString &songId, qint64 timeMs);
     void sendNext(const QString &key, bool force = false);
-    bool flush(const QString &key);
+    bool flush(const QString &key, bool lastTry = false);
     void sayWritten(const QString &key);
     void rememberAddress(const QString &key);
     void carryTo(const Server &server);
@@ -410,6 +458,9 @@ Plays::~Plays()
     d->closing = true;
     for (const QString &key : d->states.keys()) {
         d->lose(key);
+        // RM-PLAYS (round 3): the one write that waits for another writer (2 s): what is still held
+        // is written if the file takes it now; what it does not is lost, and said here.
+        d->flush(key, true);
         if (const qsizetype held = d->states[key].memory.size(); held > 0)
             qWarning().noquote() << QStringLiteral(
                 "linuxbee: %1 play(s) of server %2 were not saved and are lost")
@@ -544,7 +595,9 @@ void Plays::Private::enqueue(const QString &key, const QString &songId, qint64 t
 }
 
 // Write what is held in memory to the queue, oldest first, all or none. True when none is left.
-bool Plays::Private::flush(const QString &key)
+// RM-PLAYS (round 3): the write gives up at once when another writer holds the file, and is tried
+// again at the next send, retry, sync or change; only lastTry (the destructor's) waits for it.
+bool Plays::Private::flush(const QString &key, bool lastTry)
 {
     State &state = states[key];
     if (state.memory.isEmpty())
@@ -553,7 +606,7 @@ bool Plays::Private::flush(const QString &key)
         return false;
     bool wrote = false;
     {
-        Db handle(dbPath(key), true);
+        Db handle(dbPath(key), true, lastTry ? kLastWriteBusyMs : 0);
         if (handle.ok() && QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE"))) {
             wrote = true;
             for (const Mem &mem : std::as_const(state.memory)) {
@@ -584,6 +637,8 @@ bool Plays::Private::flush(const QString &key)
 
 void Plays::Private::sayWritten(const QString &key)
 {
+    if (closing) // the window is closing: what is lost is said on the error output only
+        return;
     State &state = states[key];
     const int held = int(state.memory.size());
     if (held == state.writtenSeen)
@@ -614,18 +669,24 @@ void Plays::Private::rememberAddress(const QString &key)
 
 // RM-PLAYS (round 2): the plays waiting under a server name that is not in the snapshot, whose
 // address is this server's, move into its queue, before its own, in order.
+// RM-PLAYS (round 3): the receiving queue records, with the plays it takes, how far each donor was
+// carried (its `carried` table), so a donor that cannot be emptied is never carried, nor sent,
+// again; donors go in the order of their numbers; and the queue's own address is written at once.
 void Plays::Private::carryTo(const Server &server)
 {
     const QString want = addressKey(server.address);
     struct Donor {
         QString key;
-        QList<Row> rows;
-        qint64 last = 0; // the last seq of the file's rows, or 0
+        QList<Row> rows; // what its file has, then what it holds in memory
+        qint64 last = 0; // the last seq of the file's rows: meant only when inFile
+        bool inFile = false; // the file has rows (a carried queue's first seq may be 0)
+        qsizetype fileRows = 0; // how many of rows are the file's (the rest are held in memory)
         bool memory = false;
+        QHash<QString, qint64> carried; // what its own file says it took from others
     };
     QList<Donor> donors;
-    const QStringList names
-        = QDir(remoteData).entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    QStringList names = QDir(remoteData).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    std::sort(names.begin(), names.end(), numberOrderLess);
     for (const QString &name : names) {
         if (name == server.key || !safeKey(name) || serverFor(name)
             || !QFileInfo::exists(dbPath(name)))
@@ -641,9 +702,17 @@ void Plays::Private::carryTo(const Server &server)
                 || !address.next() || address.value(0).toString() != want)
                 continue;
             donor.rows = readRows(handle);
+            QSqlQuery took(handle.db());
+            if (took.exec(QStringLiteral("SELECT donor, last FROM carried"))) {
+                while (took.next())
+                    donor.carried.insert(took.value(0).toString(), took.value(1).toLongLong());
+            }
         }
-        if (!donor.rows.isEmpty())
+        if (!donor.rows.isEmpty()) {
+            donor.inFile = true;
+            donor.fileRows = donor.rows.size();
             donor.last = donor.rows.last().seq;
+        }
         const auto was = states.constFind(name);
         if (was != states.constEnd()) {
             for (const Mem &mem : was->memory) {
@@ -656,14 +725,34 @@ void Plays::Private::carryTo(const Server &server)
     }
     if (donors.isEmpty())
         return;
-    qsizetype total = 0;
-    for (const Donor &donor : std::as_const(donors))
-        total += donor.rows.size();
     bool wrote = false;
+    QList<Donor> settled; // the donors whose file rows the receiving queue now has
     {
         Db handle(dbPath(server.key), true);
         if (!handle.ok() || !QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE")))
             return;
+        // read under the lock: what this queue took from each donor already
+        QHash<QString, qint64> known;
+        QSqlQuery took(handle.db());
+        if (took.exec(QStringLiteral("SELECT donor, last FROM carried"))) {
+            while (took.next())
+                known.insert(took.value(0).toString(), took.value(1).toLongLong());
+        }
+        // what is new: the file rows past the record, and every play held in memory
+        QList<QList<Row>> fresh;
+        qsizetype total = 0;
+        for (const Donor &donor : std::as_const(donors)) {
+            const auto seen = known.constFind(donor.key);
+            QList<Row> take;
+            for (qsizetype at = 0; at < donor.rows.size(); ++at) {
+                const bool fromFile = at < donor.fileRows;
+                if (fromFile && seen != known.constEnd() && donor.rows.at(at).seq <= *seen)
+                    continue; // taken before
+                take.append(donor.rows.at(at));
+            }
+            total += take.size();
+            fresh.append(take);
+        }
         qint64 first = 1;
         QSqlQuery low(handle.db());
         if (low.exec(QStringLiteral("SELECT min(seq) FROM pending")) && low.next()
@@ -671,8 +760,8 @@ void Plays::Private::carryTo(const Server &server)
             first = low.value(0).toLongLong();
         qint64 at = first - total;
         wrote = true;
-        for (const Donor &donor : std::as_const(donors)) {
-            for (const Row &row : donor.rows) {
+        for (const QList<Row> &take : std::as_const(fresh)) {
+            for (const Row &row : take) {
                 if (!runWith(handle,
                         QStringLiteral("INSERT INTO pending (seq, songId, timeMs, kept, ")
                             + kIdColumns
@@ -686,6 +775,23 @@ void Plays::Private::carryTo(const Server &server)
             if (!wrote)
                 break;
         }
+        // the record, in the same transaction: how far each donor was carried, and what the donor
+        // had itself taken from others (so a queue passed on again does not take it a second time)
+        auto record = [&](const QString &donor, qint64 last) {
+            return runWith(handle,
+                QStringLiteral("INSERT INTO carried (donor, last) VALUES (?, ?) "
+                               "ON CONFLICT(donor) DO UPDATE SET last = max(last, excluded.last)"),
+                { donor, last });
+        };
+        for (const Donor &donor : std::as_const(donors)) {
+            if (!wrote)
+                break;
+            if (donor.inFile)
+                wrote = record(donor.key, donor.last);
+            for (auto it = donor.carried.constBegin(); wrote && it != donor.carried.constEnd();
+                ++it)
+                wrote = it.key() != server.key && record(it.key(), it.value());
+        }
         if (!QSqlQuery(handle.db())
                 .exec(wrote ? QStringLiteral("COMMIT") : QStringLiteral("ROLLBACK")))
             wrote = false;
@@ -694,10 +800,12 @@ void Plays::Private::carryTo(const Server &server)
     }
     if (!wrote)
         return; // nothing moved: the donors keep what they have
+    rememberAddress(server.key); // at once, so this queue can be carried again in the same run
     // Only now are they taken out of their own queues (a crash between leaves a play on both: it
-    // may count twice, never zero).
+    // may count twice, never zero). A donor that cannot be emptied is tried again at the next
+    // carry; its rows are not taken again, for the record above says they are here.
     for (const Donor &donor : std::as_const(donors)) {
-        if (donor.last != 0) {
+        if (donor.inFile) {
             Db handle(dbPath(donor.key), false);
             if (handle.ok())
                 runWith(
@@ -858,10 +966,23 @@ void Plays::Private::sendNext(const QString &key, bool force)
     say(key, kept, force);
     if (inWait)
         return;
-    if (!found) { // the queue has none to send: what it could not take is sent from memory
-        for (const Mem &mem : std::as_const(state.memory)) {
+    if (!found && !state.memory.isEmpty()) {
+        // the queue has none to send: what it could not take is sent from memory, after its song is
+        // looked for as a play of the file's is (RM-PLAYS, round 3): re-matched when its id has
+        // gone, and neither sent nor dropped (held, to be written) when no song, or two, fit
+        Db handle(dbPath(key), false);
+        const bool looks = handle.ok() && catalogueHoldsSongs(handle);
+        for (Mem &mem : state.memory) {
             if (impossibleTime(mem.row.timeMs, now))
                 continue;
+            if (looks) {
+                Row row = mem.row;
+                const Found outcome = lookFor(handle, &row);
+                if (outcome == Found::Missing)
+                    continue;
+                if (outcome == Found::Again)
+                    mem.row.songId = row.songId;
+            }
             chosen = mem.row;
             memId = mem.id;
             found = true;
@@ -952,6 +1073,10 @@ void Plays::catalogueSynced(const QString &serverKey)
 {
     d->states[serverKey].synced = true;
     d->sendNext(serverKey, true);
+    // RM-PLAYS (round 3): plays still held are said again after the sync's own words, whether or
+    // not the count changed (a server out of the snapshot is not sent to, and is said all the same)
+    if (const qsizetype held = d->states[serverKey].memory.size(); held > 0)
+        emit notWritten(serverKey, int(held));
 }
 
 int Plays::keptCount(const QString &serverKey) const

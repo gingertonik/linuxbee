@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHash>
 #include <QMessageBox>
 #include <QPixmap>
 #include <QSettings>
@@ -389,10 +390,23 @@ int main(int argc, char *argv[])
                 window.statusBar()->showMessage(linuxbee::remote::Plays::notSentWords(count));
         });
     // RM-PLAYS (round 2): plays the queue cannot take are held in memory, and said.
+    // RM-PLAYS (round 3): the words go when the held count is 0 (all servers together), if the bar
+    // still shows them and nothing else has taken its place.
     QObject::connect(&plays, &linuxbee::remote::Plays::notWritten, &remoteShell,
-        [&window](const QString &, int count) {
-            if (count > 0)
-                window.statusBar()->showMessage(linuxbee::remote::Plays::notWrittenWords(count));
+        [&window, held = QHash<QString, int>(), said = QString()](
+            const QString &key, int count) mutable {
+            held.insert(key, count);
+            int total = 0;
+            for (const int each : std::as_const(held))
+                total += each;
+            if (total > 0) {
+                said = linuxbee::remote::Plays::notWrittenWords(total);
+                window.statusBar()->showMessage(said);
+            } else if (!said.isEmpty()) {
+                if (window.statusBar()->currentMessage() == said)
+                    window.statusBar()->clearMessage();
+                said.clear();
+            }
         });
     auto giveServers = [&settings, remoteKeys, &remoteSource, &plays] {
         const linuxbee::remote::ServerList list(&settings, remoteKeys);
