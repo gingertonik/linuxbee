@@ -748,6 +748,18 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
   fit both keys keep the play. **Each play goes to its own server** only.
 - (N-6 round 2) **Speed** (not locked: a timing row would be the kind LOAD-LOCKS widened): a send reads the oldest
   rows it needs, not the whole queue each time, and the keys a re-match looks up are indexed.
+- (N-6 round 3) **A carry is carried once:** the receiving queue records, with the plays it takes, how far each
+  donor was carried, so a donor that cannot be emptied (read-only, held) is never carried, nor sent, again. The
+  receiving queue records its own address at once, so it can be carried again in the same run. Donors go in the
+  order of their numbers (`n2` before `n10`).
+- (N-6 round 3) **A held play is looked up before it is sent from memory,** as a play of the file is: re-matched, or
+  kept (not sent) when its song is gone or two fit.
+- (N-6 round 3) **No write of the queue waits for another writer on the window's thread:** it gives up at once and is
+  tried again at the next send, retry, sync or change. Only the last write, when linuxBee closes, waits (2 s).
+- (N-6 round 3) **When linuxBee closes,** plays still held are written if the file takes them then. Those it does not
+  are lost, and said on the error output only: the window is closing. That is the one way a play is lost.
+- (N-6 round 3) **Plays held** are said again after every completed sync; the window clears the words when the count
+  is 0.
 - **A crash** after a play is counted loses nothing: the queue is read again at start, and the window sends
   it then, and after every sync and every change of the server list.
 
