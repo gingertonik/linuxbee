@@ -28,6 +28,7 @@
 #include "audio/devicebackend.h"
 #include "playback/threadedbackend.h"
 #include "remote/plays.h"
+#include "remote/reach.h"
 #include "remote/relay.h"
 #include "remote/relaysource.h"
 #include "remote/remote.h"
@@ -371,7 +372,11 @@ int main(int argc, char *argv[])
     // for remote tracks, and none of it exists in the starts above that print and exit. The
     // catalogues show at once; the servers are synced behind them. Declared after the shell and
     // the tools shell, so it goes before them.
+    // RM-REACH (N-9d): the servers that did not answer, tried once a minute. Made before the
+    // shell and the plays, so it outlives what is connected to it.
+    linuxbee::remote::Reach reach;
     linuxbee::ui::RemoteShell remoteShell(&shell, &settings, remoteKeys, dataDir);
+    remoteShell.setReach(&reach);
     // RM-PLAY: the source's servers and their keys, read here, on the window's thread, where the
     // settings and the key store live (never from the audio thread), as one snapshot: now that the
     // key store exists, after each sync, and (N-5b round 2) after every add and remove the list
@@ -384,6 +389,16 @@ int main(int argc, char *argv[])
     linuxbee::remote::Plays plays(
         dataDir + QStringLiteral("/remote"), [] { return QDateTime::currentDateTimeUtc(); });
     plays.watch(playback->player());
+    // RM-REACH: what each request of the plays heard; the plays that wait go when a server is back.
+    QObject::connect(&plays, &linuxbee::remote::Plays::heard, &reach,
+        [&reach](const QString &key, bool answered, bool keyRefused) {
+            if (answered)
+                reach.answered(key, keyRefused);
+            else
+                reach.noAnswer(key);
+        });
+    QObject::connect(
+        &reach, &linuxbee::remote::Reach::back, &plays, [&plays] { plays.sendWaiting(); });
     QObject::connect(&plays, &linuxbee::remote::Plays::notSent, &remoteShell,
         [&window](const QString &, int count) {
             if (count > 0)
@@ -408,14 +423,20 @@ int main(int argc, char *argv[])
                 said.clear();
             }
         });
-    auto giveServers = [&settings, remoteKeys, &remoteSource, &plays] {
+    auto giveServers = [&settings, remoteKeys, &remoteSource, &plays, &reach] {
         const linuxbee::remote::ServerList list(&settings, remoteKeys);
         QList<linuxbee::remote::Server> servers;
+        // RM-REACH: a server marked as refusing its key is never tried.
+        QList<linuxbee::remote::Server> tried;
         for (const linuxbee::remote::ServerEntry &entry : list.servers()) {
             QString error;
-            if (const auto server = list.server(entry.key, &error))
+            if (const auto server = list.server(entry.key, &error)) {
                 servers.append(*server);
+                if (entry.state != linuxbee::remote::ServerEntry::State::Refused)
+                    tried.append(*server);
+            }
         }
+        reach.setServers(tried);
         remoteSource.setServers(servers);
         plays.setServers(servers);
         plays.sendWaiting();

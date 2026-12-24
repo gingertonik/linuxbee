@@ -106,6 +106,11 @@ signals:
     // taking them (a full disk, a second writer); said when it changes, 0 once every one is
     // written.
     void notWritten(const QString &serverKey, int count);
+    // RM-REACH (N-9d): after each request this made (a now-playing too): Navidrome answered,
+    // whatever it said, and whether it refused the key; or there was no answer (no connection, none
+    // in time, or a gateway's 502, 503 or 504). Said of nothing else: not of a request let go of,
+    // nor of another answer that is not Navidrome's.
+    void heard(const QString &serverKey, bool answered, bool keyRefused);
 
 private:
     struct Private;

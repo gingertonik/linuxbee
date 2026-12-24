@@ -820,6 +820,7 @@ struct Sync::Private {
     int timeoutMs = 10000;
     bool refusedKey = false;
     bool running = false;
+    bool noAnswer = false; // RM-REACH: the request on its way, or the last one, got no answer
 
     QNetworkAccessManager network;
     QPointer<QNetworkReply> reply;
@@ -1010,6 +1011,7 @@ void Sync::Private::end(const QString &refused)
     playlistIds.clear();
     SyncReport report;
     report.refused = refused;
+    report.noAnswer = noAnswer;
     // A catalogue destroyed during the pass is not asked (it lists itself only while it lives).
     if (catalogue && privateOf(catalogue)) {
         report.songs = catalogue->songCount();
@@ -1041,6 +1043,9 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
     timedOut = false;
     tooBig = false;
     overBudget = false;
+    noAnswer = false;
+    // RM-REACH: that Navidrome answered the last request, as a property of the Sync.
+    owner->setProperty("answered", false);
     QNetworkReply *r = network.post(request, formBody(params));
     reply = r;
     // RM-TIMEOUT: one shot for the whole answer, however the bytes come.
@@ -1073,8 +1078,10 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
             return end(budgetWords());
         if (tooBig)
             return end(unreadableWords());
-        if (timedOut)
+        if (timedOut) {
+            noAnswer = true;
             return end(silentWords());
+        }
         const QNetworkReply::NetworkError failure = r->error();
         const QByteArray body = r->readAll();
         bytes += body.size();
@@ -1085,7 +1092,17 @@ void Sync::Private::ask(const QString &endpoint, const QList<std::pair<QString, 
         const QJsonDocument document = QJsonDocument::fromJson(body, &parsed);
         const QJsonObject top
             = document.object().value(QStringLiteral("subsonic-response")).toObject();
-        if (parsed.error == QJsonParseError::NoError && !top.isEmpty()) {
+        const bool navidrome = parsed.error == QJsonParseError::NoError && !top.isEmpty();
+        owner->setProperty("answered", navidrome);
+        // RM-REACH: no connection, nothing in time, or a gateway's 502 to 504. Never read from
+        // the words below.
+        if (!navidrome) {
+            const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            noAnswer = status == 0 || (status >= 502 && status <= 504)
+                || failure == QNetworkReply::TimeoutError
+                || failure == QNetworkReply::OperationCanceledError;
+        }
+        if (navidrome) {
             if (top.value(QStringLiteral("status")).toString() == QLatin1String("ok")
                 && failure == QNetworkReply::NoError) {
                 // An ok answer without its object is not an empty library.
@@ -1456,6 +1473,8 @@ void Sync::start()
     d->bytes = 0;
     d->entries = 0;
     d->requests = 0;
+    d->noAnswer = false;
+    setProperty("answered", false);
     d->firstScan = { };
     // RM-AUTH: a refused key is never asked again.
     if (d->refusedKey)
