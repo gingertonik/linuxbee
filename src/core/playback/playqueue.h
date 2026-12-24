@@ -71,6 +71,9 @@ signals:
     void nextChanged(); // Q-PEEK: peekNext(true) or peekNext(false) may now answer differently
 
 private:
+    struct Ahead; // what next() would do, found without doing it
+    Ahead lookAhead(bool automatic) const;
+    bool canPlay(int index) const; // Q-PASS
     void reshuffle();
     QList<qint64> dealRound(
         std::mt19937 &random) const; // every entry but the current one, shuffled
@@ -86,6 +89,7 @@ private:
     QList<qint64> m_upcoming; // shuffle: entry ids still to play, in order
     QList<qint64> m_history; // shuffle: entry ids played before the current one
     QSet<qint64> m_waiting; // Q-EDIT: queueNext entries that have not yet become current
+    std::function<bool(const QString &path)> m_passOver; // Q-PASS: empty, nothing is passed over
 };
 
 // Q-COUNT: what a finished play does to the statistics.

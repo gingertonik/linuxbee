@@ -19,79 +19,134 @@ int indexOfId(const QList<PlayQueue::Entry> &entries, qint64 id)
     return -1;
 }
 
+// Every entry's place by its id, for a call that may look through a whole round.
+QHash<qint64, int> placesById(const QList<PlayQueue::Entry> &entries)
+{
+    QHash<qint64, int> places;
+    places.reserve(entries.size());
+    for (int i = 0; i < entries.size(); ++i)
+        places.insert(entries.at(i).entryId, i);
+    return places;
 }
 
-// Next, from the current entry or, with none, from the place the queue remembers.
+}
+
+struct PlayQueue::Ahead {
+    int target = -1; // the new current index, or -1: nowhere to go
+    qsizetype taken = -1; // shuffle: the place in the round it is taken from
+    std::optional<QList<qint64>> round; // shuffle: a new round had to be dealt, this one
+    std::optional<std::mt19937> drawn; // and the random sequence after dealing it
+};
+
+void PlayQueue::setPassOver(std::function<bool(const QString &path)> cannotPlay)
+{
+    m_passOver = std::move(cannotPlay);
+    emit nextChanged();
+}
+
+void PlayQueue::passOverChanged()
+{
+    emit nextChanged();
+}
+
+bool PlayQueue::canPlay(int index) const
+{
+    return !m_passOver || !m_passOver(m_entries.at(index).path);
+}
+
+// Where Next goes, from the current entry or, with none, from the place the queue remembers. It
+// changes nothing: a new round under Repeat::All is dealt on a copy of the random sequence, and
+// next() keeps both only when it takes an entry from that round.
+PlayQueue::Ahead PlayQueue::lookAhead(bool automatic) const
+{
+    Ahead ahead;
+    const int n = count();
+    if (n == 0)
+        return ahead;
+    if (m_current >= 0 && automatic && m_repeat == Repeat::One) {
+        if (canPlay(m_current))
+            ahead.target = m_current;
+        return ahead;
+    }
+
+    if (!m_shuffle) {
+        int index = m_current < 0 ? m_resumeAt : m_current + 1;
+        // Once round at most; under Repeat::All the last one looked at is the current entry.
+        for (int looked = 0; looked < n; ++looked, ++index) {
+            if (index >= n) {
+                if (m_repeat != Repeat::All)
+                    break;
+                index -= n;
+            }
+            if (canPlay(index)) {
+                ahead.target = index;
+                break;
+            }
+        }
+        return ahead;
+    }
+
+    QHash<qint64, int> places;
+    QSet<qint64> refused; // so that no entry of a round is asked about twice
+    const auto take = [&](const QList<qint64> &ids) {
+        for (qsizetype i = 0; i < ids.size(); ++i) {
+            const qint64 id = ids.at(i);
+            if (refused.contains(id))
+                continue;
+            // With nothing passed over the first one is taken: no table for that.
+            if (m_passOver && places.isEmpty())
+                places = placesById(m_entries);
+            const int index = m_passOver ? places.value(id, -1) : indexOfId(m_entries, id);
+            if (index < 0)
+                continue;
+            if (!canPlay(index)) {
+                refused.insert(id);
+                continue;
+            }
+            ahead.target = index;
+            ahead.taken = i;
+            return true;
+        }
+        return false;
+    };
+    if (take(m_upcoming) || m_repeat != Repeat::All)
+        return ahead;
+    std::mt19937 copy = m_random;
+    const QList<qint64> round = dealRound(copy);
+    if (take(round)) {
+        ahead.round = round;
+        ahead.drawn = copy;
+    } else if (m_current >= 0 && canPlay(m_current)) {
+        ahead.target = m_current; // every other entry is passed over: it follows itself
+    }
+    return ahead;
+}
+
 int PlayQueue::next(bool automatic)
 {
-    const int n = count();
-    if (n == 0)
+    const Ahead ahead = lookAhead(automatic);
+    if (ahead.target < 0)
         return -1;
-    if (m_current >= 0 && automatic && m_repeat == Repeat::One)
-        return m_current;
-
-    if (m_shuffle) {
-        if (m_upcoming.isEmpty()) {
-            if (m_repeat != Repeat::All)
-                return -1;
-            reshuffle();
-            if (m_upcoming.isEmpty())
-                return m_current; // one entry under Repeat::All: it stays current
+    if (ahead.taken >= 0) { // shuffle: it leaves the round, what was passed over stays
+        if (ahead.round) {
+            m_upcoming = *ahead.round;
+            m_random = *ahead.drawn;
         }
-        const int target = indexOfId(m_entries, m_upcoming.takeFirst());
-        if (target < 0)
-            return -1;
+        m_upcoming.removeAt(ahead.taken);
         if (m_current >= 0)
             m_history.append(m_entries.at(m_current).entryId);
-        setCurrentInternal(target);
-        return target;
     }
-
-    int target = m_current < 0 ? m_resumeAt : m_current + 1;
-    if (target >= n)
-        target = m_repeat == Repeat::All ? 0 : -1;
-    if (target < 0)
-        return -1;
-    setCurrentInternal(target);
-    return target;
+    setCurrentInternal(ahead.target);
+    return ahead.target;
 }
 
-// Q-PEEK: next() without the moving, branch for branch. A round used up under Repeat::All is
-// dealt here on a copy of the random sequence, so the queue's own is not drawn from.
+// Q-PEEK: the same look as next(), without the moving.
 std::optional<PlayQueue::Entry> PlayQueue::peekNext(bool automatic) const
 {
-    const int n = count();
-    if (n == 0)
+    const Ahead ahead = lookAhead(automatic);
+    if (ahead.target < 0)
         return std::nullopt;
-    if (m_current >= 0 && automatic && m_repeat == Repeat::One)
-        return m_entries.at(m_current);
-
-    if (m_shuffle) {
-        qint64 id = 0;
-        if (!m_upcoming.isEmpty()) {
-            id = m_upcoming.first();
-        } else {
-            if (m_repeat != Repeat::All)
-                return std::nullopt;
-            std::mt19937 copy = m_random;
-            const QList<qint64> round = dealRound(copy);
-            if (round.isEmpty())
-                return m_current >= 0 ? std::optional<Entry>(m_entries.at(m_current))
-                                      : std::nullopt;
-            id = round.first();
-        }
-        const int target = indexOfId(m_entries, id);
-        if (target < 0)
-            return std::nullopt;
-        return m_entries.at(target);
-    }
-
-    int target = m_current < 0 ? m_resumeAt : m_current + 1;
-    if (target >= n)
-        target = m_repeat == Repeat::All ? 0 : -1;
-    if (target < 0)
-        return std::nullopt;
-    return m_entries.at(target);
+    return m_entries.at(ahead.target);
 }
 
 // Previous. Under shuffle it goes back through the way back and never wraps.
@@ -102,28 +157,59 @@ int PlayQueue::previous()
         return -1;
 
     if (m_shuffle) {
-        if (m_history.isEmpty())
-            return -1;
-        const int target = indexOfId(m_entries, m_history.takeLast());
+        QHash<qint64, int> places;
+        QSet<qint64> refused;
+        int target = -1;
+        qsizetype at = m_history.size() - 1;
+        for (; at >= 0; --at) {
+            const qint64 id = m_history.at(at);
+            if (refused.contains(id))
+                continue;
+            if (m_passOver && places.isEmpty())
+                places = placesById(m_entries);
+            const int index = m_passOver ? places.value(id, -1) : indexOfId(m_entries, id);
+            if (index >= 0 && canPlay(index)) {
+                target = index;
+                break;
+            }
+            refused.insert(id);
+        }
         if (target < 0)
             return -1;
+        // What was gone past goes back into the round, in its order, and then the current one.
+        QList<qint64> back = m_history.mid(at + 1);
+        const bool passed = !back.isEmpty();
         if (m_current >= 0)
-            m_upcoming.prepend(m_entries.at(m_current).entryId);
+            back.append(m_entries.at(m_current).entryId);
+        m_history.resize(at);
+        m_upcoming = back + m_upcoming;
+        const bool stays = target == m_current;
         setCurrentInternal(target);
+        if (stays && passed)
+            emit nextChanged(); // the round changed, and no other signal tells of it
         return target;
     }
 
-    int target = m_current < 0 ? m_resumeAt - 1 : m_current - 1;
-    if (target < 0)
-        target = m_repeat == Repeat::All ? n - 1 : -1;
-    if (target < 0)
-        return -1;
-    setCurrentInternal(target);
-    return target;
+    int index = m_current < 0 ? m_resumeAt - 1 : m_current - 1;
+    for (int looked = 0; looked < n; ++looked, --index) {
+        if (index < 0) {
+            if (m_repeat != Repeat::All)
+                break;
+            index += n;
+        }
+        if (canPlay(index)) {
+            setCurrentInternal(index);
+            return index;
+        }
+    }
+    return -1;
 }
 
 bool PlayQueue::hasNext(bool automatic) const
 {
+    if (m_passOver)
+        return lookAhead(automatic).target >= 0;
+    // With nothing passed over the answer needs no look, and no round dealt on a copy.
     const int n = count();
     if (n == 0)
         return false;
