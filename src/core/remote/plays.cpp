@@ -16,6 +16,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
+#include <QRandomGenerator>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -26,10 +27,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cmath>
 #include <limits>
 #include <memory>
 #include <optional>
+
+#include <sys/stat.h>
 
 // RM-PLAYS, RM-RATE, RM-LISTS: docs/spec/remote.md. A counted play, a rating, a Love or a list edit
 // is written to its server's queue (the `pending` table of <remoteData>/<key>/remote.db) before
@@ -62,6 +66,9 @@ constexpr int kNotAllowed = 50;
 // RM-LISTS: any other answer that is no ok is asked for this often, then the edit is not taken: one
 // edit never holds the plays and changes behind it for good.
 constexpr int kListTries = 3;
+// RM-LOOK: after this many waits in a row that ended in a failed look, a play held in memory is
+// sent by its own id.
+constexpr int kWaitsBeforeById = 5;
 
 const QString kIdColumns
     = QStringLiteral("albumId, album, albumArtist, disc, track, title"); // the keys of a re-match
@@ -265,6 +272,18 @@ bool keepRecording(const QSqlDatabase &db, qint64 seq, const QVariant &mbid)
     return query.exec() && query.numRowsAffected() == 1;
 }
 
+// RM-LOOK: "is the file there" is a look too. It is not there only when the system says so; a
+// folder that may not be entered, say, is a look that failed.
+enum class Presence { There, NotThere, Unknown };
+
+Presence presenceOf(const QString &path)
+{
+    struct stat info { };
+    if (::stat(QFile::encodeName(path).constData(), &info) == 0)
+        return Presence::There;
+    return errno == ENOENT || errno == ENOTDIR ? Presence::NotThere : Presence::Unknown;
+}
+
 // A connection to one server's remote.db for the length of one call.
 class Db {
 public:
@@ -274,9 +293,10 @@ public:
     Db(const QString &path, bool create, int busyMs = 0)
         : m_name(QStringLiteral("linuxbee-remote-plays-%1").arg(nextConnection.fetch_add(1)))
     {
-        if (!create && !QFileInfo::exists(path))
+        const Presence presence = presenceOf(path);
+        if (presence == Presence::Unknown || (!create && presence == Presence::NotThere))
             return;
-        if (create && !QFileInfo::exists(path)) {
+        if (presence == Presence::NotThere) {
             const QString folder = QFileInfo(path).absolutePath();
             QStringList madeHere;
             for (QString up = folder; !QFileInfo::exists(up); up = QFileInfo(up).absolutePath())
@@ -286,10 +306,12 @@ public:
             for (const QString &made : std::as_const(madeHere))
                 QFile::setPermissions(
                     made, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+            // made only where there is none: a file that is there is never emptied
             QFile made(path);
-            if (made.open(QIODevice::WriteOnly))
+            if (made.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
                 made.close();
-            QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+                QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+            }
         }
         QSqlDatabase conn = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_name);
         conn.setDatabaseName(path);
@@ -956,6 +978,8 @@ struct Plays::Private {
         bool indexed = false; // the keys of a re-match are indexed in its catalogue
         QList<Mem> memory; // plays its queue could not take, oldest first (RM-PLAYS, round 2)
         qint64 memSending = 0; // the id of the memory play on its way, or 0
+        int failedWaits = 0; // waits in a row that ended in a failed look (RM-LOOK)
+        QSet<qint64> notOnServer; // memory plays whose id the server has not, while looks fail
         qint64 flightSeq = 0; // the row that play was written to while on its way, or 0
         int writtenSeen = 0; // the count notWritten last said
         Confirmed confirmed; // sent and confirmed, their rows not yet taken out (round 4)
@@ -1057,7 +1081,9 @@ struct Plays::Private {
     void counted(const QString &path);
     void skipped(const QString &path);
     void enqueue(const QString &key, const QString &songId, qint64 timeMs);
-    void sendNext(const QString &key, bool force = false);
+    void sendNext(const QString &key, bool force = false, bool waitEnded = false);
+    bool sendHeldById(const Server &server);
+    void submit(const Server &server, const Row &chosen, qint64 memId);
     void takeOut(const QString &key, int busyMs = 0);
     Confirmed confirmedOf(const QString &key) const { return states.value(key).confirmed; }
     bool flush(const QString &key, bool lastTry = false);
@@ -1070,7 +1096,7 @@ struct Plays::Private {
     using Done = std::function<void(QNetworkReply *, Answer, const QJsonObject &)>;
     QNetworkReply *post(const Server &server, const QString &endpoint,
         const QList<std::pair<QString, QString>> &params, Done done, qint64 cap = kAnswerCap);
-    void waitThenSend(const QString &key);
+    void waitThenSend(const QString &key, bool lookFailed = false);
     bool editList(const QString &key, const QString &listId, Kind kind, const QString &name,
         const QStringList &songIds, QString *error);
     void sendList(const Server &server, const Row &row);
@@ -1153,6 +1179,7 @@ void Plays::Private::lose(const QString &key)
     state.memSending = 0;
     state.flightSeq = 0;
     state.listSeq = 0;
+    state.notOnServer.clear(); // a server changed may answer otherwise
     if (state.nowPlaying)
         letGo(state.nowPlaying);
     if (state.retry)
@@ -1416,7 +1443,7 @@ void Plays::Private::takeOut(const QString &key, int busyMs)
     if (state == states.end() || (state->confirmed.isEmpty() && state->moved.isEmpty()))
         return;
     const QString path = dbPath(key);
-    if (!QFileInfo::exists(path)) {
+    if (presenceOf(path) == Presence::NotThere) {
         state->confirmed.clear();
         state->moved.clear();
         return;
@@ -1961,7 +1988,7 @@ void Plays::Private::say(const QString &key, int kept, bool again)
     emit owner->notSent(key, kept);
 }
 
-void Plays::Private::sendNext(const QString &key, bool force)
+void Plays::Private::sendNext(const QString &key, bool force, bool waitEnded)
 {
     takeOut(key); // RM-PLAYS (round 4): tried again at every send, whatever comes of this one
     const std::optional<Server> server = serverFor(key);
@@ -2106,7 +2133,7 @@ void Plays::Private::sendNext(const QString &key, bool force)
     bool read = false;
     {
         const QString path = dbPath(key);
-        const bool file = QFileInfo::exists(path);
+        const bool file = presenceOf(path) != Presence::NotThere;
         const Db handle(path, false);
         if (handle.ok() && !state.indexed) { // the keys of a re-match are looked up by an index
             const bool byAlbum = runWith(handle,
@@ -2137,10 +2164,18 @@ void Plays::Private::sendNext(const QString &key, bool force)
         }
     }
     if (!read) { // as a server that is not reached: looked at again after the wait
-        if (!inWait)
-            waitThenSend(key);
+        if (waitEnded)
+            ++state.failedWaits;
+        if (inWait)
+            return;
+        // the file was tried first; after enough waits a play held in memory goes by its own id
+        if (state.failedWaits >= kWaitsBeforeById && sendHeldById(*server))
+            return;
+        waitThenSend(key, true);
         return;
     }
+    state.failedWaits = 0;
+    state.notOnServer.clear();
     say(key, kept, force);
     if (inWait)
         return;
@@ -2156,6 +2191,14 @@ void Plays::Private::sendNext(const QString &key, bool force)
         sendList(*server, chosen);
         return;
     }
+    submit(*server, chosen, memId);
+}
+
+// A play, a rating or a Love on its way; the caller has set `sending`, `memSending`, `flightSeq`.
+void Plays::Private::submit(const Server &server, const Row &chosen, qint64 memId)
+{
+    const QString key = server.key;
+    State &state = states[key];
     const qint64 seq = chosen.seq;
     const QString songId = chosen.songId;
     const qint64 timeMs = chosen.timeMs;
@@ -2171,7 +2214,7 @@ void Plays::Private::sendNext(const QString &key, bool force)
         params.append({ QStringLiteral("submission"), QStringLiteral("true") });
     }
     const bool play = chosen.kind == Play;
-    QNetworkReply *reply = post(*server, endpoint, params,
+    QNetworkReply *reply = post(server, endpoint, params,
         [this, key, seq, memId, play, songId, timeMs](
             QNetworkReply *which, Answer answer, const QJsonObject &) {
             if (closing || states[key].reply != which)
@@ -2186,15 +2229,21 @@ void Plays::Private::sendNext(const QString &key, bool force)
     }
 }
 
-void Plays::Private::waitThenSend(const QString &key)
+void Plays::Private::waitThenSend(const QString &key, bool lookFailed)
 {
     State &state = states[key];
     if (!state.retry) {
         state.retry = new QTimer(owner);
         state.retry->setSingleShot(true);
-        QObject::connect(state.retry, &QTimer::timeout, owner, [this, key] { sendNext(key); });
+        QObject::connect(
+            state.retry, &QTimer::timeout, owner, [this, key] { sendNext(key, false, true); });
     }
-    state.retry->start(retryMs);
+    // RM-LOOK: after a look that failed the next one comes out of step, up to a tenth later. A
+    // coarse timer is put on full seconds: a program that locks the file in step with those would
+    // be met at every try, though the file is free nearly all the time.
+    state.retry->setTimerType(lookFailed ? Qt::PreciseTimer : Qt::CoarseTimer);
+    state.retry->start(
+        lookFailed ? retryMs + QRandomGenerator::global()->bounded(retryMs / 10 + 1) : retryMs);
 }
 
 void Plays::Private::answered(const QString &key, qint64 seq, qint64 memId, bool play,
@@ -2298,6 +2347,57 @@ bool isGone(const QJsonObject &top)
         == kGone;
 }
 
+}
+
+// RM-LOOK: the oldest play held in memory that may still go by its own id. The server is asked
+// first whether it has the id (getSong): it takes a play of an id it has not, and drops it. No key
+// is looked by. False when there is none to ask for.
+bool Plays::Private::sendHeldById(const Server &server)
+{
+    const QString key = server.key;
+    State &state = states[key];
+    const qint64 now = nowMs();
+    const auto held = std::find_if(state.memory.cbegin(), state.memory.cend(), [&](const Mem &mem) {
+        return !impossibleTime(mem.row.timeMs, now) && !state.notOnServer.contains(mem.id);
+    });
+    if (held == state.memory.cend())
+        return false;
+    const Mem mem = *held;
+    // on its way from here: flush() leaves it, and a change that writes it sets flightSeq
+    state.sending = true;
+    state.memSending = mem.id;
+    state.flightSeq = 0;
+    QNetworkReply *reply = post(
+        server, QStringLiteral("getSong"), { { QStringLiteral("id"), mem.row.songId } },
+        [this, key, server, mem](QNetworkReply *which, Answer answer, const QJsonObject &top) {
+            if (closing || states[key].reply != which)
+                return; // an answer to a send that was let go of
+            State &state = states[key];
+            state.reply.clear();
+            const bool written = state.flightSeq != 0; // it is that row's now
+            if (answer == Answer::Ok && !written && !isRefused(key, server))
+                return submit(server, mem.row, mem.id);
+            state.sending = false;
+            state.memSending = 0;
+            state.flightSeq = 0;
+            if (answer == Answer::Refused) { // RM-AUTH: nothing more is asked
+                state.refused = server;
+                return;
+            }
+            if (!isGone(top) && answer != Answer::Ok)
+                return waitThenSend(key, true); // no answer, or another error: after the wait
+            if (!written && isGone(top))
+                state.notOnServer.insert(mem.id); // held; the next one has its turn
+            sendNext(key);
+        },
+        kListAnswerCap); // a song with many credits is a longer answer than a scrobble's
+    state.reply = reply;
+    if (!reply) { // not reached at all
+        state.sending = false;
+        state.memSending = 0;
+        waitThenSend(key, true);
+    }
+    return true;
 }
 
 namespace {
@@ -3168,7 +3268,7 @@ bool Plays::Private::editList(const QString &key, const QString &listId, Kind ki
 QList<Row> Plays::Private::rowsOf(const QString &key)
 {
     const QString path = dbPath(key);
-    if (!QFileInfo::exists(path)) {
+    if (presenceOf(path) == Presence::NotThere) {
         lastRead.remove(key);
         return { };
     }
@@ -3273,9 +3373,9 @@ QString Plays::notWrittenWords(int count)
     if (count <= 0)
         return { };
     if (count == 1)
-        return tr("1 play could not be saved: it is sent when the server answers, and lost if "
+        return tr("1 play could not be saved: it is sent as soon as it can be, and lost if "
                   "linuxBee closes first");
-    return tr("%1 plays could not be saved: they are sent when the server answers, and lost if "
+    return tr("%1 plays could not be saved: they are sent as soon as they can be, and lost if "
               "linuxBee closes first")
         .arg(count);
 }
