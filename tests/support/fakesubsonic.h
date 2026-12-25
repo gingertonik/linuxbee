@@ -46,6 +46,7 @@ public:
         bool starred = false;
         int playCount = 0;
         QByteArray audio; // (N-5a) what `stream` sends for this song
+        QString mbid; // (N-9a) the recording's MusicBrainz id
     };
     struct Album {
         QString id, name, artist;
@@ -102,6 +103,7 @@ public:
     // (N-6) `scrobble` is answered ok, for any id, as Navidrome does. The first `silentSubmissions` scrobbles with
     // submission=true are read (and recorded) and then closed with no answer: a send whose fate is unknown.
     int silentSubmissions = 0;
+    bool mbidAsNumber = false; // (N-9a) every song's musicBrainzId is sent as a number
     // (N-8a round 2) The write endpoints answer as Navidrome v0.65.0's source does (tag b2debbb); the lines are named
     // at each. And faults:
     bool nd = true; // createPlaylist as Navidrome 0.65 does (core/playlists/playlists.go Create)
@@ -305,7 +307,7 @@ private:
         });
     }
 
-    static QJsonObject songJson(const Song &s)
+    QJsonObject songJson(const Song &s) const
     {
         QJsonObject o { { QStringLiteral("id"), s.id }, { QStringLiteral("title"), s.title },
             { QStringLiteral("artist"), s.artist }, { QStringLiteral("album"), s.album },
@@ -316,6 +318,7 @@ private:
             { QStringLiteral("channelCount"), s.channelCount }, { QStringLiteral("suffix"), s.suffix },
             { QStringLiteral("size"), double(s.size) }, { QStringLiteral("playCount"), s.playCount },
             { QStringLiteral("isDir"), false }, { QStringLiteral("type"), QStringLiteral("music") } };
+        o.insert(QStringLiteral("musicBrainzId"), mbidAsNumber ? QJsonValue(5) : QJsonValue(s.mbid)); // (N-9a)
         if (!s.genre.isEmpty())
             o.insert(QStringLiteral("genre"), s.genre);
         if (s.userRating > 0)

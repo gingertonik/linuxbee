@@ -113,6 +113,7 @@ struct Row {
     qint64 timeMs = 0;
     bool kept = false;
     QVariant albumId, album, albumArtist, disc, track, title;
+    QVariant mbid; // RM-MBID: the recording's id; nothing when the song had none
     int kind = Play;
     int value = 0;
     // of a list row: the songs are a JSON array of ids; listChanged is the list's `changed` the
@@ -186,6 +187,43 @@ void addQueueColumns(const QSqlDatabase &db)
     }
 }
 
+// RM-MBID: the recording id the catalogue has for a song; nothing when it has not the song, or
+// when no open has brought its file up yet (the column is then not there).
+QVariant recordingOf(const QSqlDatabase &db, const QString &songId)
+{
+    QSqlQuery query(db);
+    if (!query.prepare(QStringLiteral("SELECT mbid FROM songs WHERE id = ?")))
+        return { };
+    query.addBindValue(songId);
+    if (!query.exec() || !query.next())
+        return { };
+    return query.value(0);
+}
+
+bool hasText(const QVariant &value)
+{
+    return !value.isNull() && !value.toString().isEmpty();
+}
+
+// RM-MBID: the recording id of the queue's row `seq`, inside the transaction that wrote the row. A
+// row with none writes nothing, so a queue no open has brought up yet takes it as before. A queue
+// that lacks the column and is given an id (a carry from a newer file) gains it in the same
+// transaction: the id is never dropped. False when the file refused.
+bool keepRecording(const QSqlDatabase &db, qint64 seq, const QVariant &mbid)
+{
+    if (!hasText(mbid))
+        return true;
+    if (!queueColumns(db).contains(QLatin1String("mbid"))
+        && !QSqlQuery(db).exec(QStringLiteral("ALTER TABLE pending ADD COLUMN mbid TEXT")))
+        return false;
+    QSqlQuery query(db);
+    if (!query.prepare(QStringLiteral("UPDATE pending SET mbid = ? WHERE seq = ?")))
+        return false;
+    query.addBindValue(mbid);
+    query.addBindValue(seq);
+    return query.exec() && query.numRowsAffected() == 1;
+}
+
 // A connection to one server's remote.db for the length of one call.
 class Db {
 public:
@@ -225,7 +263,7 @@ public:
                 "albumArtist TEXT, disc INTEGER, track INTEGER, title TEXT, kept INTEGER NOT NULL "
                 "DEFAULT 0, kind INTEGER NOT NULL DEFAULT 0, value INTEGER NOT NULL DEFAULT 0, "
                 "listId TEXT, listName TEXT, listSongs TEXT, listChanged TEXT, listBase TEXT, "
-                "tries INTEGER)"));
+                "tries INTEGER, mbid TEXT)"));
             if (m_ok)
                 m_ok = QSqlQuery(conn).exec(
                     QStringLiteral("CREATE TABLE IF NOT EXISTS queue_for (address TEXT NOT NULL)"));
@@ -269,6 +307,8 @@ QString selectRows(const QSqlDatabase &db)
         + (queueHasBase(db) ? QStringLiteral(", listBase") : QStringLiteral(", NULL"))
         + (queueColumns(db).contains(QLatin1String("tries")) ? QStringLiteral(", tries")
                                                              : QStringLiteral(", NULL"))
+        + (queueColumns(db).contains(QLatin1String("mbid")) ? QStringLiteral(", mbid")
+                                                            : QStringLiteral(", NULL"))
         + QStringLiteral(" FROM pending");
 }
 
@@ -293,6 +333,7 @@ Row rowFrom(const QSqlQuery &query)
     row.listChanged = query.value(15);
     row.listBase = query.value(16);
     row.tries = query.value(17).toInt();
+    row.mbid = query.value(18);
     return row;
 }
 
@@ -406,21 +447,24 @@ int songsMatching(
     return count;
 }
 
-bool hasText(const QVariant &value)
-{
-    return !value.isNull() && !value.toString().isEmpty();
-}
-
 enum class Found { Same, Again, Missing };
 
-// RM-PLAYS, a vanished id: the id as it is; else by (album id, disc, track); else by (album, album
-// artist, disc, track, title). A match is taken only when exactly one song fits: a play is never
-// sent for a song that may be another.
+// RM-PLAYS, a vanished id: the id as it is; else by the recording id (RM-MBID), when exactly one
+// song has it; else by (album id, disc, track); else by (album, album artist, disc, track, title).
+// A match is taken only when exactly one song fits: a play is never sent for a song that may be
+// another.
 Found lookFor(const QSqlDatabase &db, Row *row)
 {
     if (songsMatching(db, QStringLiteral("id = ?"), { row->songId }, nullptr) > 0)
         return Found::Same;
     QString id;
+    // RM-MBID: the same recording on an album and on a compilation is two songs with one id, so
+    // several decide nothing, and the album's keys are tried.
+    if (hasText(row->mbid)
+        && songsMatching(db, QStringLiteral("mbid = ?"), { row->mbid }, &id) == 1) {
+        row->songId = id;
+        return Found::Again;
+    }
     // The first key that fits any song decides: one is taken, several keep the play.
     if (hasText(row->albumId)) {
         const int fits
@@ -1095,6 +1139,7 @@ void Plays::Private::enqueue(const QString &key, const QString &songId, qint64 t
                     mem.row.title = look.value(5);
                 }
             }
+            mem.row.mbid = recordingOf(handle.db(), songId);
         }
     }
     // RM-PLAYS (round 2): every play goes through memory, in its place, and the queue takes what it
@@ -1149,8 +1194,11 @@ bool Plays::Private::insertHeld(const Db &handle, const State &state, qint64 *fl
             insert.addBindValue(value);
         if (!insert.exec())
             return false;
+        const qint64 seq = insert.lastInsertId().toLongLong();
+        if (!keepRecording(handle.db(), seq, row.mbid))
+            return false;
         if (state.memSending && mem.id == state.memSending)
-            *flightSeq = insert.lastInsertId().toLongLong();
+            *flightSeq = seq;
     }
     return true;
 }
@@ -1194,7 +1242,9 @@ bool Plays::Private::change(const QString &path, Kind kind, int value)
                 insert.addBindValue(int(kind));
                 insert.addBindValue(value);
                 insert.addBindValue(songId);
-                wrote = insert.exec() && insert.numRowsAffected() == 1;
+                wrote = insert.exec() && insert.numRowsAffected() == 1
+                    && keepRecording(handle.db(), insert.lastInsertId().toLongLong(),
+                        recordingOf(handle.db(), songId));
             }
         }
         if (wrote)
@@ -1440,16 +1490,18 @@ void Plays::Private::carryTo(const Server &server)
         wrote = true;
         for (const QList<Row> &take : std::as_const(fresh)) {
             for (const Row &row : take) {
+                const qint64 seq = at++;
                 if (!runWith(handle,
                         QStringLiteral("INSERT INTO pending (seq, songId, timeMs, kept, kind, "
                                        "value, ")
                             + kIdColumns + QStringLiteral(", ") + kListColumns
                             + QStringLiteral(", listBase) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
                                              "?, ?, ?, ?, ?, ?)"),
-                        { at++, row.songId.isEmpty() ? QStringLiteral("") : row.songId, row.timeMs,
+                        { seq, row.songId.isEmpty() ? QStringLiteral("") : row.songId, row.timeMs,
                             row.kept ? 1 : 0, row.kind, row.value, row.albumId, row.album,
                             row.albumArtist, row.disc, row.track, row.title, row.listId,
-                            row.listName, row.listSongs, row.listChanged, row.listBase })) {
+                            row.listName, row.listSongs, row.listChanged, row.listBase })
+                    || !keepRecording(handle.db(), seq, row.mbid)) {
                     wrote = false;
                     break;
                 }
@@ -1788,7 +1840,11 @@ void Plays::Private::sendNext(const QString &key, bool force)
                     QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_title ON songs "
                                    "(album, albumArtist, disc, track, title)"),
                     { });
-                state.indexed = byAlbum && byTitle;
+                // (no such column until an open has brought the file up: tried again then)
+                const bool byRecording = runWith(handle,
+                    QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_mbid ON songs (mbid)"),
+                    { });
+                state.indexed = byAlbum && byTitle && byRecording;
             }
             qint64 after = std::numeric_limits<qint64>::min();
             constexpr int kBatch = 16; // only the oldest rows a send needs are read
