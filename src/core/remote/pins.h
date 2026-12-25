@@ -9,7 +9,7 @@
 
 // LOCKED (N-9b1). Albums and playlists kept on this computer: what is pinned, and the whole copies
 // of its songs. Contract: docs/spec/remote.md (RM-PIN). It writes and deletes files, in
-// <remoteData>/<key>/files/ and nowhere else.
+// <remoteData>/kept/<hash of the server's address>/files/ and nowhere else.
 namespace linuxbee::remote {
 
 class Pins : public QObject {
@@ -24,14 +24,16 @@ public:
         bool gone = false; // no longer on the server: kept until it is unpinned
     };
 
-    // remoteData is <data>/remote: pins are kept in <remoteData>/<key>/remote.db, beside the
-    // catalogue, and the copies in <remoteData>/<key>/files/. Nothing is fetched before setServers.
+    // remoteData is <data>/remote: a server's pins are kept in kept.db, and the copies in files/,
+    // of the folder of its address in <remoteData>/kept/. The catalogue,
+    // <remoteData>/<key>/remote.db, is only read. Nothing is known of a server before setServers.
     explicit Pins(const QString &remoteData, QObject *parent = nullptr);
     ~Pins() override; // a fetch under way is ended, and leaves no half copy
 
-    // RM-PLAY's snapshot, on the owner's thread. A server not in it is asked nothing, and its pins
-    // and copies stay. Those of a server that was removed go to one added with the same address
-    // (RM-PIN, carried).
+    // Every server of the settings (ServerList::everyServer), on the owner's thread. One with an
+    // empty key is asked nothing; its pins are shown and its copies given. The pins and copies of
+    // an address that is not in it stay on the drive and count, and are not given until it is
+    // again.
     void setServers(const QList<Server> &servers);
     void setCapBytes(qint64 bytes); // all servers' copies together: 20 GB (20 x 10^9) unless set
     // For tests: how many bytes the drive holding `folder` has free (asked of the system unless

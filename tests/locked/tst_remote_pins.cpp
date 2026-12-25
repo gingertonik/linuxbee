@@ -5,6 +5,7 @@
 // Expected values: docs/spec/remote.md (RM-PIN). It writes and deletes files: many rows are about what must NOT be
 // written or deleted. How pins are stored, and what a copy is named, is the builder's: no row says either.
 #include <QDir>
+#include <QCryptographicHash>
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
@@ -46,8 +47,23 @@ struct Rig {
     SyncReport last;
 
     QString remoteData() const { return dir.path() + s(u"/data/remote"); }
-    QString files(const QString &key = s(u"n1")) const { return remoteData() + u'/' + key + s(u"/files"); }
-    Server server(const QString &key = s(u"n1")) const { return { key, fake.url(), fake.key }; }
+    // (N-9b1 round 3) n1 is at the fake's own address; another name at a path of it, as behind a proxy: another server, with
+    // the same songs. What is kept is in the folder of the address.
+    QString pathOf(const QString &key) const { return key == s(u"n1") ? QString() : u'/' + key; }
+    QString keptAt(const QString &address) const
+    {
+        return remoteData() + s(u"/kept/") + QString::fromLatin1(QCryptographicHash::hash(address.toUtf8(), QCryptographicHash::Sha256).toHex());
+    }
+    QString kept(const QString &key = s(u"n1")) const { return keptAt(fake.url().toString() + pathOf(key)); }
+    QString files(const QString &key = s(u"n1")) const { return kept(key) + s(u"/files"); }
+    Server server(const QString &key = s(u"n1")) const { return again(key, key); }
+    Server again(const QString &key, const QString &as) const // key's server, added again as `as`
+    {
+        QUrl address = fake.url();
+        address.setPath(pathOf(key));
+        return { as, address, fake.key };
+    }
+    Server mute(const QString &key = s(u"n1")) const { return { key, server(key).address, QString() }; } // its key was not read
     QString uri(const QString &id, const QString &key = s(u"n1")) const { return songUri(key, id); }
 
     // Six songs, two albums (a0: s0 to s2, a1: s3 to s5), a list pl1 (s0, s4, s0). Song i is 60,000 + 1,000 i bytes.
@@ -55,6 +71,7 @@ struct Rig {
     {
         if (!fake.listen())
             return false;
+        fake.prefixes = { s(u"/n2"), s(u"/n3"), s(u"/n4") };
         fake.fill(6, 3);
         for (int i = 0; i < 6; ++i)
             setAudio(i, 60000 + 1000 * i, char('a' + i));
@@ -130,7 +147,7 @@ struct Rig {
         QDirIterator it(dir.path(), QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString path = it.next();
-            if (path.startsWith(files() + u'/') || path == files() || path.contains(s(u"remote.db")))
+            if (path.startsWith(files() + u'/') || path == files() || path == kept() || path == remoteData() + s(u"/kept") || path.contains(s(u"remote.db")) || path.contains(s(u"kept.db")))
                 continue;
             QFile f(path);
             out.append(path + u'=' + (QFileInfo(path).isFile() && f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll().toHex()) : s(u"-")));
@@ -177,7 +194,7 @@ private slots:
     void pinsAreThereAtTheNextStart();
     void aRefusedKeyIsAskedNothingMore();
     void aRemovedServerKeepsItsCopies();
-    void copiesAreCarriedByAddress();
+    void copiesBelongToAnAddress();
 };
 
 void RemotePinsTest::aPinnedAlbumIsFetchedWhole()
@@ -235,6 +252,7 @@ void RemotePinsTest::whatIsNotInTheCatalogueIsRefused()
     QCOMPARE(r.streams(), 0);
     QVERIFY(r.pins->pins(s(u"n1")).isEmpty());
     QCOMPARE(r.outside(), before);
+    QVERIFY(!QFileInfo::exists(r.remoteData() + s(u"/kept")));
 }
 
 void RemotePinsTest::aSongInTwoPinsIsOneCopy()
@@ -676,7 +694,7 @@ void RemotePinsTest::aFilesFolderThatIsALinkIsNotUsed()
     const QString mine = r.dir.path() + s(u"/mine");
     QVERIFY(QDir().mkpath(mine));
     QVERIFY(put(mine + s(u"/song.flac"), "mine"));
-    QDir(r.files()).removeRecursively();
+    QVERIFY(QDir().mkpath(r.kept()));
     QVERIFY(QFile::link(mine, r.files()));
     QString error;
     QVERIFY(!r.pins->pin(s(u"n1"), Album, s(u"a0"), &error));
@@ -728,7 +746,7 @@ void RemotePinsTest::whatIsNotOursIsLeft()
 void RemotePinsTest::pinsAreThereAtTheNextStart()
 {
     // RM-PIN: linuxBee closes in the middle of a fetch: no half copy is left, and the next start has the pin, does not
-    // fetch again what is whole, and fetches the rest. With no server given, the copies are still used.
+    // fetch again what is whole, and fetches the rest. While its key is not read, the copies are still used.
     Rig r;
     QVERIFY(r.start());
     r.fake.streamDelayMs = 300;
@@ -740,10 +758,11 @@ void RemotePinsTest::pinsAreThereAtTheNextStart()
     r.fake.streamDelayMs = 0;
     const int asked = r.streams();
     r.make();
+    r.pins->setServers({ r.mute() });
     QCOMPARE(r.copyOf(s(u"s0")), r.fake.songs[0].audio);
     QCOMPARE(r.pins->pins(s(u"n1")).size(), 1);
     QTest::qWait(300);
-    QCOMPARE(r.streams(), asked); // no server yet: nothing is asked
+    QCOMPARE(r.streams(), asked); // no key yet: nothing is asked
     r.pins->setServers({ r.server() });
     QTRY_VERIFY(r.whole({ s(u"s0"), s(u"s1"), s(u"s2") }));
     QCOMPARE(r.streams(), asked + 2);
@@ -765,8 +784,8 @@ void RemotePinsTest::aRefusedKeyIsAskedNothingMore()
 
 void RemotePinsTest::aRemovedServerKeepsItsCopies()
 {
-    // RM-PIN: the server is removed while the second song is on its way: it is asked nothing more; pins and copies
-    // stay, and count against the cap.
+    // RM-PIN: the server is removed while the second song is on its way: it is asked nothing more; pins and copies stay on
+    // the drive and count against the cap. (N-9b1 round 3) They are not given before its address is added again.
     Rig r;
     QVERIFY(r.start());
     r.fake.streamDelayMs = 300;
@@ -776,35 +795,37 @@ void RemotePinsTest::aRemovedServerKeepsItsCopies()
     QTest::qWait(800);
     QCOMPARE(r.streams(), 2);
     QCOMPARE(r.in(r.files()).size(), 1);
-    QCOMPARE(r.copyOf(s(u"s0")), r.fake.songs[0].audio);
-    QCOMPARE(r.pins->pins(s(u"n1")).size(), 1);
+    QVERIFY(r.pins->localCopy(r.uri(s(u"s0"))).isEmpty());
+    QVERIFY(r.pins->pins(s(u"n1")).isEmpty());
     QCOMPARE(r.pins->bytesHeld(), qint64(60000));
+    QVERIFY(!r.pins->pin(s(u"n1"), Album, s(u"a1")));
     r.fake.streamDelayMs = 0;
     r.pins->setServers({ r.server() });
+    QCOMPARE(r.copyOf(s(u"s0")), r.fake.songs[0].audio);
     QTRY_VERIFY(r.whole({ s(u"s0"), s(u"s1"), s(u"s2") }));
+    QCOMPARE(r.streams(), 4);
 }
 
-void RemotePinsTest::copiesAreCarriedByAddress()
+void RemotePinsTest::copiesBelongToAnAddress()
 {
-    // RM-PIN, carried: n1 is removed and its address added again as n2 (a changed key): n2 has the pin and the copies,
-    // before and after its first sync, with nothing fetched and nothing counted twice. A name still in the list gives
-    // nothing up, nor does one at another address.
+    // RM-PIN, servers (N-9b1 round 3): n1 is removed and its address added again as n2: n2 has the pin and the copies at once,
+    // before and after its first sync, with nothing fetched, moved or counted twice. Another address has nothing.
     Rig r;
     QVERIFY(r.start());
     QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
     QTRY_VERIFY(r.whole({ s(u"s0"), s(u"s1"), s(u"s2") }));
-    r.pins->setServers({ r.server(), r.server(s(u"n2")) });
-    QVERIFY(r.pins->pins(s(u"n2")).isEmpty());
-    Server elsewhere = r.server(s(u"n3"));
-    elsewhere.address.setPath(s(u"/other"));
-    r.pins->setServers({ elsewhere });
+    const QStringList copies = r.in(r.files());
+    const Server second = r.again(s(u"n1"), s(u"n2"));
+    r.pins->setServers({ r.server(s(u"n3")) });
     QVERIFY(r.pins->pins(s(u"n3")).isEmpty());
-    QCOMPARE(r.in(r.files()).size(), 3);
-    r.pins->setServers({ r.server(s(u"n2")) });
+    QVERIFY(r.pins->localCopy(r.uri(s(u"s1"), s(u"n3"))).isEmpty());
+    QSignalSpy changed(r.pins.get(), &Pins::changed);
+    r.pins->setServers({ second });
+    QCOMPARE(changed.size(), 1); // what shows n2's pins looks at once
+    QCOMPARE(changed.first().first().toString(), s(u"n2"));
     QCOMPARE(r.pins->pins(s(u"n2")).size(), 1);
     QVERIFY(r.pins->pins(s(u"n1")).isEmpty());
-    QVERIFY(r.in(r.files()).isEmpty());
-    QCOMPARE(r.in(r.files(s(u"n2"))).size(), 3);
+    QCOMPARE(r.in(r.files()), copies);
     QCOMPARE(r.pins->bytesHeld(), qint64(183000));
     QCOMPARE(r.copyOf(s(u"s1"), s(u"n2")), r.fake.songs[1].audio);
     QVERIFY(r.sync(s(u"n2")));
@@ -814,6 +835,7 @@ void RemotePinsTest::copiesAreCarriedByAddress()
     QCOMPARE(r.copyOf(s(u"s2"), s(u"n2")), r.fake.songs[2].audio);
     r.pins->unpin(s(u"n2"), Album, s(u"a0"));
     QCOMPARE(r.pins->bytesHeld(), qint64(0));
+    QVERIFY(r.in(r.files()).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(RemotePinsTest)

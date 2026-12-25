@@ -104,6 +104,8 @@ public:
     // the last byte missing; 3 its first half, and the connection ends;
     // 4 the song, 10,000 bytes every 100 ms; -100 or less a plain HTTP answer of that status.
     std::function<int(const Request &)> streamAs;
+    // (N-9b1 round 3) paths ("/n2") this server is reached under too, as behind a proxy: addresses of their own.
+    QStringList prefixes;
     // (N-6) `scrobble` is answered ok, for any id, as Navidrome does. The first `silentSubmissions` scrobbles with
     // submission=true are read (and recorded) and then closed with no answer: a send whose fate is unknown.
     int silentSubmissions = 0;
@@ -302,13 +304,16 @@ private:
             Request r;
             r.method = first.value(0);
             const QUrl target(QString::fromLatin1(first.value(1)));
-            if (!target.path().startsWith(QLatin1String("/rest/"))) {
+            QString path = target.path();
+            for (const QString &prefix : std::as_const(prefixes))
+                if (path.startsWith(prefix + QLatin1String("/rest/")))
+                    path.remove(0, prefix.size());
+            if (!path.startsWith(QLatin1String("/rest/"))) {
                 strays.append(lines.value(0).trimmed());
                 socket->write("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
                 socket->disconnectFromHost();
                 return;
             }
-            QString path = target.path();
             path.remove(QStringLiteral("/rest/"));
             path.remove(QStringLiteral(".view"));
             r.endpoint = path;

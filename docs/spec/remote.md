@@ -254,7 +254,8 @@ Adding a server checks, in this order, and keeps nothing at all on a refusal, wi
      what was typed;
    - (N2L) an `@` in the address's authority is refused, with or without anything before it;
    - (round 2) no server in the list has the same address (scheme, host, port and path, a trailing
-     slash aside): one entry per address;
+     slash aside): one entry per address. (N-9b1 round 3) What makes two addresses the same is decided in one place, for
+     this, for the queue's carry (RM-PLAYS) and for the kept songs (RM-PIN);
 2. an API key was given;
 3. the key store takes the key. (Round 2) Asking whether a store can be used is not enough: the
    system keyring's library answers yes even with no keyring running. Only a write that succeeds
@@ -951,20 +952,26 @@ on an album and on a compilation is two songs with one id, so the id names a son
 computer, by `Pins`: the pin, and a whole copy of each of its songs.
 
 **The copies**
-- **Where:** `<data>/remote/<key>/files/`, and nowhere else. **No text of the server's is in a file's name:** a song id is
-  opaque (RM-URI) and never part of a path. The name is linuxBee's own, kept in `remote.db`; its suffix is one of `flac`,
+- **Where:** (N-9b1 round 3) pins and copies belong to a server's **address**, not to its name (`n1`):
+  `<data>/remote/kept/<hash>/`, with `kept.db` (the pins, what each holds, what each copy is named, and the address) and
+  `files/` (the copies, and nowhere else). `<hash>` is the SHA-256, in 64 lowercase hex digits, of the address as text:
+  `https://music.example.org:443/navidrome` (scheme and host in lower case, the port always, no `/` at the end). **It never
+  changes:** a later version that made another text of an address would lose sight of every copy.
+- (N-9b1 round 3) **The catalogue,** `<data>/remote/<key>/remote.db`, is read and never written, and only at a pin and after
+  a sync: whoever holds it holds up no copy, and `Pins` holds up no play. **No text of the server's is in a file's name:** a song id is
+  opaque (RM-URI) and never part of a path. The name is linuxBee's own, kept in `kept.db`; its suffix is one of `flac`,
   `mp3`, `ogg`, `opus`, `m4a`, `aac`, `wav`, `aiff`, `aif`, `wma`, `ape`, `wv`, `mpc` when the song's is (case aside), else
   there is none.
 - **Links:** a `files/` that is itself a link is not used: a pin is refused with `The folder for kept songs is a link, and
   is not used.` An entry of `files/` that is a link is no copy: it is not opened, and is removed as a link, never followed.
-- **What is not linuxBee's stays:** a file in `files/` that `remote.db` does not name is never removed or replaced.
+- **What is not linuxBee's stays:** a file in `files/` that `kept.db` does not name is never removed or replaced.
 - **Each is the original,** `stream` with `format=raw`, a form POST with the key in its body (RM-SECRET). It is written
   under another name and takes its own only when its length is the song's `size`. A half copy is never opened.
 - **One fetch at a time.** (N-9b1 round 2) After one that breaks off its server is asked nothing for 30 s, other servers are,
-  and **that song waits longer each time:** 30 s, then double, to an hour at most; a sync or a start begins anew. One damaged
-  file on the server is so not asked for 2,880 times a day.
+  and **that song waits longer each time:** 30 s, then double, to an hour at most; (N-9b1 round 3) a start begins anew, and a sync
+  only when the song's `size` changed. One damaged file on the server is so not asked for 2,880 times a day.
 - (N-9b1 round 2) **No song holds the others back:** a fetch that brings less than 64 KiB in three time limits (30 s) is broken
-  off, though bytes come; and a copy that cannot be made or take its name (what is at the name cannot be removed) is a
+  off, though bytes come; (N-9b1 round 3) so is an answer that is not 200, at its head: it may have no end; and a copy that cannot be made or take its name (what is at the name cannot be removed) is a
   fetch that broke off, said once: `A kept song could not be written: ...`. A write that fails is still the drive's: nothing is
   fetched for the wait. A song that comes with another length
   than its `size`, or that the server says it has not, is not asked for again before the next sync. A refused key (RM-AUTH)
@@ -977,12 +984,14 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
   **No copy is ever removed to make room.**
 - **The drive:** a pin must also leave 1 GB of the drive free, or it is refused the same way: `remote.db`, with the plays
   that wait, is on the same drive. Before each fetch the drive is asked again; without the room nothing is fetched, that is
-  said, and it is tried after the wait. A write that fails leaves no half copy.
+  said, and it is tried after the wait. (N-9b1 round 3) A song too big for the drive holds back no other, of its server or of
+  another. A write that fails leaves no half copy.
 - **The numbers** are in GB (10^9), one decimal, and below 1 GB in whole MB (10^6); a need is rounded up, what is left down.
 
 **After a sync** (`catalogueSynced`, with its report)
 - **A song whose `size` changed** is fetched again. The old copy is used until the new one is whole.
-- **An album's or a list's new songs** are fetched, in order, as long as they fit; those that do not are said, and looked at
+- **An album's or a list's new songs,** (N-9b1 round 3) and those that come under a pin again, are fetched, in order, as
+  long as they fit; those that do not are said, and looked at
   again after the next sync.
 - **A vanished id** is looked for as RM-PLAYS and RM-MBID do. (N-9b1 round 2) **A match alone never gives a copy away:** a song
   whose drive is not mounted on the server has vanished too, and the same recording on another album then fits it. The copy
@@ -999,6 +1008,9 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
 - **A sync removes a copy** only when its song is still on the server and no pin holds it any more: it was taken out of a
   list. That needs proof: the sync completed, held no removal back (RM-SYNC), and read at least one song. With no such
   proof nothing is removed, though new songs are still fetched.
+- (N-9b1 round 3) **A catalogue that is missing, cannot be read now, or holds no song is no news:** nothing is marked, said
+  or removed. It is read in one state: another program's sync lands before all of it or after. Without the proof above
+  nothing is marked `gone` either.
 - **An album or a list that is gone** from the server keeps its pin and its copies, marked `gone`, until it is unpinned.
 
 **What holds it together** (N-9b1 round 2)
@@ -1006,16 +1018,24 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
   the copy, with no fetch.
 - **Unpinned while `files/` is away:** the table goes on naming the files, and they are removed once it is there again. **Known:**
   a new `files/` made meanwhile ends that.
-- **Many songs are one write** to `remote.db`, in an unpin and in the looks at a start: the window waits for them.
+- **Many songs are one write** to `kept.db`, in an unpin and in the looks at a start: the window waits for them.
 - **No sum of sizes,** the server's or the table's, passes what a number holds: such a pin does not fit.
-- **A carry that cannot empty the old name** gives its pins once: what is unpinned after stays unpinned.
+- (N-9b1 round 3) **A `kept.db` that cannot be read is no news either:** held by another program, damaged, of another address,
+  or gone or empty while `files/` holds copies. Nothing is fetched, removed or written there, a pin is refused, and that is
+  said once a run: `The kept songs could not be read: ...`. **It is never begun anew over copies.** It is looked at again after
+  the wait, with no sync. While one cannot be read, no server's pin is taken: how much room is left is not known.
+- **Known:** copies that no `kept.db` names (a stop between a file's name and the table is found again; one put back from a
+  backup may name fewer) stay, are not counted, and are never removed.
 - **Known:** the flush of a song to the drive (some 100 ms for 500 MB on a fast one) is on the window's thread. Error 40 from
   a server's own failing database stops its fetches for the run, as a refused key does.
 
 **Servers**
-- **Removed** in Preferences: its pins and copies stay, and count.
-- **Carried:** added again with the same address (scheme, host, port, path), the pins and copies of the name that is gone
-  are the new name's: moved on the drive, not fetched again, never counted twice. Another address takes nothing.
+- (N-9b1 round 3) **`Pins` is given every server of the settings** (`ServerList::everyServer`). One whose key cannot be read (a
+  locked keyring) has an empty key: it is asked nothing, its pins are shown, and **its copies are given.**
+- **Removed** in Preferences: its pins and copies stay, and count, and are given again only when its address is added again.
+- **Added again** with the same address, under whatever name: all of it is there at once. Nothing is moved, fetched or counted
+  twice. A name that is another server's now has nothing of the old one's.
+- **An address that changes** (`http` to `https`, another host name) is another server: the old copies stay and count.
 
 **Not in N-9b1:** a copy played by the engine, and the library kept out of `<data>/remote/` (N-9b2); the commands and the
 node (N-9c); the streamed copies.

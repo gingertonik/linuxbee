@@ -4,6 +4,7 @@
 //
 // Expected values: docs/spec/remote.md (RM-PIN). Every request goes to the fake (RM-ONLY is 127.0.0.1).
 #include <QDir>
+#include <QCryptographicHash>
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
@@ -45,8 +46,23 @@ struct Rig {
     SyncReport last;
 
     QString remoteData() const { return dir.path() + s(u"/data/remote"); }
-    QString files(const QString &key = s(u"n1")) const { return remoteData() + u'/' + key + s(u"/files"); }
-    Server server(const QString &key = s(u"n1")) const { return { key, fake.url(), fake.key }; }
+    // (N-9b1 round 3) n1 is at the fake's own address; another name at a path of it, as behind a proxy: another server, with
+    // the same songs. What is kept is in the folder of the address.
+    QString pathOf(const QString &key) const { return key == s(u"n1") ? QString() : u'/' + key; }
+    QString keptAt(const QString &address) const
+    {
+        return remoteData() + s(u"/kept/") + QString::fromLatin1(QCryptographicHash::hash(address.toUtf8(), QCryptographicHash::Sha256).toHex());
+    }
+    QString kept(const QString &key = s(u"n1")) const { return keptAt(fake.url().toString() + pathOf(key)); }
+    QString files(const QString &key = s(u"n1")) const { return kept(key) + s(u"/files"); }
+    Server server(const QString &key = s(u"n1")) const { return again(key, key); }
+    Server again(const QString &key, const QString &as) const // key's server, added again as `as`
+    {
+        QUrl address = fake.url();
+        address.setPath(pathOf(key));
+        return { as, address, fake.key };
+    }
+    Server mute(const QString &key = s(u"n1")) const { return { key, server(key).address, QString() }; } // its key was not read
     QString uri(const QString &id, const QString &key = s(u"n1")) const { return songUri(key, id); }
 
     // Six songs, two albums (a0: s0 to s2, a1: s3 to s5), a list pl1 (s0, s4, s0). Song i is 60,000 + 1,000 i bytes.
@@ -54,6 +70,7 @@ struct Rig {
     {
         if (!fake.listen())
             return false;
+        fake.prefixes = { s(u"/n2"), s(u"/n3"), s(u"/n4") };
         fake.fill(6, 3);
         for (int i = 0; i < 6; ++i)
             setAudio(i, 60000 + 1000 * i, char('a' + i));
@@ -129,7 +146,7 @@ struct Rig {
         QDirIterator it(dir.path(), QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString path = it.next();
-            if (path.startsWith(files() + u'/') || path == files() || path.contains(s(u"remote.db")))
+            if (path.startsWith(files() + u'/') || path == files() || path == kept() || path == remoteData() + s(u"/kept") || path.contains(s(u"remote.db")) || path.contains(s(u"kept.db")))
                 continue;
             QFile f(path);
             out.append(path + u'=' + (QFileInfo(path).isFile() && f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll().toHex()) : s(u"-")));
@@ -164,7 +181,6 @@ private slots:
     void aHiddenSongIsNotTakenForItsRecordingElsewhere();
     void aHiddenAlbumIsNotTakenForAnother_data();
     void aHiddenAlbumIsNotTakenForAnother();
-    void anUnpinnedAlbumDoesNotComeBackWithABrokenCarry();
     void noSizeOfTheServersPassesTheCap();
     void filesAwayForAMomentIsNoLoss();
     void aSongThatDripsHoldsNoneBack();
@@ -175,8 +191,6 @@ private slots:
     void aRefusedNameHoldsOnlyItsSong();
     void onlyANameOfOursIsEverRemoved();
     void aLinkIsNeverOpenedAsTheHalfCopy();
-    void aCarryWithARefusedMoveLosesNothing();
-    void aCarryKeepsWhatTheNewNameHas();
     void anUnpinWithARefusedRemovalForgetsNothing();
     void unpinnedWhileFilesIsAway();
     void manySongsAreOneWrite();
@@ -283,39 +297,6 @@ void RemotePinsR2Test::aHiddenAlbumIsNotTakenForAnother()
     QCOMPARE(r.streams(), 3);
 }
 
-void RemotePinsR2Test::anUnpinnedAlbumDoesNotComeBackWithABrokenCarry()
-{
-    // RM-PIN, carried: the old name's file is held by another program, so it cannot be emptied. The owner unpins the
-    // album under its new name: it stays unpinned at the next setServers (one comes after every sync), and is not
-    // fetched. When the old file is free it is emptied.
-    Rig r;
-    QVERIFY(r.start());
-    QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
-    QTRY_VERIFY(r.whole({ s(u"s0"), s(u"s1"), s(u"s2") }));
-    {
-        QSqlDatabase db = QSqlDatabase::addDatabase(s(u"QSQLITE"), s(u"holder"));
-        db.setDatabaseName(r.remoteData() + s(u"/n1/remote.db"));
-        QVERIFY(db.open());
-        QVERIFY(QSqlQuery(db).exec(s(u"BEGIN IMMEDIATE")));
-        r.pins->setServers({ r.server(s(u"n2")) });
-        QCOMPARE(r.pins->pins(s(u"n2")).size(), 1);
-        QVERIFY(!r.copyOf(s(u"s1"), s(u"n2")).isEmpty());
-        r.pins->unpin(s(u"n2"), Album, s(u"a0"));
-        r.pins->setServers({ r.server(s(u"n2")) });
-        QTest::qWait(300);
-        QVERIFY(r.pins->pins(s(u"n2")).isEmpty());
-        QCOMPARE(r.streams(), 3);
-        QVERIFY(QSqlQuery(db).exec(s(u"ROLLBACK")));
-        db.close();
-    }
-    QSqlDatabase::removeDatabase(s(u"holder"));
-    r.pins->setServers({ r.server(s(u"n2")) });
-    QVERIFY(r.pins->pins(s(u"n1")).isEmpty());
-    QVERIFY(r.pins->pins(s(u"n2")).isEmpty());
-    QCOMPARE(r.pins->bytesHeld(), qint64(0));
-    QVERIFY(r.in(r.files()).isEmpty());
-}
-
 void RemotePinsR2Test::noSizeOfTheServersPassesTheCap()
 {
     // RM-PIN, the cap: sizes whose sum is past a qint64 (1,024 of 2^53, the most the catalogue takes) are a pin that does
@@ -366,13 +347,13 @@ void RemotePinsR2Test::filesAwayForAMomentIsNoLoss()
 
 namespace {
 
-// What the test's own connection does to a remote.db: the first value of each row.
+// What the test's own connection does to a kept.db: the first value of each row.
 QStringList sql(const Rig &r, const QString &text, const QString &key = s(u"n1"))
 {
     QStringList out;
     {
         QSqlDatabase db = QSqlDatabase::addDatabase(s(u"QSQLITE"), s(u"pins-look"));
-        db.setDatabaseName(r.remoteData() + u'/' + key + s(u"/remote.db"));
+        db.setDatabaseName(r.kept(key) + s(u"/kept.db"));
         QSqlQuery q(db);
         if (!db.open() || !q.exec(text))
             out.append(s(u"ERROR ") + q.lastError().text());
@@ -388,7 +369,7 @@ QStringList sql(const Rig &r, const QString &text, const QString &key = s(u"n1")
 // How many writes the file has seen (SQLite's file change counter: one a transaction).
 quint32 writes(const Rig &r)
 {
-    QFile f(r.remoteData() + s(u"/n1/remote.db"));
+    QFile f(r.kept() + s(u"/kept.db"));
     if (!f.open(QIODevice::ReadOnly) || !f.seek(24))
         return 0;
     const QByteArray four = f.read(4);
@@ -465,7 +446,7 @@ void RemotePinsR2Test::aSongThatKeepsFailingIsAskedLess_data()
 void RemotePinsR2Test::aSongThatKeepsFailingIsAskedLess()
 {
     // RM-PIN: 100 ms, 200, 400, 800, 1,600: six times in 3.1 s, where a wait that does not grow asks some thirty. The
-    // others are whole meanwhile. A sync begins anew.
+    // others are whole meanwhile. (N-9b1 round 3) A sync does not begin it anew, unless the song changed.
     QFETCH(int, as);
     Rig r;
     QVERIFY(r.start());
@@ -479,11 +460,17 @@ void RemotePinsR2Test::aSongThatKeepsFailingIsAskedLess()
     QTest::qWait(500);
     QVERIFY(asked(r, s(u"s1")) <= first + 1);
     const int before = asked(r, s(u"s1"));
-    r.pins->catalogueSynced(s(u"n1"), r.last);
-    QTest::qWait(900);
-    QVERIFY2(asked(r, s(u"s1")) >= before + 2, qPrintable(QString::number(asked(r, s(u"s1")) - before)));
+    for (int i = 0; i < 5; ++i) {
+        r.pins->catalogueSynced(s(u"n1"), r.last);
+        QTest::qWait(150);
+    }
+    QVERIFY2(asked(r, s(u"s1")) <= before + 1, qPrintable(QString::number(asked(r, s(u"s1")) - before)));
+    r.setAudio(1, 50000, 'n');
+    const int then = asked(r, s(u"s1"));
+    QVERIFY(r.syncAndTell());
+    QTest::qWait(700);
+    QVERIFY2(asked(r, s(u"s1")) >= then + 2, qPrintable(QString::number(asked(r, s(u"s1")) - then)));
     r.fake.streamAs = nullptr;
-    r.pins->catalogueSynced(s(u"n1"), r.last);
     QTRY_VERIFY(r.whole({ s(u"s1") }));
 }
 
@@ -499,7 +486,7 @@ void RemotePinsR2Test::aRefusedNameHoldsOnlyItsSong()
     QFETCH(QString, at);
     Rig r;
     QVERIFY(r.start());
-    r.pins->setServers({});
+    r.pins->setServers({ r.mute() });
     r.pins->setRetryMs(100);
     QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
     QCOMPARE(sql(r, s(u"UPDATE kept_songs SET next = '%1' WHERE songId = 's0'").arg(kName)), QStringList());
@@ -523,7 +510,7 @@ void RemotePinsR2Test::onlyANameOfOursIsEverRemoved()
     QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
     QTRY_VERIFY(r.whole({ s(u"s0"), s(u"s1"), s(u"s2") }));
     const QString inside = r.files() + s(u"/notes.txt");
-    const QString beside = r.remoteData() + s(u"/n1/beside.flac");
+    const QString beside = r.kept() + s(u"/beside.flac");
     const QString away = r.dir.path() + s(u"/away.flac");
     for (const QString &path : { inside, beside, away })
         QVERIFY(put(path, "the owner's"));
@@ -551,7 +538,7 @@ void RemotePinsR2Test::aLinkIsNeverOpenedAsTheHalfCopy()
     // A link is where the half copy would be written, to a file of the owner's: the file stays as it is, the copy is whole.
     Rig r;
     QVERIFY(r.start());
-    r.pins->setServers({});
+    r.pins->setServers({ r.mute() });
     QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
     const QString his = r.dir.path() + s(u"/his.flac");
     QVERIFY(put(his, "the owner's"));
@@ -563,49 +550,6 @@ void RemotePinsR2Test::aLinkIsNeverOpenedAsTheHalfCopy()
     QFile f(his);
     QVERIFY(f.open(QIODevice::ReadOnly));
     QCOMPARE(f.readAll(), QByteArray("the owner's"));
-}
-
-void RemotePinsR2Test::aCarryWithARefusedMoveLosesNothing()
-{
-    // RM-PIN, carried: one file cannot be moved (a folder is at its name there). The old name keeps naming it, and the next
-    // setServers finishes.
-    Rig r;
-    QVERIFY(r.start());
-    QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
-    QTRY_VERIFY(r.whole({ s(u"s0"), s(u"s1"), s(u"s2") }));
-    const QString name = QFileInfo(r.pins->localCopy(r.uri(s(u"s1")))).fileName();
-    const QString there = r.files(s(u"n2")) + u'/' + name;
-    QVERIFY(block(there));
-    r.fake.streamDelayMs = 5000; // what is asked for meanwhile brings nothing
-    r.pins->setServers({ r.server(s(u"n2")) });
-    QCOMPARE(QFileInfo(r.files() + u'/' + name).size(), qint64(61000));
-    QCOMPARE(sql(r, s(u"SELECT file FROM kept_songs WHERE songId = 's1'")), QStringList { name });
-    QVERIFY(QDir(there).removeRecursively());
-    r.pins->setServers({ r.server(s(u"n2")) });
-    QCOMPARE(r.copyOf(s(u"s1"), s(u"n2")), r.fake.songs[1].audio);
-    QVERIFY(r.in(r.files()).isEmpty());
-    QCOMPARE(sql(r, s(u"SELECT songId FROM kept_songs")), QStringList());
-}
-
-void RemotePinsR2Test::aCarryKeepsWhatTheNewNameHas()
-{
-    // Both names have the album whole; the old one is taken out. The new one's copies stay its own, and the old ones go.
-    Rig r;
-    QVERIFY(r.start());
-    QVERIFY(r.sync(s(u"n2")));
-    r.pins->setServers({ r.server(), r.server(s(u"n2")) });
-    QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
-    QVERIFY(r.pins->pin(s(u"n2"), Album, s(u"a0")));
-    QTRY_COMPARE(r.pins->bytesHeld(), qint64(2 * 183000));
-    const QStringList his = r.in(r.files(s(u"n2")));
-    r.pins->setServers({ r.server(s(u"n2")) });
-    QTest::qWait(300);
-    QCOMPARE(r.in(r.files(s(u"n2"))), his);
-    QVERIFY(r.in(r.files()).isEmpty());
-    QCOMPARE(r.pins->bytesHeld(), qint64(183000));
-    QCOMPARE(r.streams(), 6);
-    for (int i = 0; i < 3; ++i)
-        QCOMPARE(r.copyOf(s(u"s%1").arg(i), s(u"n2")), r.fake.songs[i].audio);
 }
 
 void RemotePinsR2Test::anUnpinWithARefusedRemovalForgetsNothing()
@@ -659,13 +603,13 @@ void RemotePinsR2Test::manySongsAreOneWrite()
     QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
     QTRY_COMPARE_WITH_TIMEOUT(r.pins->pins(s(u"n1")).first().whole, 40, 20000);
     QCOMPARE(sql(r, s(u"SELECT count(*) > 0 FROM pragma_index_list('kept_members') AS l, pragma_index_info(l.name) AS i WHERE i.seqno = 0 AND i.name = 'songId'")), QStringList { s(u"1") });
-    r.pins->setServers({});
+    r.pins->setServers({ r.mute() });
     QVERIFY(QFile::rename(r.files(), r.files() + s(u"-away")));
     r.fake.streamDelayMs = 5000;
     quint32 before = writes(r);
     r.pins->setServers({ r.server() });
     QVERIFY2(writes(r) - before <= 5, qPrintable(QString::number(writes(r) - before)));
-    r.pins->setServers({});
+    r.pins->setServers({ r.mute() });
     if (QFileInfo::exists(r.files()))
         QVERIFY(QDir(r.files()).removeRecursively());
     QVERIFY(QFile::rename(r.files() + s(u"-away"), r.files()));
@@ -680,7 +624,7 @@ void RemotePinsR2Test::noSizeInATablePassesTheCap()
     // 2^62 in the tables of three servers (a broken or hand-made file): their sum is past a number. A pin does not fit.
     Rig r;
     QVERIFY(r.start());
-    r.pins->setServers({});
+    r.pins->setServers({ r.mute(), r.mute(s(u"n2")), r.mute(s(u"n3")), r.mute(s(u"n4")) });
     for (const char16_t *key : { u"n2", u"n3", u"n4" }) {
         QVERIFY(r.sync(s(key)));
         QVERIFY(r.pins->pin(s(key), Album, s(u"a0")));
