@@ -921,9 +921,11 @@ plays, ratings and list edits go in the order they were made.
   edit waiting behind begins from it, and no name still waiting is sent to it. Only the words differ, when this row's songs
   were sent in this run: `Navidrome shows "Name" without 1 of its songs: your version is kept as "...".`, with the server's
   name of the list. It may be our write come out short, or someone else's removal: nobody can tell.
-- (N8A-LOCKS, round 2) **The very list asked for, with more songs counted than shown,** is not it when the owner had changed the
-  songs: one he took out may be in it still, its file missing. Refused as a list with hidden songs: kept and said. The same
-  when a new name is all that seems left.
+- (N8A-LOCKS, round 3) **The very list asked for, with more songs counted than shown,** is not it: there is a song in it that
+  was not asked for, its file missing. (A hidden song of the owner's own would make the list shown shorter than asked, not
+  equal.) He may have added it in an edit whose answer was lost, and taken it out again. Refused as a list with hidden songs:
+  the version is kept and that is said. The same when a new name is all that seems left. **Known:** a new name that was taken
+  with its answer lost, while a song someone else added is hidden, is said as not taken.
 - (N8A-LOCKS) **When every song's file is missing** the write comes out short too (the answer shows none and counts them):
   the version is kept, and that is said. **A copy** goes by the count: a song whose file is missing is in the list, so it is
   not said to be gone.
