@@ -944,3 +944,55 @@ on an album and on a compilation is two songs with one id, so the id names a son
   listed, counted and carried.
 - **A newer file** (a version above 2) keeps its version.
 - **Not in N-9a:** Copy to Navidrome by recording id. The local library does not keep a file's MusicBrainz id.
+
+## RM-PIN
+
+(N-9b1; design 14, sections 4.1 to 4.4, and the rulings of 12-24.) An album or a playlist of a server kept on this
+computer, by `Pins`: the pin, and a whole copy of each of its songs.
+
+**The copies**
+- **Where:** `<data>/remote/<key>/files/`, and nowhere else. **No text of the server's is in a file's name:** a song id is
+  opaque (RM-URI) and never part of a path. The name is linuxBee's own, kept in `remote.db`; its suffix is one of `flac`,
+  `mp3`, `ogg`, `opus`, `m4a`, `aac`, `wav`, `aiff`, `aif`, `wma`, `ape`, `wv`, `mpc` when the song's is (case aside), else
+  there is none.
+- **Links:** a `files/` that is itself a link is not used: a pin is refused with `The folder for kept songs is a link, and
+  is not used.` An entry of `files/` that is a link is no copy: it is not opened, and is removed as a link, never followed.
+- **What is not linuxBee's stays:** a file in `files/` that `remote.db` does not name is never removed or replaced.
+- **Each is the original,** `stream` with `format=raw`, a form POST with the key in its body (RM-SECRET). It is written
+  under another name and takes its own only when its length is the song's `size`. A half copy is never opened.
+- **One fetch at a time.** One that breaks off is begun again after a wait (30 s). A song that comes with another length
+  than its `size`, or that the server says it has not, is not asked for again before the next sync. A refused key (RM-AUTH)
+  asks that server nothing more. A song with no `size` is not fetched.
+- **A song in two pins is one copy,** and goes with the last of them.
+
+**The room**
+- **The cap:** 20 GB (20 x 10^9 bytes) for all servers' copies together, those of removed servers too, and counting what
+  is pinned and not fetched yet. A pin that does not fit is refused, whole, with the room it needs and the room left.
+  **No copy is ever removed to make room.**
+- **The drive:** a pin must also leave 1 GB of the drive free, or it is refused the same way: `remote.db`, with the plays
+  that wait, is on the same drive. Before each fetch the drive is asked again; without the room nothing is fetched, that is
+  said, and it is tried after the wait. A write that fails leaves no half copy.
+- **The numbers** are in GB (10^9), one decimal, and below 1 GB in whole MB (10^6); a need is rounded up, what is left down.
+
+**After a sync** (`catalogueSynced`, with its report)
+- **A song whose `size` changed** is fetched again. The old copy is used until the new one is whole.
+- **An album's or a list's new songs** are fetched, in order, as long as they fit; those that do not are said, and looked at
+  again after the next sync.
+- **A vanished id** is looked for as RM-PLAYS and RM-MBID do. Found: the copy is the new song's, with no fetch unless the
+  `size` differs. An album whose id changed is found by its songs, or by its album artist and name when one album fits.
+- **A song that left the server** and is not found again **keeps its copy** until its pin goes, and is said once: `1 kept
+  song is no longer on the server`. Navidrome (read in v0.65.0) leaves a song whose file is missing out of its answers and
+  its count alike, so a drive not mounted there looks like a whole, honest sync with fewer songs: just when the copies are
+  wanted most. When the song comes back its copy is there, and nothing is fetched.
+- **A sync removes a copy** only when its song is still on the server and no pin holds it any more: it was taken out of a
+  list. That needs proof: the sync completed, held no removal back (RM-SYNC), and read at least one song. With no such
+  proof nothing is removed, though new songs are still fetched.
+- **An album or a list that is gone** from the server keeps its pin and its copies, marked `gone`, until it is unpinned.
+
+**Servers**
+- **Removed** in Preferences: its pins and copies stay, and count.
+- **Carried:** added again with the same address (scheme, host, port, path), the pins and copies of the name that is gone
+  are the new name's: moved on the drive, not fetched again, never counted twice. Another address takes nothing.
+
+**Not in N-9b1:** a copy played by the engine, and the library kept out of `<data>/remote/` (N-9b2); the commands and the
+node (N-9c); the streamed copies.
