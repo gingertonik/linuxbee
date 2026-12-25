@@ -733,7 +733,7 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
 - (N-6 round 2) **A play the queue cannot take** (a full disk, a second writer holding `remote.db` past its wait, a
   folder that cannot be written) is held in memory, in its place, written at the next try (before every send), and
   meanwhile sent from memory after the plays of the file. It is said: `notWritten(key, count)`, `1 play could not be
-  saved: it is sent when the server answers, and lost if linuxBee closes first`; and 0 once all are written. Only
+  saved: it is sent as soon as it can be, and lost if linuxBee closes first`; and 0 once all are written. Only
   then can a play be lost, and never silently.
 - (N-6 round 2) **A queue is sent nothing until a sync of this run has completed** for its server
   (`catalogueSynced`): a song re-tagged while linuxBee was closed has a new id, and the server takes a stale one and
@@ -976,6 +976,23 @@ answer of "nothing there".
   for "has the catalogue any song", and for reading the queue itself.
 - **Then nothing is sent to that server,** neither from the file nor from memory (a play held there is younger than those in the
   file), and it is tried again after the wait (30 s), like a server that is not reached.
+- (BUSY-LOOK round 2) **That wait is 30 to 33 s,** another length each time, by a precise timer: a program that locks the file
+  in step with the clock is not met at every try.
+- (BUSY-LOOK round 2) **"Is the file there" is a look too.** It is not there only when the system says so. A folder that may not be
+  entered is a failed look: nothing is sent out of order, a play the server confirmed is not forgotten, and what waits is as it was
+  last read. A file is made only where there is none, never over one.
+- (BUSY-LOOK round 2) **A play held in memory is sent by its own id** once five waits in a row have ended in a failed look (some
+  two and a half minutes): the file may not be readable again in this run, and the play would be lost with it. The server is first
+  asked whether it still has that id (`getSong`), for it takes a play of an id it does not have and drops it:
+  - it has: the play is sent, with its own time. No key is looked by, so no other song can be meant;
+  - it has not (error 70): the play stays held, is not asked for again while the looks fail, and holds no other back;
+  - no answer: asked again after the wait. Written into the file meanwhile: it is that row's, and goes in the file's order.
+  Each time the file is tried first; one look that succeeds ends this. Only plays are ever held in memory: a rating, a Love or a
+  list's edit that the file does not take is refused at the call.
+- **Known:** such a play goes before older ones in the file. Navidrome counts plays and keeps the latest time (v0.65.0
+  `persistence/sql_annotations.go:166-187`), so nothing there differs by it.
+- **Known:** a play held in memory is still lost when linuxBee closes before the five waits are over, before the server
+  answers, before any sync has completed in this run, or when the server no longer has its id; it is then said on the error output.
 - A table or a column that an older file does not have is not a failure: it holds nothing. Which columns the queue has is
   itself a look: when it cannot be told, no row is read as one that lacks them.
 - **The keys of a row are looked for in one state of the file:** another program's write lands before all of them or after.

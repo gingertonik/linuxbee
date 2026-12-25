@@ -243,9 +243,9 @@ void RemotePlaysRound2Test::aPlayHeldInMemoryIsSaid()
     QTRY_COMPARE_WITH_TIMEOUT(r.plays->waiting(s(u"n1")).size(), 1, 15000);
     QTRY_COMPARE_WITH_TIMEOUT(said.last().at(1).toInt(), 0, 15000);
     QCOMPARE(Plays::notWrittenWords(1),
-        s(u"1 play could not be saved: it is sent when the server answers, and lost if linuxBee closes first"));
+        s(u"1 play could not be saved: it is sent as soon as it can be, and lost if linuxBee closes first"));
     QCOMPARE(Plays::notWrittenWords(2),
-        s(u"2 plays could not be saved: they are sent when the server answers, and lost if linuxBee closes first"));
+        s(u"2 plays could not be saved: they are sent as soon as they can be, and lost if linuxBee closes first"));
 }
 
 void RemotePlaysRound2Test::aQueueFromAnEarlierRunWaitsForASync()

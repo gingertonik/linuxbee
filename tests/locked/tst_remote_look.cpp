@@ -546,8 +546,10 @@ private slots:
         go(r);
         QTest::qWait(700);
         QCOMPARE(sentLog(r), QStringList());
+        QSignalSpy sent(r.plays.get(), &Plays::sent);
         QVERIFY(mendLooks(r));
         QTRY_COMPARE(sentLog(r), QStringList { s(u"scrobble real") });
+        QTRY_COMPARE(sent.size(), 1); // the answer is taken before the row ends
     }
 
     void aListsSongIsNotTakenForAnother()
