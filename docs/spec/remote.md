@@ -904,17 +904,26 @@ plays, ratings and list edits go in the order they were made.
   are partly missing is not written a second time, and no second version is kept.
 - (N8A-LOCKS) **After the third answer to a write that is not an ok** the server is looked at once more, at once: it may
   have taken it and failed after. The list is as sent: taken, nothing said. If not: refused, as before. Never a fourth write,
-  also when the file cannot be written meanwhile. Errors 50 and 10 end it with no look.
+  also when the file cannot be written meanwhile. Errors 50 and 10 end it with no look. **Known** (round 2): within a run. With
+  the file held through all the tries the count is in memory only, and each later run may try three times again.
 - (N8A-LOCKS) **A copy with no ok** is looked for by name twice, a wait apart, before it is sent again: a gateway may give up
-  before Navidrome has made it.
+  before Navidrome has made it. **Known** (round 2): two looks, a wait apart; one made later still is there twice. After a
+  copy that was sent again is answered ok it is looked for once more, and when there are several it is said: `"Name" was made
+  2 times on Navidrome: the first answer came too late. Delete the ones you do not want.`
 - (N8A-LOCKS) **A delete that finds the list gone** is done, whoever deleted it: nothing is said, and a sync that read the
   list before does not bring it back.
 - (N8A-LOCKS) **After "did not take" and "did not delete"** the catalogue shows the server's list at once, as after a conflict.
 - (N8A-LOCKS) **The server's list after a conflict is remembered** as our own writes are, until the next completed sync: a
   sync that read the list before stores nothing older over it.
-- (N8A-LOCKS) **A write that came out short and was not answered ok** is known at the next look: the list has the songs
-  sent, in their order, less some. It is said as a write that came out short, not as a change of someone else's. **Known:**
-  not after a restart, unless a try was counted in the row.
+- (N8A-LOCKS, round 2) **A list that only looks like our write is never treated as ours.** Only an ok answer, or the very
+  list that was asked for, says that it is. So a list with the songs sent, in their order, less some, after a write with no
+  ok, is a change like any other: the version is kept, the server's list is shown, nothing is remembered as our own write, no
+  edit waiting behind begins from it, and no name still waiting is sent to it. Only the words differ, when this row's songs
+  were sent in this run: `Navidrome shows "Name" without 1 of its songs: your version is kept as "...".`, with the server's
+  name of the list. It may be our write come out short, or someone else's removal: nobody can tell.
+- (N8A-LOCKS, round 2) **The very list asked for, with more songs counted than shown,** is not it when the owner had changed the
+  songs: one he took out may be in it still, its file missing. Refused as a list with hidden songs: kept and said. The same
+  when a new name is all that seems left.
 - (N8A-LOCKS) **When every song's file is missing** the write comes out short too (the answer shows none and counts them):
   the version is kept, and that is said. **A copy** goes by the count: a song whose file is missing is in the list, so it is
   not said to be gone.
