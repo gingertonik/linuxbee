@@ -38,7 +38,8 @@ public:
     // set), and how many of them are left alone (10^9 unless set).
     void setDriveRoom(std::function<qint64(const QString &folder)> freeBytes, qint64 margin);
     void setTimeoutMs(int ms); // RM-TIMEOUT, of silence: 10 s unless set
-    void setRetryMs(int ms); // after a fetch that broke off: 30 s unless set
+    void setRetryMs(int ms); // after a fetch that broke off: 30 s unless set; doubled each time the
+                             // same song's does, to an hour at most
 
     // RM-PIN: refused (false, the words in *error, nothing kept) when the catalogue has no such
     // album or playlist, when it does not fit the cap or the drive, or when files/ cannot be used.

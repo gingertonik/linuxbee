@@ -100,6 +100,10 @@ public:
     int cutAtPercent = -1;
     int refuseForMs = 0;
     int streamDelayMs = 0;
+    // (N-9b1 round 2) for one stream request: 0 the song; 1 its head, then a byte every 100 ms; 2 no Content-Length, and
+    // the last byte missing; 3 its first half, and the connection ends;
+    // 4 the song, 10,000 bytes every 100 ms; -100 or less a plain HTTP answer of that status.
+    std::function<int(const Request &)> streamAs;
     // (N-6) `scrobble` is answered ok, for any id, as Navidrome does. The first `silentSubmissions` scrobbles with
     // submission=true are read (and recorded) and then closed with no answer: a send whose fate is unknown.
     int silentSubmissions = 0;
@@ -241,6 +245,29 @@ private:
         }
         QPointer<QTcpSocket> guard(socket);
         m_streams.append(guard);
+        const int as = streamAs ? streamAs(r) : 0;
+        if (as <= -100)
+            return page(socket, -as);
+        if (as == 1 || as == 4) {
+            const qsizetype piece = as == 1 ? 1 : 10000;
+            socket->write(head);
+            auto *drip = new QTimer(socket);
+            auto at = std::make_shared<qsizetype>(0);
+            QObject::connect(drip, &QTimer::timeout, socket, [socket, body, at, piece] {
+                socket->write(body.mid(*at, piece));
+                *at += piece;
+                if (*at >= body.size())
+                    socket->disconnectFromHost();
+            });
+            drip->start(100);
+            return;
+        }
+        if (as == 2) {
+            head.replace("Content-Length: " + QByteArray::number(to - from + 1) + "\r\n", "");
+            body.chop(1);
+        } else if (as == 3) {
+            body.truncate(body.size() / 2);
+        }
         QTimer::singleShot(streamDelayMs, socket, [this, guard, head, body, cut] {
             if (!guard)
                 return;

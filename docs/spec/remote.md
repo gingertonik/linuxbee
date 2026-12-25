@@ -960,7 +960,13 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
 - **What is not linuxBee's stays:** a file in `files/` that `remote.db` does not name is never removed or replaced.
 - **Each is the original,** `stream` with `format=raw`, a form POST with the key in its body (RM-SECRET). It is written
   under another name and takes its own only when its length is the song's `size`. A half copy is never opened.
-- **One fetch at a time.** One that breaks off is begun again after a wait (30 s). A song that comes with another length
+- **One fetch at a time.** (N-9b1 round 2) After one that breaks off its server is asked nothing for 30 s, other servers are,
+  and **that song waits longer each time:** 30 s, then double, to an hour at most; a sync or a start begins anew. One damaged
+  file on the server is so not asked for 2,880 times a day.
+- (N-9b1 round 2) **No song holds the others back:** a fetch that brings less than 64 KiB in three time limits (30 s) is broken
+  off, though bytes come; and a copy that cannot be made or take its name (what is at the name cannot be removed) is a
+  fetch that broke off, said once: `A kept song could not be written: ...`. A write that fails is still the drive's: nothing is
+  fetched for the wait. A song that comes with another length
   than its `size`, or that the server says it has not, is not asked for again before the next sync. A refused key (RM-AUTH)
   asks that server nothing more. A song with no `size` is not fetched.
 - **A song in two pins is one copy,** and goes with the last of them.
@@ -978,8 +984,14 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
 - **A song whose `size` changed** is fetched again. The old copy is used until the new one is whole.
 - **An album's or a list's new songs** are fetched, in order, as long as they fit; those that do not are said, and looked at
   again after the next sync.
-- **A vanished id** is looked for as RM-PLAYS and RM-MBID do. Found: the copy is the new song's, with no fetch unless the
-  `size` differs. An album whose id changed is found by its songs, or by its album artist and name when one album fits.
+- **A vanished id** is looked for as RM-PLAYS and RM-MBID do. (N-9b1 round 2) **A match alone never gives a copy away:** a song
+  whose drive is not mounted on the server has vanished too, and the same recording on another album then fits it. The copy
+  becomes the found song's only when every pin that holds the song now holds the found one, and the recording ids are the
+  same (case aside) or, one of them missing, the titles are. Then nothing is fetched unless the `size` differs. Otherwise the
+  copy stays, as of a song that left the server.
+- (N-9b1 round 2) **An album is never followed by its name alone:** only when its songs all moved to one album, with the same
+  name and artist or the same file sizes. **Known:** an album really replaced by another edition keeps the old copies beside
+  the new ones, both counted, until it is unpinned.
 - **A song that left the server** and is not found again **keeps its copy** until its pin goes, and is said once: `1 kept
   song is no longer on the server`. Navidrome (read in v0.65.0) leaves a song whose file is missing out of its answers and
   its count alike, so a drive not mounted there looks like a whole, honest sync with fewer songs: just when the copies are
@@ -988,6 +1000,17 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
   list. That needs proof: the sync completed, held no removal back (RM-SYNC), and read at least one song. With no such
   proof nothing is removed, though new songs are still fetched.
 - **An album or a list that is gone** from the server keeps its pin and its copies, marked `gone`, until it is unpinned.
+
+**What holds it together** (N-9b1 round 2)
+- **`files/` away for a moment,** or a stop between a file's name and the table: a file of the wanted length at a copy's name is
+  the copy, with no fetch.
+- **Unpinned while `files/` is away:** the table goes on naming the files, and they are removed once it is there again. **Known:**
+  a new `files/` made meanwhile ends that.
+- **Many songs are one write** to `remote.db`, in an unpin and in the looks at a start: the window waits for them.
+- **No sum of sizes,** the server's or the table's, passes what a number holds: such a pin does not fit.
+- **A carry that cannot empty the old name** gives its pins once: what is unpinned after stays unpinned.
+- **Known:** the flush of a song to the drive (some 100 ms for 500 MB on a fast one) is on the window's thread. Error 40 from
+  a server's own failing database stops its fetches for the run, as a refused key does.
 
 **Servers**
 - **Removed** in Preferences: its pins and copies stay, and count.
