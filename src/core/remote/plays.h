@@ -92,9 +92,9 @@ public:
     // RM-PLAYS' words: "1 play could not be sent: its song is no longer on the server", "2 plays
     // could not be sent: their songs are no longer on the server".
     static QString notSentWords(int count);
-    // RM-PLAYS (round 2): "1 play could not be saved: it is sent when the server answers, and lost
-    // if linuxBee closes first", "2 plays could not be saved: they are sent when the server
-    // answers, and lost if linuxBee closes first".
+    // RM-PLAYS (round 2): "1 play could not be saved: it is sent as soon as it can be, and lost if
+    // linuxBee closes first", "2 plays could not be saved: they are sent as soon as they can be,
+    // and lost if linuxBee closes first".
     static QString notWrittenWords(int count);
 
 signals:

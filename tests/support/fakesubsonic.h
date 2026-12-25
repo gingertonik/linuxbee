@@ -117,6 +117,7 @@ public:
                                             // -100 or less: a plain HTTP answer of that status (a proxy's)
     std::function<int(const Request &)> post; // after a change was made: 0 answer, -1 close, -2 truncated JSON, -3 empty ok, -4 answer very late,
                                              // (N-8a round 3) -100 or less: a plain HTTP answer of that status
+    std::function<void()> listed; // (N8A-LOCKS) getPlaylists has been answered
     std::function<void(const QString &)> checked; // getPlaylist has been answered for this id
     int madeNew = 0; // lists made by createPlaylist without playlistId
     QByteArray rawBodies; // every form body
@@ -568,7 +569,7 @@ private:
             // (N-8a round 3) the answer is getPlaylist's (server/subsonic/playlists.go:79): the songs shown, and their count
             const QJsonArray entries = shownOf(*p);
             QJsonObject o { { QStringLiteral("id"), p->id }, { QStringLiteral("name"), p->name },
-                { QStringLiteral("owner"), p->owner }, { QStringLiteral("songCount"), int(entries.size()) },
+                { QStringLiteral("owner"), p->owner }, { QStringLiteral("songCount"), int(p->songIds.size()) },
                 { QStringLiteral("changed"), p->changed }, { QStringLiteral("readonly"), p->readonly } };
             if (!entries.isEmpty())
                 o.insert(QStringLiteral("entry"), entries);
@@ -583,7 +584,10 @@ private:
                     return error(socket, 50);
                 playlists.removeAt(i);
                 ++listChanges;
-                if (post && post(r) == -1) {
+                const int what = post ? post(r) : 0;
+                if (what <= -100)
+                    return page(socket, -what);
+                if (what == -1) {
                     socket->abort();
                     return;
                 }
@@ -610,7 +614,15 @@ private:
             }
             return reply(socket, {});
         }
+        // (BUSY-LOOK round 2) server/subsonic/browsing.go:245-263: the song, or error 70 for an id it does not hold
+        if (r.endpoint == QLatin1String("getSong")) {
+            for (const Song &song : std::as_const(songs))
+                if (song.id == q.queryItemValue(QStringLiteral("id")))
+                    return reply(socket, { { QStringLiteral("song"), songJson(song) } });
+            return error(socket, 70);
+        }
         // server/subsonic/media_annotation.go:173-203: ok whatever becomes of it, an id it does not hold too
+        // (core/scrobbler/play_tracker.go:487-490: it is logged there, and dropped)
         if (r.endpoint == QLatin1String("scrobble")) { // (N-6)
             if (q.queryItemValue(QStringLiteral("submission")) != QLatin1String("false") && silentSubmissions > 0) {
                 --silentSubmissions;
@@ -668,7 +680,10 @@ private:
             QJsonObject result;
             if (!list.isEmpty())
                 result.insert(QStringLiteral("playlist"), list);
-            return reply(socket, { { QStringLiteral("playlists"), result } });
+            reply(socket, { { QStringLiteral("playlists"), result } });
+            if (listed)
+                listed(); // a list may change here: before getPlaylist is asked
+            return;
         }
         if (r.endpoint == QLatin1String("getPlaylist")) {
             const QString id = q.queryItemValue(QStringLiteral("id"));
@@ -677,7 +692,7 @@ private:
                     continue;
                 const QJsonArray entries = shownOf(p);
                 QJsonObject o { { QStringLiteral("id"), p.id }, { QStringLiteral("name"), p.name },
-                    { QStringLiteral("owner"), p.owner }, { QStringLiteral("songCount"), int(entries.size()) },
+                    { QStringLiteral("owner"), p.owner }, { QStringLiteral("songCount"), int(p.songIds.size()) },
                     { QStringLiteral("changed"), p.changed }, { QStringLiteral("readonly"), p.readonly } };
                 if (!entries.isEmpty())
                     o.insert(QStringLiteral("entry"), entries);

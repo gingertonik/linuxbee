@@ -416,7 +416,7 @@ void RemoteListsReviewTest::noAnswerIsNotARefusal()
     r.plays->setServers({ r.server() });
     QSignalSpy said(r.plays.get(), &Plays::listNotSent);
     QVERIFY(r.plays->replacePlaylist(s(u"n1"), s(u"pl1"), s(u"Mix"), { s(u"s2") }));
-    QTRY_VERIFY(sentLog(r).size() >= 6);
+    QTRY_VERIFY(r.fake.requests.size() - r.mark >= 6); // whichever is asked first (N8A-LOCKS)
     QVERIFY(said.isEmpty());
     QCOMPARE(r.plays->waiting(s(u"n1")).size(), 1);
     r.fake.pre = nullptr;
