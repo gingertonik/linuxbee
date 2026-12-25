@@ -755,6 +755,28 @@ bool numberOrderLess(const QString &a, const QString &b)
 
 namespace detail {
 
+bool findAgain(const QSqlDatabase &db, const QString &songId, const SongKeys &keys, QString *found)
+{
+    Row row;
+    row.songId = songId;
+    row.albumId = keys.albumId;
+    row.album = keys.album;
+    row.albumArtist = keys.albumArtist;
+    row.disc = keys.disc;
+    row.track = keys.track;
+    row.title = keys.title;
+    row.mbid = keys.mbid;
+    if (lookFor(db, &row) != Found::Again)
+        return false;
+    *found = row.songId;
+    return true;
+}
+
+QString serverAddressKey(const QUrl &address)
+{
+    return addressKey(address);
+}
+
 bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
 {
     if (!db.tables().contains(QStringLiteral("pending")) || !queueHasKinds(db))
