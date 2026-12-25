@@ -733,7 +733,7 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
 - (N-6 round 2) **A play the queue cannot take** (a full disk, a second writer holding `remote.db` past its wait, a
   folder that cannot be written) is held in memory, in its place, written at the next try (before every send), and
   meanwhile sent from memory after the plays of the file. It is said: `notWritten(key, count)`, `1 play could not be
-  saved: it is sent when the server answers, and lost if linuxBee closes first`; and 0 once all are written. Only
+  saved: it is sent as soon as it can be, and lost if linuxBee closes first`; and 0 once all are written. Only
   then can a play be lost, and never silently.
 - (N-6 round 2) **A queue is sent nothing until a sync of this run has completed** for its server
   (`catalogueSynced`): a song re-tagged while linuxBee was closed has a new id, and the server takes a stale one and
@@ -933,6 +933,11 @@ plays, ratings and list edits go in the order they were made.
   also when the queue's file was held and has been written since: it is no conflict.
 - (N8A-LOCKS) **No answer** is also a redirect, and an answer that was cut: these wait, as a play does.
 - (N8A-LOCKS) A file with no `playlists` table shows no list; a version is kept in it all the same.
+- (BUSY-LOOK) **Known, of N8A-LOCKS:** a write of linuxBee's that never reached the server, and someone else then taking songs
+  out of that list with the order kept, look like a write that came out short. His version is kept and it is said as short;
+  no song on the server changes, but a new name still waiting goes to their list.
+- (BUSY-LOOK) **Known, of N8A-LOCKS:** "never a fourth write" holds within a run. With the file held through all three tries
+  the count is in memory only, so after a restart the write can be tried again.
 - **Not in N-8a:** no command in the window; N-8b brings the editing commands on an owned remote list, the kept
   versions shown in the node with their actions (send as a new list, discard), and "Copy to Navidrome".
 
@@ -962,6 +967,40 @@ plays, ratings and list edits go in the order they were made.
   nor another try follows: each refused key counts towards Navidrome's lockout. The same when a play was refused.
 - **It shows nothing yet:** the line on the node and the greyed songs are N-9c's.
 
+## RM-LOOK
+
+(BUSY-LOOK.) A look into `remote.db` that **fails** (another program has the file locked, the disk does not read) is not an
+answer of "nothing there".
+- **A song is looked for by several keys in turn** (RM-PLAYS, RM-MBID). When one look fails, the search ends: no later key
+  decides, no other song is taken, nothing is marked as gone, and nothing is said to be. The same for the songs of a list's edit,
+  for "has the catalogue any song", and for reading the queue itself.
+- **Then nothing is sent to that server,** neither from the file nor from memory (a play held there is younger than those in the
+  file), and it is tried again after the wait (30 s), like a server that is not reached.
+- (BUSY-LOOK round 2) **That wait is 30 to 33 s,** another length each time, by a precise timer: a program that locks the file
+  in step with the clock is not met at every try.
+- (BUSY-LOOK round 2) **"Is the file there" is a look too.** It is not there only when the system says so. A folder that may not be
+  entered is a failed look: nothing is sent out of order, a play the server confirmed is not forgotten, and what waits is as it was
+  last read. A file is made only where there is none, never over one.
+- (BUSY-LOOK round 2) **A play held in memory is sent by its own id** once five waits in a row have ended in a failed look (some
+  two and a half minutes): the file may not be readable again in this run, and the play would be lost with it. The server is first
+  asked whether it still has that id (`getSong`), for it takes a play of an id it does not have and drops it:
+  - it has: the play is sent, with its own time. No key is looked by, so no other song can be meant;
+  - it has not (error 70): the play stays held, is not asked for again while the looks fail, and holds no other back;
+  - no answer: asked again after the wait. Written into the file meanwhile: it is that row's, and goes in the file's order.
+  Each time the file is tried first; one look that succeeds ends this. Only plays are ever held in memory: a rating, a Love or a
+  list's edit that the file does not take is refused at the call.
+- **Known:** such a play goes before older ones in the file. Navidrome counts plays and keeps the latest time (v0.65.0
+  `persistence/sql_annotations.go:166-187`), so nothing there differs by it.
+- **Known:** a play held in memory is still lost when linuxBee closes before the five waits are over, before the server
+  answers, before any sync has completed in this run, or when the server no longer has its id; it is then said on the error output.
+- A table or a column that an older file does not have is not a failure: it holds nothing. Which columns the queue has is
+  itself a look: when it cannot be told, no row is read as one that lacks them.
+- **The keys of a row are looked for in one state of the file:** another program's write lands before all of them or after.
+- **A carry** (RM-PLAYS) takes nothing from a queue it could not read whole; it is tried again at the next.
+- **What waits is not listed as empty** while its file cannot be read: it is as it was last read in this run. **Known:** never
+  read in this run, it is listed as empty.
+- **Known:** a `remote.db` changed by hand so that its column is named `MBID` in capitals is not opened.
+
 ## RM-MBID
 
 (N-9a; design 14, section 4.4.) A song's `musicBrainzId` is the MusicBrainz id of its **recording**. The same recording
@@ -972,7 +1011,9 @@ on an album and on a compilation is two songs with one id, so the id names a son
 - **A waiting play or change keeps it** beside its other keys (`pending.mbid`), as it was when it was queued, through
   memory and through a carry.
 - **A vanished id** (RM-PLAYS) is looked for by it first. Exactly one song has it: that song. None or several: the other
-  keys decide, as before. A row or a song with no recording id matches nothing by it.
+  keys decide, as before. A row or a song with no recording id matches nothing by it. (BUSY-LOOK) **A song known to be
+  another recording is not taken by the other keys:** when both have an id and the two differ (case aside), the play or
+  change is kept, as when no song fits.
 - **An older `remote.db`** (schema 1) is brought to 2 when the catalogue is opened, in one transaction: the columns are
   added and nothing else changes. Every waiting play and change stays, in its order, with its kept mark, its value, its
   songs and its base; so do the songs, the lists and the records of carries. If it fails, the file is as it was.

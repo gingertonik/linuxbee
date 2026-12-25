@@ -582,7 +582,15 @@ private:
             }
             return reply(socket, {});
         }
+        // (BUSY-LOOK round 2) server/subsonic/browsing.go:245-263: the song, or error 70 for an id it does not hold
+        if (r.endpoint == QLatin1String("getSong")) {
+            for (const Song &song : std::as_const(songs))
+                if (song.id == q.queryItemValue(QStringLiteral("id")))
+                    return reply(socket, { { QStringLiteral("song"), songJson(song) } });
+            return error(socket, 70);
+        }
         // server/subsonic/media_annotation.go:173-203: ok whatever becomes of it, an id it does not hold too
+        // (core/scrobbler/play_tracker.go:487-490: it is logged there, and dropped)
         if (r.endpoint == QLatin1String("scrobble")) { // (N-6)
             if (q.queryItemValue(QStringLiteral("submission")) != QLatin1String("false") && silentSubmissions > 0) {
                 --silentSubmissions;

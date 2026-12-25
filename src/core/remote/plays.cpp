@@ -16,21 +16,24 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
+#include <QRandomGenerator>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QSqlRecord>
 #include <QSysInfo>
 #include <QTimer>
 #include <QVariant>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cmath>
 #include <limits>
 #include <memory>
 #include <optional>
+
+#include <sys/stat.h>
 
 // RM-PLAYS, RM-RATE, RM-LISTS: docs/spec/remote.md. A counted play, a rating, a Love or a list edit
 // is written to its server's queue (the `pending` table of <remoteData>/<key>/remote.db) before
@@ -63,6 +66,9 @@ constexpr int kNotAllowed = 50;
 // RM-LISTS: any other answer that is no ok is asked for this often, then the edit is not taken: one
 // edit never holds the plays and changes behind it for good.
 constexpr int kListTries = 3;
+// RM-LOOK: after this many waits in a row that ended in a failed look, a play held in memory is
+// sent by its own id.
+constexpr int kWaitsBeforeById = 5;
 
 const QString kIdColumns
     = QStringLiteral("albumId, album, albumArtist, disc, track, title"); // the keys of a re-match
@@ -130,32 +136,63 @@ struct Row {
     bool sentAgain = false; // of a copy on its way: an earlier send of it may have been taken
 };
 
-// The names of the columns of this file's queue; empty when it could not be asked.
-QStringList queueColumns(const QSqlDatabase &db)
+// RM-LOOK: a look that fails is not an answer of "nothing there". Every look below gives nothing
+// (an empty optional, or Found::Failed) when it could not be made, and the caller stops at that.
+
+// Whether this file has a table (or view) of this name: an older file lacks some.
+std::optional<bool> tableThere(const QSqlDatabase &db, const QString &name)
+{
+    QSqlQuery query(db);
+    if (!query.prepare(QStringLiteral("SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') "
+                                      "AND name = ? COLLATE NOCASE")))
+        return std::nullopt;
+    query.addBindValue(name);
+    if (!query.exec())
+        return std::nullopt;
+    const bool there = query.next();
+    if (query.lastError().isValid())
+        return std::nullopt;
+    return there;
+}
+
+// The names of the columns of a table; none when the file has no such table.
+std::optional<QStringList> columnsOf(const QSqlDatabase &db, const QString &table)
 {
     QStringList names;
     QSqlQuery query(db);
-    if (!query.exec(QStringLiteral("PRAGMA table_info(pending)")))
-        return names;
+    if (!query.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table)))
+        return std::nullopt;
     while (query.next())
         names.append(query.value(1).toString());
+    if (query.lastError().isValid())
+        return std::nullopt;
     return names;
 }
 
-// Whether the queue of this file has the columns of a change. False only when it was seen to lack
-// one (a queue made before RM-RATE): a file that could not be asked is taken to have them, so that
-// a change is never read as a play.
-bool queueHasKinds(const QSqlDatabase &db)
+std::optional<bool> columnThere(const QSqlDatabase &db, const QString &table, const QString &column)
 {
-    const QStringList names = queueColumns(db);
+    const std::optional<QStringList> names = columnsOf(db, table);
+    if (!names)
+        return std::nullopt;
+    return names->contains(column, Qt::CaseInsensitive);
+}
+
+std::optional<QStringList> queueColumns(const QSqlDatabase &db)
+{
+    return columnsOf(db, QStringLiteral("pending"));
+}
+
+// Whether a queue with these columns has those of a change: a queue made before RM-RATE has not.
+// No columns at all is no queue, and nothing in it is read as a play.
+bool queueHasKinds(const QStringList &names)
+{
     return names.isEmpty()
         || (names.contains(QLatin1String("kind")) && names.contains(QLatin1String("value")));
 }
 
 // The same for the columns of a list row (RM-LISTS): a queue made before has none, and no list row.
-bool queueHasLists(const QSqlDatabase &db)
+bool queueHasLists(const QStringList &names)
 {
-    const QStringList names = queueColumns(db);
     return names.isEmpty()
         || (names.contains(QLatin1String("listId")) && names.contains(QLatin1String("listName"))
             && names.contains(QLatin1String("listSongs"))
@@ -163,42 +200,50 @@ bool queueHasLists(const QSqlDatabase &db)
 }
 
 // The same for the list an edit began from (RM-LISTS, round 3).
-bool queueHasBase(const QSqlDatabase &db)
+bool queueHasBase(const QStringList &names)
 {
-    return queueColumns(db).contains(QLatin1String("listBase"));
+    return names.contains(QLatin1String("listBase"));
 }
 
 // A queue made before gains the columns it lacks. A file that is held or read-only refuses; its
 // rows are still read and sent, and the next open tries again.
 void addQueueColumns(const QSqlDatabase &db)
 {
-    if (!db.tables().contains(QStringLiteral("pending")))
-        return;
-    const QStringList names = queueColumns(db);
-    if (names.isEmpty())
+    const std::optional<QStringList> names = queueColumns(db);
+    if (!names || names->isEmpty()) // no queue, or not told: the next open tries again
         return;
     const std::pair<const char *, const char *> wanted[]
         = { { "kind", "INTEGER NOT NULL DEFAULT 0" }, { "value", "INTEGER NOT NULL DEFAULT 0" },
               { "listId", "TEXT" }, { "listName", "TEXT" }, { "listSongs", "TEXT" },
               { "listChanged", "TEXT" }, { "listBase", "TEXT" }, { "tries", "INTEGER" } };
     for (const auto &[name, type] : wanted) {
-        if (!names.contains(QLatin1String(name)))
+        if (!names->contains(QLatin1String(name)))
             QSqlQuery(db).exec(QStringLiteral("ALTER TABLE pending ADD COLUMN %1 %2")
                     .arg(QLatin1String(name), QLatin1String(type)));
     }
 }
 
-// RM-MBID: the recording id the catalogue has for a song; nothing when it has not the song, or
-// when no open has brought its file up yet (the column is then not there).
-QVariant recordingOf(const QSqlDatabase &db, const QString &songId)
+// RM-MBID: the recording id the catalogue has for a song; a null value when it has not the song,
+// or when no open has brought its file up yet (the column is then not there). Nothing when the
+// look failed.
+std::optional<QVariant> recordingOf(const QSqlDatabase &db, const QString &songId)
 {
+    const std::optional<bool> column
+        = columnThere(db, QStringLiteral("songs"), QStringLiteral("mbid"));
+    if (!column)
+        return std::nullopt;
+    if (!*column)
+        return QVariant();
     QSqlQuery query(db);
     if (!query.prepare(QStringLiteral("SELECT mbid FROM songs WHERE id = ?")))
-        return { };
+        return std::nullopt;
     query.addBindValue(songId);
-    if (!query.exec() || !query.next())
-        return { };
-    return query.value(0);
+    if (!query.exec())
+        return std::nullopt;
+    const QVariant mbid = query.next() ? query.value(0) : QVariant();
+    if (query.lastError().isValid())
+        return std::nullopt;
+    return mbid;
 }
 
 bool hasText(const QVariant &value)
@@ -214,8 +259,10 @@ bool keepRecording(const QSqlDatabase &db, qint64 seq, const QVariant &mbid)
 {
     if (!hasText(mbid))
         return true;
-    if (!queueColumns(db).contains(QLatin1String("mbid"))
-        && !QSqlQuery(db).exec(QStringLiteral("ALTER TABLE pending ADD COLUMN mbid TEXT")))
+    const std::optional<QStringList> names = queueColumns(db);
+    if (!names
+        || (!names->contains(QLatin1String("mbid"))
+            && !QSqlQuery(db).exec(QStringLiteral("ALTER TABLE pending ADD COLUMN mbid TEXT"))))
         return false;
     QSqlQuery query(db);
     if (!query.prepare(QStringLiteral("UPDATE pending SET mbid = ? WHERE seq = ?")))
@@ -223,6 +270,18 @@ bool keepRecording(const QSqlDatabase &db, qint64 seq, const QVariant &mbid)
     query.addBindValue(mbid);
     query.addBindValue(seq);
     return query.exec() && query.numRowsAffected() == 1;
+}
+
+// RM-LOOK: "is the file there" is a look too. It is not there only when the system says so; a
+// folder that may not be entered, say, is a look that failed.
+enum class Presence { There, NotThere, Unknown };
+
+Presence presenceOf(const QString &path)
+{
+    struct stat info { };
+    if (::stat(QFile::encodeName(path).constData(), &info) == 0)
+        return Presence::There;
+    return errno == ENOENT || errno == ENOTDIR ? Presence::NotThere : Presence::Unknown;
 }
 
 // A connection to one server's remote.db for the length of one call.
@@ -234,9 +293,10 @@ public:
     Db(const QString &path, bool create, int busyMs = 0)
         : m_name(QStringLiteral("linuxbee-remote-plays-%1").arg(nextConnection.fetch_add(1)))
     {
-        if (!create && !QFileInfo::exists(path))
+        const Presence presence = presenceOf(path);
+        if (presence == Presence::Unknown || (!create && presence == Presence::NotThere))
             return;
-        if (create && !QFileInfo::exists(path)) {
+        if (presence == Presence::NotThere) {
             const QString folder = QFileInfo(path).absolutePath();
             QStringList madeHere;
             for (QString up = folder; !QFileInfo::exists(up); up = QFileInfo(up).absolutePath())
@@ -246,10 +306,12 @@ public:
             for (const QString &made : std::as_const(madeHere))
                 QFile::setPermissions(
                     made, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+            // made only where there is none: a file that is there is never emptied
             QFile made(path);
-            if (made.open(QIODevice::WriteOnly))
+            if (made.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
                 made.close();
-            QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+                QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+            }
         }
         QSqlDatabase conn = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_name);
         conn.setDatabaseName(path);
@@ -299,18 +361,18 @@ private:
     bool m_ok = false;
 };
 
-QString selectRows(const QSqlDatabase &db)
+// The SELECT for a queue with these columns. They are asked for once for the whole statement.
+QString selectRows(const QStringList &names)
 {
+    const auto column = [&names](const char *name) {
+        return names.contains(QLatin1String(name)) ? QStringLiteral(", ") + QLatin1String(name)
+                                                   : QStringLiteral(", NULL");
+    };
     return QStringLiteral("SELECT seq, songId, timeMs, kept, ") + kIdColumns
-        + (queueHasKinds(db) ? QStringLiteral(", kind, value") : QStringLiteral(", 0, 0"))
+        + (queueHasKinds(names) ? QStringLiteral(", kind, value") : QStringLiteral(", 0, 0"))
         + QStringLiteral(", ")
-        + (queueHasLists(db) ? kListColumns : QStringLiteral("NULL, NULL, NULL, NULL"))
-        + (queueHasBase(db) ? QStringLiteral(", listBase") : QStringLiteral(", NULL"))
-        + (queueColumns(db).contains(QLatin1String("tries")) ? QStringLiteral(", tries")
-                                                             : QStringLiteral(", NULL"))
-        + (queueColumns(db).contains(QLatin1String("mbid")) ? QStringLiteral(", mbid")
-                                                            : QStringLiteral(", NULL"))
-        + QStringLiteral(" FROM pending");
+        + (queueHasLists(names) ? kListColumns : QStringLiteral("NULL, NULL, NULL, NULL"))
+        + column("listBase") + column("tries") + column("mbid") + QStringLiteral(" FROM pending");
 }
 
 Row rowFrom(const QSqlQuery &query)
@@ -344,36 +406,35 @@ bool badTime(const Row &row, qint64 nowMs)
     return row.kind == Play && impossibleTime(row.timeMs, nowMs);
 }
 
-QList<Row> readRows(const Db &handle)
+// At most `limit` rows after `after`, oldest first; every row when `limit` is negative. None when
+// the file has no queue yet; nothing when it could not be read whole.
+std::optional<QList<Row>> readRowsAfter(const Db &handle, qint64 after, int limit)
 {
-    QList<Row> rows;
     if (!handle.ok())
-        return rows;
+        return std::nullopt;
+    const std::optional<QStringList> names = queueColumns(handle.db());
+    if (!names)
+        return std::nullopt;
+    if (names->isEmpty())
+        return QList<Row>(); // no table yet: nothing is waiting
     QSqlQuery query(handle.db());
-    if (!query.exec(selectRows(handle.db()) + QStringLiteral(" ORDER BY seq")))
-        return rows; // no table yet: nothing is waiting
-    while (query.next())
-        rows.append(rowFrom(query));
-    return rows;
-}
-
-// At most `limit` rows after `after`, oldest first: a send reads only the rows it needs.
-QList<Row> readRowsAfter(const Db &handle, qint64 after, int limit)
-{
-    QList<Row> rows;
-    if (!handle.ok())
-        return rows;
-    QSqlQuery query(handle.db());
-    if (!query.prepare(
-            selectRows(handle.db()) + QStringLiteral(" WHERE seq > ? ORDER BY seq LIMIT ?")))
-        return rows;
+    if (!query.prepare(selectRows(*names) + QStringLiteral(" WHERE seq > ? ORDER BY seq LIMIT ?")))
+        return std::nullopt;
     query.addBindValue(after);
     query.addBindValue(limit);
     if (!query.exec())
-        return rows;
+        return std::nullopt;
+    QList<Row> rows;
     while (query.next())
         rows.append(rowFrom(query));
+    if (query.lastError().isValid())
+        return std::nullopt;
     return rows;
+}
+
+std::optional<QList<Row>> readRows(const Db &handle)
+{
+    return readRowsAfter(handle, std::numeric_limits<qint64>::min(), -1);
 }
 
 // RM-PLAYS (round 4): the rows the server has confirmed that are still in the file, seq to time.
@@ -388,21 +449,25 @@ bool isConfirmed(const Confirmed &confirmed, const Row &row)
 }
 
 // How many rows after `after` are kept because their song is gone (an impossible time and a
-// confirmed row are apart).
-int keptAfter(const Db &handle, qint64 after, qint64 nowMs, const Confirmed &confirmed)
+// confirmed row are apart). Nothing when the file could not be read.
+std::optional<int> keptAfter(
+    const Db &handle, qint64 after, qint64 nowMs, const Confirmed &confirmed)
 {
+    const std::optional<QStringList> names = queueColumns(handle.db());
+    if (!names)
+        return std::nullopt;
     QSqlQuery query(handle.db());
-    const QString possible = queueHasKinds(handle.db())
+    const QString possible = queueHasKinds(*names)
         ? QStringLiteral("(kind <> 0 OR (timeMs > 0 AND timeMs <= ?))")
         : QStringLiteral("(timeMs > 0 AND timeMs <= ?)");
     if (!query.prepare(
             QStringLiteral("SELECT seq, timeMs FROM pending WHERE seq > ? AND kept = 1 AND ")
             + possible))
-        return 0;
+        return std::nullopt;
     query.addBindValue(after);
     query.addBindValue(nowMs + kDayMs);
     if (!query.exec())
-        return 0;
+        return std::nullopt;
     int kept = 0;
     while (query.next()) {
         Row row;
@@ -410,13 +475,23 @@ int keptAfter(const Db &handle, qint64 after, qint64 nowMs, const Confirmed &con
         row.timeMs = query.value(1).toLongLong();
         kept += isConfirmed(confirmed, row) ? 0 : 1;
     }
+    if (query.lastError().isValid())
+        return std::nullopt;
     return kept;
 }
 
-bool catalogueHoldsSongs(const Db &handle)
+std::optional<bool> catalogueHoldsSongs(const Db &handle)
 {
+    const std::optional<bool> table = tableThere(handle.db(), QStringLiteral("songs"));
+    if (!table || !*table)
+        return table;
     QSqlQuery query(handle.db());
-    return query.exec(QStringLiteral("SELECT 1 FROM songs LIMIT 1")) && query.next();
+    if (!query.exec(QStringLiteral("SELECT 1 FROM songs LIMIT 1")))
+        return std::nullopt;
+    const bool holds = query.next();
+    if (query.lastError().isValid())
+        return std::nullopt;
+    return holds;
 }
 
 bool runWith(const Db &handle, const QString &sql, const QList<QVariant> &values)
@@ -430,63 +505,97 @@ bool runWith(const Db &handle, const QString &sql, const QList<QVariant> &values
 }
 
 // The ids of the songs matching `where`, bound to `values`: how many there are, and the first.
-int songsMatching(
+// Nothing when the look failed, at its start or after any row.
+std::optional<int> songsMatching(
     const QSqlDatabase &db, const QString &where, const QList<QVariant> &values, QString *first)
 {
     QSqlQuery query(db);
     if (!query.prepare(QStringLiteral("SELECT id FROM songs WHERE ") + where))
-        return 0;
+        return std::nullopt;
     for (const QVariant &value : values)
         query.addBindValue(value);
     if (!query.exec())
-        return 0;
+        return std::nullopt;
     int count = 0;
     while (query.next()) {
         if (count++ == 0 && first)
             *first = query.value(0).toString();
     }
+    if (query.lastError().isValid())
+        return std::nullopt;
     return count;
 }
 
-enum class Found { Same, Again, Missing };
+enum class Found { Same, Again, Missing, Failed };
 
 // RM-PLAYS, a vanished id: the id as it is; else by the recording id (RM-MBID), when exactly one
 // song has it; else by (album id, disc, track); else by (album, album artist, disc, track, title).
-// A match is taken only when exactly one song fits: a play is never sent for a song that may be
-// another.
+// A match is taken only when exactly one song fits, and never a song known to be another
+// recording: a play is never sent for a song that may be another. A look that fails ends the
+// search (RM-LOOK).
 Found lookFor(const QSqlDatabase &db, Row *row)
 {
-    if (songsMatching(db, QStringLiteral("id = ?"), { row->songId }, nullptr) > 0)
+    const std::optional<int> same
+        = songsMatching(db, QStringLiteral("id = ?"), { row->songId }, nullptr);
+    if (!same)
+        return Found::Failed;
+    if (*same > 0)
         return Found::Same;
     QString id;
+    bool byRecording = false; // the row and the catalogue can both name a recording
+    if (hasText(row->mbid)) {
+        const std::optional<bool> column
+            = columnThere(db, QStringLiteral("songs"), QStringLiteral("mbid"));
+        if (!column)
+            return Found::Failed;
+        byRecording = *column;
+    }
     // RM-MBID: the same recording on an album and on a compilation is two songs with one id, so
     // several decide nothing, and the album's keys are tried.
-    if (hasText(row->mbid)
-        && songsMatching(db, QStringLiteral("mbid = ?"), { row->mbid }, &id) == 1) {
-        row->songId = id;
-        return Found::Again;
-    }
-    // The first key that fits any song decides: one is taken, several keep the play.
-    if (hasText(row->albumId)) {
-        const int fits
-            = songsMatching(db, QStringLiteral("albumId = ? AND disc IS ? AND track IS ?"),
-                { row->albumId, row->disc, row->track }, &id);
-        if (fits == 1) {
+    if (byRecording) {
+        const std::optional<int> fits
+            = songsMatching(db, QStringLiteral("mbid = ?"), { row->mbid }, &id);
+        if (!fits)
+            return Found::Failed;
+        if (*fits == 1) {
             row->songId = id;
             return Found::Again;
         }
-        if (fits > 1)
+    }
+    // The one song another key fits, unless it is known to be another recording.
+    const auto take = [&]() {
+        if (byRecording) {
+            const std::optional<QVariant> theirs = recordingOf(db, id);
+            if (!theirs)
+                return Found::Failed;
+            if (hasText(*theirs)
+                && theirs->toString().compare(row->mbid.toString(), Qt::CaseInsensitive) != 0)
+                return Found::Missing;
+        }
+        row->songId = id;
+        return Found::Again;
+    };
+    // The first key that fits any song decides: one is taken, several keep the play.
+    if (hasText(row->albumId)) {
+        const std::optional<int> fits
+            = songsMatching(db, QStringLiteral("albumId = ? AND disc IS ? AND track IS ?"),
+                { row->albumId, row->disc, row->track }, &id);
+        if (!fits)
+            return Found::Failed;
+        if (*fits == 1)
+            return take();
+        if (*fits > 1)
             return Found::Missing;
     }
     if (hasText(row->album) && hasText(row->title)) {
-        const int fits = songsMatching(db,
+        const std::optional<int> fits = songsMatching(db,
             QStringLiteral("album IS ? AND albumArtist IS ? AND disc IS ? AND track IS ? AND "
                            "title IS ?"),
             { row->album, row->albumArtist, row->disc, row->track, row->title }, &id);
-        if (fits == 1) {
-            row->songId = id;
-            return Found::Again;
-        }
+        if (!fits)
+            return Found::Failed;
+        if (*fits == 1)
+            return take();
     }
     return Found::Missing;
 }
@@ -603,6 +712,8 @@ bool readSongRows(
             song.disc = query.value(3);
             song.track = query.value(4);
             song.title = query.value(5);
+        } else if (query.lastError().isValid()) {
+            return false;
         } else if (held) {
             *held = false;
         }
@@ -612,16 +723,26 @@ bool readSongRows(
 }
 
 // RM-LISTS: the ids to send for these songs: each as it is while the catalogue has it, else matched
-// again as a play is. One that is neither keeps its old id, which is also added to *gone.
-QStringList matchedAgain(const QSqlDatabase &db, QList<Row> songs, QStringList *gone = nullptr)
+// again as a play is. One that is neither keeps its old id, which is also added to *gone. Nothing
+// when a look failed.
+std::optional<QStringList> matchedAgain(
+    const QSqlDatabase &db, QList<Row> songs, QStringList *gone = nullptr)
 {
     QSqlQuery there(db);
-    const bool asks = there.prepare(QStringLiteral("SELECT 1 FROM songs WHERE id = ?"));
+    if (!there.prepare(QStringLiteral("SELECT 1 FROM songs WHERE id = ?")))
+        return std::nullopt;
     for (Row &song : songs) {
         there.addBindValue(song.songId);
-        if (asks && there.exec() && there.next())
+        if (!there.exec())
+            return std::nullopt;
+        if (there.next())
             continue;
-        if (lookFor(db, &song) == Found::Missing && gone)
+        if (there.lastError().isValid())
+            return std::nullopt;
+        const Found outcome = lookFor(db, &song);
+        if (outcome == Found::Failed)
+            return std::nullopt;
+        if (outcome == Found::Missing && gone)
             gone->append(song.songId);
     }
     return idsOf(songs);
@@ -759,11 +880,17 @@ namespace detail {
 
 bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
 {
-    if (!db.tables().contains(QStringLiteral("pending")) || !queueHasKinds(db))
+    const QString unread = QStringLiteral("a waiting change could not be read");
+    const std::optional<QStringList> names = queueColumns(db);
+    if (!names) {
+        *error = unread;
+        return false;
+    }
+    if (names->isEmpty() || !queueHasKinds(*names))
         return true;
     QSqlQuery query(db);
     if (!query.exec(
-            selectRows(db) + QStringLiteral(" WHERE kind <> 0 AND kept = 0 ORDER BY seq"))) {
+            selectRows(*names) + QStringLiteral(" WHERE kind <> 0 AND kept = 0 ORDER BY seq"))) {
         *error = query.lastError().text();
         return false;
     }
@@ -772,11 +899,16 @@ bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
         if (row.kind == ListReplace || row.kind == ListDelete) { // RM-LISTS: never re-matched
             const std::optional<QList<Row>> songs = songRowsOf(row.listSongs);
             bool shown = true;
-            if (row.kind == ListDelete)
+            if (row.kind == ListDelete) {
                 shown = hideList(db, row.listId.toString());
-            else if (songs)
-                shown = showList(
-                    db, row.listId.toString(), row.listName.toString(), matchedAgain(db, *songs));
+            } else if (songs) {
+                const std::optional<QStringList> ids = matchedAgain(db, *songs);
+                if (!ids) {
+                    *error = unread;
+                    return false;
+                }
+                shown = showList(db, row.listId.toString(), row.listName.toString(), *ids);
+            }
             if (!shown) {
                 *error = db.lastError().isValid() ? db.lastError().text()
                                                   : QStringLiteral("a waiting list edit");
@@ -786,7 +918,12 @@ bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
         }
         if (row.kind != Rating && row.kind != Love) // a new list is not in the catalogue yet
             continue;
-        if (lookFor(db, &row) == Found::Missing) // by its old id or the keys of a re-match
+        const Found outcome = lookFor(db, &row); // by its old id or the keys of a re-match
+        if (outcome == Found::Failed) {
+            *error = unread;
+            return false;
+        }
+        if (outcome == Found::Missing)
             continue;
         QSqlQuery update(db);
         const QString column
@@ -802,6 +939,10 @@ bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
             *error = update.lastError().text();
             return false;
         }
+    }
+    if (query.lastError().isValid()) {
+        *error = query.lastError().text();
+        return false;
     }
     return true;
 }
@@ -837,6 +978,8 @@ struct Plays::Private {
         bool indexed = false; // the keys of a re-match are indexed in its catalogue
         QList<Mem> memory; // plays its queue could not take, oldest first (RM-PLAYS, round 2)
         qint64 memSending = 0; // the id of the memory play on its way, or 0
+        int failedWaits = 0; // waits in a row that ended in a failed look (RM-LOOK)
+        QSet<qint64> notOnServer; // memory plays whose id the server has not, while looks fail
         qint64 flightSeq = 0; // the row that play was written to while on its way, or 0
         int writtenSeen = 0; // the count notWritten last said
         Confirmed confirmed; // sent and confirmed, their rows not yet taken out (round 4)
@@ -909,6 +1052,9 @@ struct Plays::Private {
         }
     };
     QHash<QString, State> states;
+    // RM-LOOK: each queue as waiting() or keptCount() last read it whole in this run
+    QHash<QString, QList<Row>> lastRead;
+    QList<Row> rowsOf(const QString &key);
     bool closing = false; // the destructor is running: answers to what it aborts are not acted on
 
     QString dbPath(const QString &key) const
@@ -935,7 +1081,9 @@ struct Plays::Private {
     void counted(const QString &path);
     void skipped(const QString &path);
     void enqueue(const QString &key, const QString &songId, qint64 timeMs);
-    void sendNext(const QString &key, bool force = false);
+    void sendNext(const QString &key, bool force = false, bool waitEnded = false);
+    bool sendHeldById(const Server &server);
+    void submit(const Server &server, const Row &chosen, qint64 memId);
     void takeOut(const QString &key, int busyMs = 0);
     Confirmed confirmedOf(const QString &key) const { return states.value(key).confirmed; }
     bool flush(const QString &key, bool lastTry = false);
@@ -948,7 +1096,7 @@ struct Plays::Private {
     using Done = std::function<void(QNetworkReply *, Answer, const QJsonObject &)>;
     QNetworkReply *post(const Server &server, const QString &endpoint,
         const QList<std::pair<QString, QString>> &params, Done done, qint64 cap = kAnswerCap);
-    void waitThenSend(const QString &key);
+    void waitThenSend(const QString &key, bool lookFailed = false);
     bool editList(const QString &key, const QString &listId, Kind kind, const QString &name,
         const QStringList &songIds, QString *error);
     void sendList(const Server &server, const Row &row);
@@ -1031,6 +1179,7 @@ void Plays::Private::lose(const QString &key)
     state.memSending = 0;
     state.flightSeq = 0;
     state.listSeq = 0;
+    state.notOnServer.clear(); // a server changed may answer otherwise
     if (state.nowPlaying)
         letGo(state.nowPlaying);
     if (state.retry)
@@ -1125,10 +1274,16 @@ void Plays::Private::enqueue(const QString &key, const QString &songId, qint64 t
     {
         // The keys it can be matched by again, as the catalogue has them now (none when it has not
         // the song).
+        // All of them by one statement, or none: keys without the recording id they belong to
+        // could later name another recording.
         Db handle(dbPath(key), false);
-        if (handle.ok()) {
+        const std::optional<bool> column = handle.ok()
+            ? columnThere(handle.db(), QStringLiteral("songs"), QStringLiteral("mbid"))
+            : std::nullopt;
+        if (column) {
             QSqlQuery look(handle.db());
             if (look.prepare(QStringLiteral("SELECT ") + kIdColumns
+                    + (*column ? QStringLiteral(", mbid") : QStringLiteral(", NULL"))
                     + QStringLiteral(" FROM songs WHERE id = ?"))) {
                 look.addBindValue(songId);
                 if (look.exec() && look.next()) {
@@ -1138,9 +1293,9 @@ void Plays::Private::enqueue(const QString &key, const QString &songId, qint64 t
                     mem.row.disc = look.value(3);
                     mem.row.track = look.value(4);
                     mem.row.title = look.value(5);
+                    mem.row.mbid = look.value(6);
                 }
             }
-            mem.row.mbid = recordingOf(handle.db(), songId);
         }
     }
     // RM-PLAYS (round 2): every play goes through memory, in its place, and the queue takes what it
@@ -1217,7 +1372,8 @@ bool Plays::Private::change(const QString &path, Kind kind, int value)
         // looked for first, so that a refusal leaves the file as it was
         const Db look(dbPath(key), false);
         if (!look.ok()
-            || songsMatching(look.db(), QStringLiteral("id = ?"), { songId }, nullptr) == 0)
+            || songsMatching(look.db(), QStringLiteral("id = ?"), { songId }, nullptr).value_or(0)
+                == 0)
             return false;
     }
     State &state = states[key];
@@ -1243,9 +1399,12 @@ bool Plays::Private::change(const QString &path, Kind kind, int value)
                 insert.addBindValue(int(kind));
                 insert.addBindValue(value);
                 insert.addBindValue(songId);
-                wrote = insert.exec() && insert.numRowsAffected() == 1
-                    && keepRecording(handle.db(), insert.lastInsertId().toLongLong(),
-                        recordingOf(handle.db(), songId));
+                wrote = insert.exec() && insert.numRowsAffected() == 1;
+            }
+            if (wrote) {
+                const qint64 seq = insert.lastInsertId().toLongLong();
+                const std::optional<QVariant> mbid = recordingOf(handle.db(), songId);
+                wrote = mbid && keepRecording(handle.db(), seq, *mbid);
             }
         }
         if (wrote)
@@ -1284,7 +1443,7 @@ void Plays::Private::takeOut(const QString &key, int busyMs)
     if (state == states.end() || (state->confirmed.isEmpty() && state->moved.isEmpty()))
         return;
     const QString path = dbPath(key);
-    if (!QFileInfo::exists(path)) {
+    if (presenceOf(path) == Presence::NotThere) {
         state->confirmed.clear();
         state->moved.clear();
         return;
@@ -1297,12 +1456,14 @@ void Plays::Private::takeOut(const QString &key, int busyMs)
         wrote = runWith(handle, QStringLiteral("DELETE FROM pending WHERE seq = ? AND timeMs = ?"),
             { it.key(), it.value() });
     // RM-LISTS (round 4): the catalogue's list, and the edits waiting behind the one sent
-    const bool hasBase = queueHasBase(handle.db());
-    const bool shows = handle.db().tables().contains(QStringLiteral("playlists"));
+    const std::optional<QStringList> names = queueColumns(handle.db());
+    const std::optional<bool> shows = tableThere(handle.db(), QStringLiteral("playlists"));
+    wrote = wrote && names && shows; // not told: nothing is taken out or forgotten yet
+    const bool hasBase = names && queueHasBase(*names);
     for (auto it = state->moved.constBegin(); wrote && it != state->moved.constEnd(); ++it) {
         for (const QString &before : it->before) {
             wrote = wrote
-                && (!shows
+                && (!*shows
                     || runWith(handle,
                         QStringLiteral(
                             "UPDATE playlists SET changed = ? WHERE id = ? AND changed = ?"),
@@ -1322,6 +1483,8 @@ void Plays::Private::takeOut(const QString &key, int busyMs)
     if (wrote)
         wrote = QSqlQuery(handle.db()).exec(QStringLiteral("COMMIT"));
     if (wrote) {
+        if (const auto read = lastRead.find(key); read != lastRead.end())
+            read->removeIf([&state](const Row &row) { return isConfirmed(state->confirmed, row); });
         state->confirmed.clear();
         state->moved.clear();
     } else {
@@ -1411,15 +1574,26 @@ void Plays::Private::carryTo(const Server &server)
             Db handle(dbPath(name), false);
             if (!handle.ok())
                 continue;
+            // RM-LOOK: read in one state, which ends when the connection goes
+            if (!QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN")))
+                continue;
             QSqlQuery address(handle.db());
             if (!address.exec(QStringLiteral("SELECT address FROM queue_for LIMIT 1"))
                 || !address.next() || address.value(0).toString() != want)
                 continue;
-            donor.rows = readRows(handle);
-            QSqlQuery took(handle.db());
-            if (took.exec(QStringLiteral("SELECT donor, last FROM carried"))) {
+            const std::optional<QList<Row>> rows = readRows(handle);
+            const std::optional<bool> records = tableThere(handle.db(), QStringLiteral("carried"));
+            if (!rows || !records) // not read whole: nothing is taken from it this time
+                continue;
+            donor.rows = *rows;
+            if (*records) {
+                QSqlQuery took(handle.db());
+                if (!took.exec(QStringLiteral("SELECT donor, last FROM carried")))
+                    continue;
                 while (took.next())
                     donor.carried.insert(took.value(0).toString(), took.value(1).toLongLong());
+                if (took.lastError().isValid())
+                    continue;
             }
         }
         carryKept(name, server.key);
@@ -1456,17 +1630,21 @@ void Plays::Private::carryTo(const Server &server)
         Db handle(dbPath(server.key), true);
         if (!handle.ok() || !QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE")))
             return;
-        if (!queueHasBase(handle.db())) { // it could not be given the column: tried again later
+        const auto giveUp = [&handle] { // nothing is moved: tried again later
             QSqlQuery(handle.db()).exec(QStringLiteral("ROLLBACK"));
-            return;
-        }
+        };
+        const std::optional<QStringList> names = queueColumns(handle.db());
+        if (!names || !queueHasBase(*names)) // it could not be given the column, or not told
+            return giveUp();
         // read under the lock: what this queue took from each donor already
         QHash<QString, qint64> known;
         QSqlQuery took(handle.db());
-        if (took.exec(QStringLiteral("SELECT donor, last FROM carried"))) {
-            while (took.next())
-                known.insert(took.value(0).toString(), took.value(1).toLongLong());
-        }
+        if (!took.exec(QStringLiteral("SELECT donor, last FROM carried")))
+            return giveUp();
+        while (took.next())
+            known.insert(took.value(0).toString(), took.value(1).toLongLong());
+        if (took.lastError().isValid())
+            return giveUp();
         // what is new: the file rows past the record, and every play held in memory
         QList<QList<Row>> fresh;
         qsizetype total = 0;
@@ -1484,8 +1662,9 @@ void Plays::Private::carryTo(const Server &server)
         }
         qint64 first = 1;
         QSqlQuery low(handle.db());
-        if (low.exec(QStringLiteral("SELECT min(seq) FROM pending")) && low.next()
-            && !low.value(0).isNull())
+        if (!low.exec(QStringLiteral("SELECT min(seq) FROM pending")) || !low.next())
+            return giveUp();
+        if (!low.value(0).isNull())
             first = low.value(0).toLongLong();
         qint64 at = first - total;
         wrote = true;
@@ -1551,8 +1730,9 @@ void Plays::Private::carryTo(const Server &server)
                 || runWith(
                     handle, QStringLiteral("DELETE FROM pending WHERE seq <= ?"), { donor.last });
             // a file with no `carried` table has no record to let go of
-            if (emptied && handle.db().tables().contains(QStringLiteral("carried")))
-                emptied = runWith(handle, QStringLiteral("DELETE FROM carried"), { });
+            const std::optional<bool> records = tableThere(handle.db(), QStringLiteral("carried"));
+            emptied = emptied && records
+                && (!*records || runWith(handle, QStringLiteral("DELETE FROM carried"), { }));
             if (emptied)
                 emptied = QSqlQuery(handle.db()).exec(QStringLiteral("COMMIT"));
             if (!emptied) {
@@ -1635,6 +1815,8 @@ bool Plays::copyToServer(const QString &serverKey, const QString &name,
             songs[{ query.value(1).toString(), { disc > 0 ? disc : 1, query.value(3).toInt() } }]
                 .append({ query.value(0).toString(), query.value(4).toString() });
         }
+        if (query.lastError().isValid())
+            return undo(notSaved);
         query.finish();
         QStringList ids;
         int missed = 0;
@@ -1806,7 +1988,7 @@ void Plays::Private::say(const QString &key, int kept, bool again)
     emit owner->notSent(key, kept);
 }
 
-void Plays::Private::sendNext(const QString &key, bool force)
+void Plays::Private::sendNext(const QString &key, bool force, bool waitEnded)
 {
     takeOut(key); // RM-PLAYS (round 4): tried again at every send, whatever comes of this one
     const std::optional<Server> server = serverFor(key);
@@ -1827,32 +2009,25 @@ void Plays::Private::sendNext(const QString &key, bool force)
     bool songsGone = false; // of the list row chosen: it is not sent
     int kept = 0;
     const qint64 now = nowMs();
-    {
-        Db handle(dbPath(key), false);
+    // What the looks find to be marked in the file, written after the last of them.
+    QList<std::pair<QString, QList<QVariant>>> marks;
+    // The oldest row of the queue to send, else the oldest play held in memory. False when a look
+    // failed: nothing is then sent, from the file or from memory, said or marked (RM-LOOK).
+    const auto choose = [&](const Db &handle) {
+        bool looks = false; // a catalogue with no song looks nothing up
         if (handle.ok()) {
-            // a catalogue with no song looks nothing up
-            const bool looks = catalogueHoldsSongs(handle);
-            if (looks && !state.indexed) { // the keys of a re-match are looked up by an index
-                const bool byAlbum = runWith(handle,
-                    QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_album ON songs "
-                                   "(albumId, disc, track)"),
-                    { });
-                const bool byTitle = runWith(handle,
-                    QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_title ON songs "
-                                   "(album, albumArtist, disc, track, title)"),
-                    { });
-                // (no such column until an open has brought the file up: tried again then)
-                const bool byRecording = runWith(handle,
-                    QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_mbid ON songs (mbid)"),
-                    { });
-                state.indexed = byAlbum && byTitle && byRecording;
-            }
-            qint64 after = std::numeric_limits<qint64>::min();
+            const std::optional<bool> holds = catalogueHoldsSongs(handle);
+            if (!holds)
+                return false;
+            looks = *holds;
+            qint64 last = std::numeric_limits<qint64>::min();
             constexpr int kBatch = 16; // only the oldest rows a send needs are read
             while (!found) {
-                const QList<Row> rows = readRowsAfter(handle, after, kBatch);
-                for (Row row : rows) {
-                    after = row.seq;
+                const std::optional<QList<Row>> rows = readRowsAfter(handle, last, kBatch);
+                if (!rows)
+                    return false;
+                for (Row row : *rows) {
+                    last = row.seq;
                     if (isConfirmed(state.confirmed, row)) // the server has it (round 4)
                         continue;
                     if (badTime(row, now)) // kept apart, never sent
@@ -1863,18 +2038,30 @@ void Plays::Private::sendNext(const QString &key, bool force)
                         const std::optional<QList<Row>> songs = songRowsOf(row.listSongs);
                         if (!songs)
                             continue;
-                        const QStringList ids
-                            = looks ? matchedAgain(handle.db(), *songs, &row.gone) : idsOf(*songs);
-                        QList<Row> now = *songs;
-                        for (qsizetype i = 0; i < now.size(); ++i)
-                            now[i].songId = ids.at(i);
-                        row.songRows = songRowsText(now);
+                        QStringList ids = idsOf(*songs);
+                        if (looks) {
+                            const std::optional<QStringList> matched
+                                = matchedAgain(handle.db(), *songs, &row.gone);
+                            if (!matched)
+                                return false;
+                            ids = *matched;
+                        }
+                        QList<Row> renamed = *songs;
+                        for (qsizetype i = 0; i < renamed.size(); ++i)
+                            renamed[i].songId = ids.at(i);
+                        row.songRows = songRowsText(renamed);
                         row.listSongs = songsText(ids);
                         if (const auto base = baseOf(state.baseFrom(row))) {
                             row.baseName = base->first;
                             row.baseSongs = idsOf(base->second);
-                            row.baseSongsNow
-                                = looks ? matchedAgain(handle.db(), base->second) : row.baseSongs;
+                            row.baseSongsNow = row.baseSongs;
+                            if (looks) {
+                                const std::optional<QStringList> matched
+                                    = matchedAgain(handle.db(), base->second);
+                                if (!matched)
+                                    return false;
+                                row.baseSongsNow = *matched;
+                            }
                         }
                         // a copy goes short of them, unless none would be left
                         songsGone = !row.gone.isEmpty()
@@ -1885,48 +2072,52 @@ void Plays::Private::sendNext(const QString &key, bool force)
                     }
                     if (looks) {
                         const Found outcome = lookFor(handle.db(), &row);
+                        if (outcome == Found::Failed)
+                            return false;
                         if (outcome == Found::Missing) { // RM-PLAYS: kept, never sent
                             if (!row.kept)
-                                runWith(handle,
-                                    QStringLiteral("UPDATE pending SET kept = 1 WHERE seq = ?"),
-                                    { row.seq });
+                                marks.append(
+                                    { QStringLiteral("UPDATE pending SET kept = 1 WHERE seq = ?"),
+                                        { row.seq } });
                             ++kept;
                             continue;
                         }
                         if (outcome == Found::Again)
-                            runWith(handle,
-                                QStringLiteral("UPDATE pending SET songId = ? WHERE seq = ?"),
-                                { row.songId, row.seq });
+                            marks.append(
+                                { QStringLiteral("UPDATE pending SET songId = ? WHERE seq = ?"),
+                                    { row.songId, row.seq } });
                     }
                     if (row.kept) // its song is there again
-                        runWith(handle, QStringLiteral("UPDATE pending SET kept = 0 WHERE seq = ?"),
-                            { row.seq });
+                        marks.append({ QStringLiteral("UPDATE pending SET kept = 0 WHERE seq = ?"),
+                            { row.seq } });
                     chosen = row;
                     found = true;
                     break;
                 }
-                if (rows.size() < kBatch)
+                if (rows->size() < kBatch)
                     break;
             }
-            if (found) // the rows after the one chosen keep the mark they had
-                kept += keptAfter(handle, chosen.seq, now, state.confirmed);
+            if (found) { // the rows after the one chosen keep the mark they had
+                const std::optional<int> after
+                    = keptAfter(handle, chosen.seq, now, state.confirmed);
+                if (!after)
+                    return false;
+                kept += *after;
+            }
         }
-    }
-    say(key, kept, force);
-    if (inWait)
-        return;
-    if (!found && !state.memory.isEmpty()) {
+        if (found || inWait)
+            return true;
         // the queue has none to send: what it could not take is sent from memory, after its song is
         // looked for as a play of the file's is (RM-PLAYS, round 3): re-matched when its id has
         // gone, and neither sent nor dropped (held, to be written) when no song, or two, fit
-        Db handle(dbPath(key), false);
-        const bool looks = handle.ok() && catalogueHoldsSongs(handle);
         for (Mem &mem : state.memory) {
             if (impossibleTime(mem.row.timeMs, now))
                 continue;
             if (looks) {
                 Row row = mem.row;
                 const Found outcome = lookFor(handle.db(), &row);
+                if (outcome == Found::Failed)
+                    return false;
                 if (outcome == Found::Missing)
                     continue;
                 if (outcome == Found::Again)
@@ -1937,7 +2128,57 @@ void Plays::Private::sendNext(const QString &key, bool force)
             found = true;
             break;
         }
+        return true;
+    };
+    bool read = false;
+    {
+        const QString path = dbPath(key);
+        const bool file = presenceOf(path) != Presence::NotThere;
+        const Db handle(path, false);
+        if (handle.ok() && !state.indexed) { // the keys of a re-match are looked up by an index
+            const bool byAlbum = runWith(handle,
+                QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_album ON songs "
+                               "(albumId, disc, track)"),
+                { });
+            const bool byTitle = runWith(handle,
+                QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_title ON songs "
+                               "(album, albumArtist, disc, track, title)"),
+                { });
+            // (no such column until an open has brought the file up: tried again then)
+            const bool byRecording = runWith(handle,
+                QStringLiteral("CREATE INDEX IF NOT EXISTS songs_rematch_mbid ON songs (mbid)"),
+                { });
+            state.indexed = byAlbum && byTitle && byRecording;
+        }
+        // The file stands still from before the first look to after the last (RM-LOOK).
+        if (handle.ok() && QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN"))) {
+            read = choose(handle);
+            bool wrote = read;
+            for (const auto &[sql, values] : std::as_const(marks))
+                wrote = wrote && runWith(handle, sql, values);
+            // marks the file does not take are found again at a later send
+            if (!wrote || !QSqlQuery(handle.db()).exec(QStringLiteral("COMMIT")))
+                QSqlQuery(handle.db()).exec(QStringLiteral("ROLLBACK"));
+        } else if (!handle.ok() && !file) {
+            read = choose(handle); // no file: only what is held in memory
+        }
     }
+    if (!read) { // as a server that is not reached: looked at again after the wait
+        if (waitEnded)
+            ++state.failedWaits;
+        if (inWait)
+            return;
+        // the file was tried first; after enough waits a play held in memory goes by its own id
+        if (state.failedWaits >= kWaitsBeforeById && sendHeldById(*server))
+            return;
+        waitThenSend(key, true);
+        return;
+    }
+    state.failedWaits = 0;
+    state.notOnServer.clear();
+    say(key, kept, force);
+    if (inWait)
+        return;
     if (!found)
         return;
     if (songsGone) // the server would drop them, and say nothing
@@ -1950,6 +2191,14 @@ void Plays::Private::sendNext(const QString &key, bool force)
         sendList(*server, chosen);
         return;
     }
+    submit(*server, chosen, memId);
+}
+
+// A play, a rating or a Love on its way; the caller has set `sending`, `memSending`, `flightSeq`.
+void Plays::Private::submit(const Server &server, const Row &chosen, qint64 memId)
+{
+    const QString key = server.key;
+    State &state = states[key];
     const qint64 seq = chosen.seq;
     const QString songId = chosen.songId;
     const qint64 timeMs = chosen.timeMs;
@@ -1965,7 +2214,7 @@ void Plays::Private::sendNext(const QString &key, bool force)
         params.append({ QStringLiteral("submission"), QStringLiteral("true") });
     }
     const bool play = chosen.kind == Play;
-    QNetworkReply *reply = post(*server, endpoint, params,
+    QNetworkReply *reply = post(server, endpoint, params,
         [this, key, seq, memId, play, songId, timeMs](
             QNetworkReply *which, Answer answer, const QJsonObject &) {
             if (closing || states[key].reply != which)
@@ -1980,15 +2229,21 @@ void Plays::Private::sendNext(const QString &key, bool force)
     }
 }
 
-void Plays::Private::waitThenSend(const QString &key)
+void Plays::Private::waitThenSend(const QString &key, bool lookFailed)
 {
     State &state = states[key];
     if (!state.retry) {
         state.retry = new QTimer(owner);
         state.retry->setSingleShot(true);
-        QObject::connect(state.retry, &QTimer::timeout, owner, [this, key] { sendNext(key); });
+        QObject::connect(
+            state.retry, &QTimer::timeout, owner, [this, key] { sendNext(key, false, true); });
     }
-    state.retry->start(retryMs);
+    // RM-LOOK: after a look that failed the next one comes out of step, up to a tenth later. A
+    // coarse timer is put on full seconds: a program that locks the file in step with those would
+    // be met at every try, though the file is free nearly all the time.
+    state.retry->setTimerType(lookFailed ? Qt::PreciseTimer : Qt::CoarseTimer);
+    state.retry->start(
+        lookFailed ? retryMs + QRandomGenerator::global()->bounded(retryMs / 10 + 1) : retryMs);
 }
 
 void Plays::Private::answered(const QString &key, qint64 seq, qint64 memId, bool play,
@@ -2092,6 +2347,57 @@ bool isGone(const QJsonObject &top)
         == kGone;
 }
 
+}
+
+// RM-LOOK: the oldest play held in memory that may still go by its own id. The server is asked
+// first whether it has the id (getSong): it takes a play of an id it has not, and drops it. No key
+// is looked by. False when there is none to ask for.
+bool Plays::Private::sendHeldById(const Server &server)
+{
+    const QString key = server.key;
+    State &state = states[key];
+    const qint64 now = nowMs();
+    const auto held = std::find_if(state.memory.cbegin(), state.memory.cend(), [&](const Mem &mem) {
+        return !impossibleTime(mem.row.timeMs, now) && !state.notOnServer.contains(mem.id);
+    });
+    if (held == state.memory.cend())
+        return false;
+    const Mem mem = *held;
+    // on its way from here: flush() leaves it, and a change that writes it sets flightSeq
+    state.sending = true;
+    state.memSending = mem.id;
+    state.flightSeq = 0;
+    QNetworkReply *reply = post(
+        server, QStringLiteral("getSong"), { { QStringLiteral("id"), mem.row.songId } },
+        [this, key, server, mem](QNetworkReply *which, Answer answer, const QJsonObject &top) {
+            if (closing || states[key].reply != which)
+                return; // an answer to a send that was let go of
+            State &state = states[key];
+            state.reply.clear();
+            const bool written = state.flightSeq != 0; // it is that row's now
+            if (answer == Answer::Ok && !written && !isRefused(key, server))
+                return submit(server, mem.row, mem.id);
+            state.sending = false;
+            state.memSending = 0;
+            state.flightSeq = 0;
+            if (answer == Answer::Refused) { // RM-AUTH: nothing more is asked
+                state.refused = server;
+                return;
+            }
+            if (!isGone(top) && answer != Answer::Ok)
+                return waitThenSend(key, true); // no answer, or another error: after the wait
+            if (!written && isGone(top))
+                state.notOnServer.insert(mem.id); // held; the next one has its turn
+            sendNext(key);
+        },
+        kListAnswerCap); // a song with many credits is a longer answer than a scrobble's
+    state.reply = reply;
+    if (!reply) { // not reached at all
+        state.sending = false;
+        state.memSending = 0;
+        waitThenSend(key, true);
+    }
+    return true;
 }
 
 namespace {
@@ -2572,10 +2878,13 @@ void Plays::Private::listTaken(const QString &key, const Row &row, const QString
 namespace {
 
 // Whether an edit or a delete of this list, other than the row `seq`, still waits.
-bool newerWaits(const Db &handle, const QString &listId, qint64 seq, const Confirmed &confirmed)
+std::optional<bool> newerWaits(
+    const Db &handle, const QString &listId, qint64 seq, const Confirmed &confirmed)
 {
-    const QList<Row> rows = readRows(handle);
-    return std::any_of(rows.cbegin(), rows.cend(), [&](const Row &row) {
+    const std::optional<QList<Row>> rows = readRows(handle);
+    if (!rows)
+        return std::nullopt;
+    return std::any_of(rows->cbegin(), rows->cend(), [&](const Row &row) {
         return (row.kind == ListReplace || row.kind == ListDelete) && row.seq != seq
             && row.listId.toString() == listId && !isConfirmed(confirmed, row);
     });
@@ -2586,11 +2895,15 @@ bool newerWaits(const Db &handle, const QString &listId, qint64 seq, const Confi
 bool showServerList(const Db &handle, const QJsonObject &list, bool partial)
 {
     const QSqlDatabase db = handle.db();
-    if (!db.tables().contains(QStringLiteral("playlists")))
-        return true;
-    if (!db.record(QStringLiteral("playlists")).contains(QStringLiteral("partial"))
-        && !runWith(
-            handle, QStringLiteral("ALTER TABLE playlists ADD COLUMN partial INTEGER"), { }))
+    const std::optional<bool> lists = tableThere(db, QStringLiteral("playlists"));
+    if (!lists || !*lists)
+        return lists.has_value();
+    const std::optional<bool> column
+        = columnThere(db, QStringLiteral("playlists"), QStringLiteral("partial"));
+    if (!column
+        || (!*column
+            && !runWith(
+                handle, QStringLiteral("ALTER TABLE playlists ADD COLUMN partial INTEGER"), { })))
         return false;
     const QString id = list.value(QStringLiteral("id")).toString();
     const QString name = list.value(QStringLiteral("name")).toString();
@@ -2608,8 +2921,9 @@ bool showServerList(const Db &handle, const QJsonObject &list, bool partial)
 bool showAsWritten(const Db &handle, const QString &listId, const QString &name,
     const QStringList &songIds, const QString &changed)
 {
-    if (!handle.db().tables().contains(QStringLiteral("playlists")))
-        return true; // (N8A-LOCKS) no list to show
+    const std::optional<bool> lists = tableThere(handle.db(), QStringLiteral("playlists"));
+    if (!lists || !*lists)
+        return lists.has_value(); // (N8A-LOCKS) no list to show
     return showList(handle.db(), listId, name, songIds)
         && runWith(handle, QStringLiteral("UPDATE playlists SET changed = ? WHERE id = ?"),
             { changed, listId });
@@ -2661,14 +2975,14 @@ bool Plays::Private::keepShort(const QString &key, Row *row, const QString &chan
     {
         const Db handle(dbPath(key), false);
         if (handle.ok() && QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE"))) {
-            wrote = keepVersion(handle, *row, keptName)
+            const std::optional<bool> newer = newerWaits(handle, listId, row->seq, state.confirmed);
+            wrote = newer && keepVersion(handle, *row, keptName)
                 && runWith(handle,
                     QStringLiteral(
                         "UPDATE pending SET listSongs = ?, listChanged = ?, listBase = ? "
                         "WHERE seq = ? AND timeMs = ?"),
                     { next.songRows, changed, base, row->seq, row->timeMs })
-                && (newerWaits(handle, listId, row->seq, state.confirmed)
-                    || showAsWritten(handle, listId, name, shown, changed))
+                && (*newer || showAsWritten(handle, listId, name, shown, changed))
                 && QSqlQuery(handle.db()).exec(QStringLiteral("COMMIT"));
             if (!wrote)
                 QSqlQuery(handle.db()).exec(QStringLiteral("ROLLBACK"));
@@ -2702,10 +3016,12 @@ void Plays::Private::nameNotTaken(const QString &key, const Row &row)
     {
         const Db handle(dbPath(key), false);
         if (handle.ok() && QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE"))) {
-            wrote = runWith(handle,
-                        QStringLiteral("DELETE FROM pending WHERE seq = ? AND timeMs = ?"),
-                        { row.seq, row.timeMs })
-                && (newerWaits(handle, listId, row.seq, state.confirmed)
+            const std::optional<bool> newer = newerWaits(handle, listId, row.seq, state.confirmed);
+            wrote = newer
+                && runWith(handle,
+                    QStringLiteral("DELETE FROM pending WHERE seq = ? AND timeMs = ?"),
+                    { row.seq, row.timeMs })
+                && (*newer
                     || showAsWritten(handle, listId, oldName,
                         songsOf(row.listSongs).value_or(QStringList()), row.listChanged.toString()))
                 && QSqlQuery(handle.db()).exec(QStringLiteral("COMMIT"));
@@ -2747,16 +3063,24 @@ void Plays::Private::listNotTaken(
                 && runWith(handle,
                     QStringLiteral("DELETE FROM pending WHERE seq = ? AND timeMs = ?"),
                     { row.seq, row.timeMs });
-            if (wrote && !theirs.isEmpty()
-                && !newerWaits(handle, listId, row.seq, state.confirmed)) {
-                shown = true;
-                const bool partial = why == NotTaken::Hidden
-                    || theirs.value(QStringLiteral("songCount")).toInt() > entriesOf(theirs).size();
-                wrote = showServerList(handle, theirs, partial);
+            if (wrote && !theirs.isEmpty()) {
+                const std::optional<bool> newer
+                    = newerWaits(handle, listId, row.seq, state.confirmed);
+                wrote = newer.has_value();
+                if (newer && !*newer) {
+                    shown = true;
+                    const bool partial = why == NotTaken::Hidden
+                        || theirs.value(QStringLiteral("songCount")).toInt()
+                            > entriesOf(theirs).size();
+                    wrote = showServerList(handle, theirs, partial);
+                }
             }
             // (N8A-LOCKS) a delete that finds the list gone is done, whoever deleted it
-            if (wrote && deleted && handle.db().tables().contains(QStringLiteral("playlists")))
-                wrote = hideList(handle.db(), listId);
+            if (wrote && deleted) {
+                const std::optional<bool> lists
+                    = tableThere(handle.db(), QStringLiteral("playlists"));
+                wrote = lists && (!*lists || hideList(handle.db(), listId));
+            }
             wrote = wrote && QSqlQuery(handle.db()).exec(QStringLiteral("COMMIT"));
             if (!wrote)
                 QSqlQuery(handle.db()).exec(QStringLiteral("ROLLBACK"));
@@ -2846,7 +3170,7 @@ bool Plays::Private::editList(const QString &key, const QString &listId, Kind ki
         if (!list.exec())
             return undo(notSaved);
         if (!list.next())
-            return undo(notHeld);
+            return undo(list.lastError().isValid() ? notSaved : notHeld);
         const QString heldName = list.value(0).toString();
         const QString heldChanged = list.value(1).toString();
         const bool readonly = list.value(2).toInt() != 0;
@@ -2855,8 +3179,14 @@ bool Plays::Private::editList(const QString &key, const QString &listId, Kind ki
             return undo(Plays::tr("This playlist is read-only on Navidrome."));
         // RM-LISTS (round 3): the last sync saw that songs of it were hidden: the owner has not
         // seen them, and the whole new list would take them out. A delete is what he asked for.
+        const std::optional<bool> column
+            = columnThere(handle.db(), QStringLiteral("playlists"), QStringLiteral("partial"));
+        if (!column)
+            return undo(notSaved);
         QSqlQuery partial(handle.db());
-        if (partial.prepare(QStringLiteral("SELECT partial FROM playlists WHERE id = ?"))) {
+        if (*column) {
+            if (!partial.prepare(QStringLiteral("SELECT partial FROM playlists WHERE id = ?")))
+                return undo(notSaved);
             partial.addBindValue(listId);
             if (!partial.exec() || !partial.next())
                 return undo(notSaved);
@@ -2889,13 +3219,18 @@ bool Plays::Private::editList(const QString &key, const QString &listId, Kind ki
             return undo(notSaved);
         while (shown.next())
             shownIds.append(shown.value(0).toString());
+        if (shown.lastError().isValid())
+            return undo(notSaved);
         shown.finish();
         QList<Row> shownSongs;
-        if (!readSongRows(handle.db(), shownIds, &shownSongs) || !queueHasBase(handle.db()))
+        const std::optional<QStringList> names = queueColumns(handle.db());
+        if (!readSongRows(handle.db(), shownIds, &shownSongs) || !names || !queueHasBase(*names))
             return undo(notSaved);
         QVariant base = baseText(heldName, shownSongs);
-        const QList<Row> rows = readRows(handle);
-        for (const Row &row : rows) {
+        const std::optional<QList<Row>> rows = readRows(handle);
+        if (!rows)
+            return undo(notSaved);
+        for (const Row &row : *rows) {
             if ((row.kind == ListReplace || row.kind == ListDelete)
                 && row.listId.toString() == listId && !isConfirmed(state.confirmed, row)) {
                 began = row.listChanged.toString();
@@ -2929,15 +3264,28 @@ bool Plays::Private::editList(const QString &key, const QString &listId, Kind ki
     return true;
 }
 
+// RM-LOOK: a queue that cannot be read is as it was last read in this run, not empty.
+QList<Row> Plays::Private::rowsOf(const QString &key)
+{
+    const QString path = dbPath(key);
+    if (presenceOf(path) == Presence::NotThere) {
+        lastRead.remove(key);
+        return { };
+    }
+    const Db handle(path, false);
+    if (const std::optional<QList<Row>> rows = readRows(handle))
+        lastRead.insert(key, *rows);
+    return lastRead.value(key);
+}
+
 QList<PendingPlay> Plays::waiting(const QString &serverKey) const
 {
     QList<PendingPlay> out;
     if (!safeKey(serverKey))
         return out;
-    Db handle(d->dbPath(serverKey), false);
     const qint64 now = d->nowMs();
     const Confirmed confirmed = d->confirmedOf(serverKey);
-    for (const Row &row : readRows(handle)) {
+    for (const Row &row : d->rowsOf(serverKey)) {
         if (!isConfirmed(confirmed, row))
             out.append({ row.songId, row.timeMs, row.kept || badTime(row, now) });
     }
@@ -2957,13 +3305,15 @@ void Plays::Private::showWritten(const QString &key)
     if (!handle.ok() || !QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE")))
         return;
     QSet<QString> waits;
-    const QList<Row> rows = readRows(handle);
-    for (const Row &row : rows) {
-        if ((row.kind == ListReplace || row.kind == ListDelete)
-            && !isConfirmed(state.confirmed, row))
-            waits.insert(row.listId.toString());
+    const std::optional<QList<Row>> rows = readRows(handle);
+    if (rows) {
+        for (const Row &row : *rows) {
+            if ((row.kind == ListReplace || row.kind == ListDelete)
+                && !isConfirmed(state.confirmed, row))
+                waits.insert(row.listId.toString());
+        }
     }
-    bool wrote = true;
+    bool wrote = rows.has_value();
     for (auto it = state.written.constBegin(); wrote && it != state.written.constEnd(); ++it) {
         QSqlQuery held(handle.db());
         wrote = held.prepare(QStringLiteral("SELECT changed FROM playlists WHERE id = ?"));
@@ -2971,7 +3321,13 @@ void Plays::Private::showWritten(const QString &key)
             break;
         held.addBindValue(it.key());
         wrote = held.exec();
-        if (!wrote || !held.next() || !it->before.contains(held.value(0).toString()))
+        if (!wrote)
+            break;
+        if (!held.next()) {
+            wrote = !held.lastError().isValid();
+            continue;
+        }
+        if (!it->before.contains(held.value(0).toString()))
             continue;
         held.finish();
         if (!waits.contains(it.key()))
@@ -3003,10 +3359,9 @@ int Plays::keptCount(const QString &serverKey) const
     int kept = 0;
     if (!safeKey(serverKey))
         return kept;
-    Db handle(d->dbPath(serverKey), false);
     const qint64 now = d->nowMs();
     const Confirmed confirmed = d->confirmedOf(serverKey);
-    for (const Row &row : readRows(handle)) { // an impossible time is apart
+    for (const Row &row : d->rowsOf(serverKey)) { // an impossible time is apart
         if (!isConfirmed(confirmed, row))
             kept += row.kept && !badTime(row, now) ? 1 : 0;
     }
@@ -3018,9 +3373,9 @@ QString Plays::notWrittenWords(int count)
     if (count <= 0)
         return { };
     if (count == 1)
-        return tr("1 play could not be saved: it is sent when the server answers, and lost if "
+        return tr("1 play could not be saved: it is sent as soon as it can be, and lost if "
                   "linuxBee closes first");
-    return tr("%1 plays could not be saved: they are sent when the server answers, and lost if "
+    return tr("%1 plays could not be saved: they are sent as soon as they can be, and lost if "
               "linuxBee closes first")
         .arg(count);
 }
