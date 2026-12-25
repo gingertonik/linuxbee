@@ -125,6 +125,7 @@ struct Row {
     QStringList baseSongs, baseSongsNow; // and its songs, by the ids then and by those now
     QString songRows; // of a row chosen to be sent: its songs with their keys
     int tries = 0; // of a list row: how often its answer was no ok, as the file has it
+    QJsonObject seen; // of a list row on its way: the server's list, as the last look gave it
 };
 
 // The names of the columns of this file's queue; empty when it could not be asked.
@@ -804,6 +805,8 @@ struct Plays::Private {
         };
         QHash<QString, Moved> moved;
         QHash<qint64, int> listTries; // by row: how often its answer was no ok
+        QHash<qint64, qint64> songsSent; // seq to time: replacements whose songs were sent
+        QSet<qint64> lookedFor; // copies with no ok, looked for once since their last send
         // RM-LISTS (round 2): each list as it was last written in this run, with every `changed`
         // it had before that. A sync that read it before the write can still store it afterwards.
         struct Written {
@@ -832,6 +835,10 @@ struct Plays::Private {
             Moved &at = moved[listId];
             at.before.insert(at.now.isEmpty() ? began : at.now);
             at.before.insert(began);
+            // (N8A-LOCKS) what we last wrote: a row may hold it since `moved` was taken out
+            if (const auto last = written.constFind(listId);
+                last != written.constEnd() && !last->changed.isEmpty())
+                at.before.insert(last->changed);
             at.before.remove(changed);
             at.now = changed;
             at.base = base;
@@ -904,6 +911,17 @@ struct Plays::Private {
         const QList<std::pair<QString, QString>> &params,
         std::function<void(Answer, const QJsonObject &)> then);
     void sendNewList(const Server &server, const Row &row);
+    void lookAtList(const Server &server, const Row &row, int count);
+    bool cameShort(const QString &key, const Row &row, const QJsonObject &list) const;
+    void takeShort(const Server &server, const Row &row, const QJsonObject &list);
+    int triesOf(const QString &key, const Row &row) const
+    {
+        return std::max(row.tries, states.value(key).listTries.value(row.seq));
+    }
+    void countTry(const QString &key, const Row &row, int tries);
+    void refuseList(const QString &key, const Row &row, bool songsThere);
+    void writeAnswered(
+        const Server &server, const Row &row, const QJsonObject &top, bool songsThere);
     void writeList(const Server &server, const Row &row, qsizetype held);
     void updateList(const Server &server, const Row &row, qsizetype held);
     void listTaken(const QString &key, const Row &row, const QString &changed,
@@ -915,8 +933,6 @@ struct Plays::Private {
         const QStringList &shown, QString *words);
     void listAnswered(
         const QString &key, const Row &row, const QJsonObject &top, bool songsThere = false);
-    void lastLook(const Server &server, const Row &row, const QString &changed, qsizetype held,
-        bool asBegun, const QJsonObject &theirs);
     void renameNext(
         const Server &server, const Row &row, const QString &changed, const QString &name);
     void showWritten(const QString &key);
@@ -1231,12 +1247,15 @@ void Plays::Private::takeOut(const QString &key, int busyMs)
             { it.key(), it.value() });
     // RM-LISTS (round 4): the catalogue's list, and the edits waiting behind the one sent
     const bool hasBase = queueHasBase(handle.db());
+    const bool shows = handle.db().tables().contains(QStringLiteral("playlists"));
     for (auto it = state->moved.constBegin(); wrote && it != state->moved.constEnd(); ++it) {
         for (const QString &before : it->before) {
             wrote = wrote
-                && runWith(handle,
-                    QStringLiteral("UPDATE playlists SET changed = ? WHERE id = ? AND changed = ?"),
-                    { it->now, it.key(), before })
+                && (!shows
+                    || runWith(handle,
+                        QStringLiteral(
+                            "UPDATE playlists SET changed = ? WHERE id = ? AND changed = ?"),
+                        { it->now, it.key(), before }))
                 && runWith(handle,
                     QStringLiteral("UPDATE pending SET listChanged = ? WHERE listId = ? AND "
                                    "listChanged = ?"),
@@ -2073,35 +2092,85 @@ void Plays::Private::listAnswered(
         return listWaits(key);
     const int code
         = top.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt();
-    State &state = states[key];
-    const int tries = std::max(row.tries, state.listTries.value(row.seq)) + 1;
-    if (code == kNotAllowed || code == kMissingParameter || tries >= kListTries) {
-        if (songsThere) // (round 3) only the new name is refused
-            return nameNotTaken(key, row);
-        return listNotTaken(key, row, NotTaken::Refused);
-    }
-    state.listTries.insert(row.seq, tries);
-    {
-        // a file that is held refuses: the tries are then counted in this run
-        const Db handle(dbPath(key), false);
-        if (handle.ok())
-            runWith(handle,
-                QStringLiteral("UPDATE pending SET tries = ? WHERE seq = ? AND timeMs = ?"),
-                { tries, row.seq, row.timeMs });
-    }
+    const int tries = triesOf(key, row) + 1;
+    if (code == kNotAllowed || code == kMissingParameter || tries >= kListTries)
+        return refuseList(key, row, songsThere);
+    countTry(key, row, tries);
     listWaits(key);
 }
 
+void Plays::Private::countTry(const QString &key, const Row &row, int tries)
+{
+    states[key].listTries.insert(row.seq, tries);
+    // a file that is held refuses: the tries are then counted in this run
+    const Db handle(dbPath(key), false);
+    if (handle.ok())
+        runWith(handle, QStringLiteral("UPDATE pending SET tries = ? WHERE seq = ? AND timeMs = ?"),
+            { tries, row.seq, row.timeMs });
+}
+
+// The server will not take it. The tries are spent in this run whatever the file does, so a
+// refusal that cannot be written down yet is never followed by another write.
+void Plays::Private::refuseList(const QString &key, const Row &row, bool songsThere)
+{
+    states[key].listTries.insert(row.seq, kListTries);
+    if (songsThere) // (round 3) only the new name is refused
+        return nameNotTaken(key, row);
+    listNotTaken(key, row, NotTaken::Refused, row.seen);
+}
+
+// An answer to a write that is not an ok. (N8A-LOCKS) After the third the server is looked at
+// once more, at once, by the same path: it may have taken the write and failed after. Where that
+// path would write again, it refuses (writeList, updateList).
+void Plays::Private::writeAnswered(
+    const Server &server, const Row &row, const QJsonObject &top, bool songsThere)
+{
+    const int code
+        = top.value(QStringLiteral("error")).toObject().value(QStringLiteral("code")).toInt();
+    if (top.isEmpty() || code == kNotAllowed || code == kMissingParameter
+        || triesOf(server.key, row) + 1 < kListTries)
+        return listAnswered(server.key, row, top, songsThere);
+    countTry(server.key, row, kListTries);
+    Row next = row;
+    next.tries = kListTries;
+    sendList(server, next);
+}
+
 // RM-LISTS: a replacement or a delete is sent only once getPlaylist shows the list's `changed` is
-// the one the edit began from.
+// the one the edit began from. (N8A-LOCKS) getPlaylist is the last look: only it shows a list put
+// in another order. Before a replacement getPlaylists is asked first: getPlaylist leaves out the
+// songs whose files are missing just then, getPlaylists counts them.
 void Plays::Private::sendList(const Server &server, const Row &row)
 {
     if (row.kind == ListNew)
         return sendNewList(server, row);
+    if (row.kind == ListDelete)
+        return lookAtList(server, row, -1);
+    const QString key = server.key;
+    postList(server, QStringLiteral("getPlaylists"), { },
+        [this, key, server, row](Answer answer, const QJsonObject &top) {
+            const QJsonValue lists = top.value(QStringLiteral("playlists"));
+            if (answer != Answer::Ok || !lists.isObject())
+                return listAnswered(key, row, top);
+            int count = -1; // not there, or not told
+            const QJsonArray all = lists.toObject().value(QStringLiteral("playlist")).toArray();
+            for (const QJsonValue &each : all) {
+                const QJsonObject list = each.toObject();
+                if (list.value(QStringLiteral("id")).toVariant().toString()
+                    == row.listId.toString())
+                    count = list.value(QStringLiteral("songCount")).toInt(-1);
+            }
+            lookAtList(server, row, count);
+        });
+}
+
+// Every decision is made on this answer. count: getPlaylists' songCount, or -1.
+void Plays::Private::lookAtList(const Server &server, const Row &row, int count)
+{
     const QString key = server.key;
     const QString listId = row.listId.toString();
     postList(server, QStringLiteral("getPlaylist"), { { QStringLiteral("id"), listId } },
-        [this, key, server, row, listId](Answer answer, const QJsonObject &top) {
+        [this, key, server, row, listId, count](Answer answer, const QJsonObject &top) {
             if (answer != Answer::Ok && isGone(top))
                 return listNotTaken(key, row, NotTaken::Gone);
             const QJsonObject list = top.value(QStringLiteral("playlist")).toObject();
@@ -2110,56 +2179,84 @@ void Plays::Private::sendList(const Server &server, const Row &row)
             if (answer != Answer::Ok || list.value(QStringLiteral("id")).toString() != listId
                 || changed.isEmpty())
                 return listAnswered(key, row, top);
+            Row seen = row;
+            seen.seen = list;
             if (changed != states[key].from(listId, row.listChanged.toString())) {
                 // the server has this very list: an edit whose answer was lost
                 if (row.kind == ListReplace && isAsAsked(list, row))
                     return listTaken(key, row, changed);
                 if (row.kind == ListReplace && isHalfRenamed(list, row))
-                    return renameNext(server, row, changed, *row.baseName);
+                    return renameNext(server, seen, changed, *row.baseName);
+                if (cameShort(key, row, list))
+                    return takeShort(server, seen, list);
                 return listNotTaken(key, row, NotTaken::Changed, list);
             }
             if (list.value(QStringLiteral("readonly")).toBool())
-                return listNotTaken(key, row, NotTaken::Refused);
+                return listNotTaken(key, row, NotTaken::Refused, list);
             const bool asBegun = isAsBegun(list, row);
             if (row.kind == ListDelete)
-                return asBegun ? writeList(server, row, 0)
+                return asBegun ? writeList(server, seen, 0)
                                : listNotTaken(key, row, NotTaken::Changed, list);
-            lastLook(server, row, changed, entriesOf(list).size(), asBegun, list);
+            // (N8A-LOCKS) only the name is left: no song is written, so none can be taken out
+            if (isHalfRenamed(list, row)
+                && row.baseSongs == songsOf(row.listSongs).value_or(QStringList())) {
+                seen.listChanged = changed;
+                return updateList(server, seen, 0);
+            }
+            if (count < 0) // cannot be told: not written
+                return listAnswered(key, seen, top);
+            const qsizetype held = entriesOf(list).size();
+            if (count > held)
+                return listNotTaken(key, row, NotTaken::Hidden, list);
+            if (!asBegun)
+                return listNotTaken(key, row, NotTaken::Changed, list);
+            writeList(server, seen, held);
         });
 }
 
-// RM-LISTS (round 2): getPlaylist leaves out the songs whose files are missing just then, and a
-// replacement would remove them. getPlaylists counts them, so it is asked last: `changed` must
-// still be the one expected, and songCount not more than getPlaylist showed (`held`).
-void Plays::Private::lastLook(const Server &server, const Row &row, const QString &changed,
-    qsizetype held, bool asBegun, const QJsonObject &theirs)
+// (N8A-LOCKS) A write that came out short and was not answered ok: the row was sent before, and
+// the list has the songs sent, in their order, less some. Nobody else's change is assumed. After a
+// restart only a try counted in the row tells that it was sent.
+bool Plays::Private::cameShort(const QString &key, const Row &row, const QJsonObject &list) const
+{
+    if (row.kind != ListReplace)
+        return false;
+    const State state = states.value(key);
+    const bool sentNow
+        = state.songsSent.contains(row.seq) && state.songsSent.value(row.seq) == row.timeMs;
+    if (!sentNow && (row.tries == 0 || state.listTries.contains(row.seq)))
+        return false;
+    const QString name = list.value(QStringLiteral("name")).toString();
+    if (name != row.listName.toString() && (!row.baseName || name != *row.baseName))
+        return false;
+    const QStringList sent = songsOf(row.listSongs).value_or(QStringList());
+    const QStringList shown = entriesOf(list);
+    if (shown.size() >= sent.size())
+        return false;
+    qsizetype at = 0;
+    for (const QString &id : shown) {
+        while (at < sent.size() && sent.at(at) != id)
+            ++at;
+        if (at++ >= sent.size())
+            return false;
+    }
+    return true;
+}
+
+// Said as a write that came out short; a rename still waiting is sent.
+void Plays::Private::takeShort(const Server &server, const Row &row, const QJsonObject &list)
 {
     const QString key = server.key;
-    postList(server, QStringLiteral("getPlaylists"), { },
-        [this, key, server, row, changed, held, asBegun, theirs](
-            Answer answer, const QJsonObject &top) {
-            const QJsonValue lists = top.value(QStringLiteral("playlists"));
-            if (answer != Answer::Ok || !lists.isObject())
-                return listAnswered(key, row, top);
-            const QJsonArray all = lists.toObject().value(QStringLiteral("playlist")).toArray();
-            for (const QJsonValue &each : all) {
-                const QJsonObject list = each.toObject();
-                if (list.value(QStringLiteral("id")).toVariant().toString()
-                    != row.listId.toString())
-                    continue;
-                if (list.value(QStringLiteral("changed")).toString() != changed)
-                    return listNotTaken(key, row, NotTaken::Changed, theirs);
-                const int count = list.value(QStringLiteral("songCount")).toInt(-1);
-                if (count < 0) // cannot be told: not written
-                    return listAnswered(key, row, top);
-                if (count > held)
-                    return listNotTaken(key, row, NotTaken::Hidden, theirs);
-                if (!asBegun)
-                    return listNotTaken(key, row, NotTaken::Changed, theirs);
-                return writeList(server, row, held);
-            }
-            listNotTaken(key, row, NotTaken::Gone);
-        });
+    const QString changed = list.value(QStringLiteral("changed")).toString();
+    const QString name = list.value(QStringLiteral("name")).toString();
+    Row sent = row;
+    QString words;
+    if (!keepShort(key, &sent, changed, name, entriesOf(list), &words))
+        return;
+    if (name == row.listName.toString())
+        return listTaken(key, sent, changed, 0, words);
+    emit owner->listNotSent(key, words);
+    renameNext(server, sent, changed, name);
 }
 
 // RM-LISTS, Copy to Navidrome: made once. The lists of this name the server has before the first
@@ -2196,6 +2293,13 @@ void Plays::Private::sendNewList(const Server &server, const Row &row)
                     return listTaken(
                         key, row, QString(), count >= 0 && count < asked ? asked - count : 0);
                 }
+                // (N8A-LOCKS) not there yet: a gateway may give up before Navidrome has made it
+                State &state = states[key];
+                if (triesOf(key, row) < kListTries && !state.lookedFor.contains(row.seq)) {
+                    state.lookedFor.insert(row.seq);
+                    return listWaits(key);
+                }
+                state.lookedFor.remove(row.seq);
             } else {
                 const Db handle(dbPath(key), false);
                 if (!handle.ok()
@@ -2204,6 +2308,9 @@ void Plays::Private::sendNewList(const Server &server, const Row &row)
                             "UPDATE pending SET listChanged = ? WHERE seq = ? AND timeMs = ?"),
                         { songsText(named), row.seq, row.timeMs }))
                     return listWaits(key); // not sent before it can be told from a second one
+                Row sent = row;
+                sent.listChanged = songsText(named);
+                return writeList(server, sent, 0);
             }
             writeList(server, row, 0);
         });
@@ -2213,6 +2320,8 @@ void Plays::Private::sendNewList(const Server &server, const Row &row)
 void Plays::Private::writeList(const Server &server, const Row &row, qsizetype held)
 {
     const QString key = server.key;
+    if (triesOf(key, row) >= kListTries) // never a fourth write
+        return refuseList(key, row, false);
     QString endpoint = QStringLiteral("createPlaylist");
     QList<std::pair<QString, QString>> params;
     if (row.kind == ListDelete) {
@@ -2226,6 +2335,7 @@ void Plays::Private::writeList(const Server &server, const Row &row, qsizetype h
             if (songs.isEmpty())
                 return updateList(server, row, held);
             params.append({ QStringLiteral("playlistId"), row.listId.toString() });
+            states[key].songsSent.insert(row.seq, row.timeMs);
         }
         params.append({ QStringLiteral("name"), row.listName.toString() });
         for (const QString &id : songs) {
@@ -2238,7 +2348,7 @@ void Plays::Private::writeList(const Server &server, const Row &row, qsizetype h
             if (answer != Answer::Ok) {
                 if (row.kind != ListNew && isGone(top)) // gone between the check and the write
                     return listNotTaken(key, row, NotTaken::Gone);
-                return listAnswered(key, row, top);
+                return writeAnswered(server, row, top, false);
             }
             const QJsonObject list = top.value(QStringLiteral("playlist")).toObject();
             const QString changed = list.value(QStringLiteral("changed")).toString();
@@ -2246,15 +2356,17 @@ void Plays::Private::writeList(const Server &server, const Row &row, qsizetype h
             // (round 3) the answer holds the list: Navidrome drops a song it no longer has, and
             // answers ok
             const QStringList shown = entriesOf(list);
-            const bool told
-                = !shown.isEmpty() || list.value(QStringLiteral("songCount")).toInt(-1) == 0;
+            // (N8A-LOCKS) no songs and a count above 0 came out short too
+            const int count = list.value(QStringLiteral("songCount")).toInt(-1);
+            const bool told = !shown.isEmpty() || count >= 0;
             const qsizetype asked
                 = songsOf(row.listSongs).value_or(QStringList()).size() - row.gone.size();
             Row sent = row; // as the server has it
             qsizetype shortBy = 0;
             QString shortWords;
             if (told && row.kind == ListNew)
-                shortBy = std::max<qsizetype>(0, asked - shown.size());
+                // a copy goes by the count: a song whose file is missing is in the list
+                shortBy = std::max<qsizetype>(0, asked - (count >= 0 ? count : shown.size()));
             if (told && row.kind == ListReplace && !changed.isEmpty() && shown.size() < asked
                 && !keepShort(key, &sent, changed, name.toString(row.listName.toString()), shown,
                     &shortWords))
@@ -2300,12 +2412,14 @@ void Plays::Private::updateList(const Server &server, const Row &row, qsizetype 
     // (round 3) the songs are on the server already: only the name can still be refused
     const bool songsThere = row.baseName && *row.baseName != row.listName.toString()
         && row.baseSongs == songsOf(row.listSongs).value_or(QStringList());
+    if (triesOf(key, row) >= kListTries) // never a fourth write
+        return refuseList(key, row, songsThere);
     postList(server, QStringLiteral("updatePlaylist"), params,
         [this, key, server, row, listId, songsThere](Answer answer, const QJsonObject &top) {
             if (answer != Answer::Ok) {
                 if (isGone(top))
                     return listNotTaken(key, row, NotTaken::Gone);
-                return listAnswered(key, row, top, songsThere);
+                return writeAnswered(server, row, top, songsThere);
             }
             postList(server, QStringLiteral("getPlaylist"), { { QStringLiteral("id"), listId } },
                 [this, key, row](Answer read, const QJsonObject &now) {
@@ -2389,6 +2503,8 @@ bool showServerList(const Db &handle, const QJsonObject &list, bool partial)
 bool showAsWritten(const Db &handle, const QString &listId, const QString &name,
     const QStringList &songIds, const QString &changed)
 {
+    if (!handle.db().tables().contains(QStringLiteral("playlists")))
+        return true; // (N8A-LOCKS) no list to show
     return showList(handle.db(), listId, name, songIds)
         && runWith(handle, QStringLiteral("UPDATE playlists SET changed = ? WHERE id = ?"),
             { changed, listId });
@@ -2518,6 +2634,7 @@ void Plays::Private::listNotTaken(
     const QString listId = row.listId.toString();
     bool wrote = false;
     bool shown = false; // (round 3) the catalogue now shows the server's list
+    const bool deleted = row.kind == ListDelete && why == NotTaken::Gone;
     {
         const Db handle(dbPath(key), false);
         if (handle.ok() && QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE"))) {
@@ -2528,8 +2645,13 @@ void Plays::Private::listNotTaken(
             if (wrote && !theirs.isEmpty()
                 && !newerWaits(handle, listId, row.seq, state.confirmed)) {
                 shown = true;
-                wrote = showServerList(handle, theirs, why == NotTaken::Hidden);
+                const bool partial = why == NotTaken::Hidden
+                    || theirs.value(QStringLiteral("songCount")).toInt() > entriesOf(theirs).size();
+                wrote = showServerList(handle, theirs, partial);
             }
+            // (N8A-LOCKS) a delete that finds the list gone is done, whoever deleted it
+            if (wrote && deleted && handle.db().tables().contains(QStringLiteral("playlists")))
+                wrote = hideList(handle.db(), listId);
             wrote = wrote && QSqlQuery(handle.db()).exec(QStringLiteral("COMMIT"));
             if (!wrote)
                 QSqlQuery(handle.db()).exec(QStringLiteral("ROLLBACK"));
@@ -2538,8 +2660,22 @@ void Plays::Private::listNotTaken(
     if (!wrote) // nothing said, nothing dropped: looked at again after the wait
         return waitThenSend(key);
     state.listTries.remove(row.seq);
-    if (shown) // theirs is newer than anything remembered of this list
-        state.written.remove(listId);
+    // (N8A-LOCKS) remembered as our own writes are: a sync that read the list before stores
+    // nothing older over it
+    if (deleted) {
+        state.wrote(row, QString());
+    } else if (shown) {
+        const QString changed = theirs.value(QStringLiteral("changed")).toString();
+        if (changed.isEmpty()) {
+            state.written.remove(listId);
+        } else {
+            Row as = row;
+            as.kind = ListReplace;
+            as.listName = theirs.value(QStringLiteral("name")).toString();
+            as.listSongs = songsText(entriesOf(theirs));
+            state.wrote(as, changed);
+        }
+    }
     if (row.kind != ListDelete) {
         const QString words = why == NotTaken::Refused
             ? Plays::tr("Navidrome did not take \"%1\": your version is kept as \"%2\".")
