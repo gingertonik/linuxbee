@@ -2256,12 +2256,10 @@ void Plays::Private::lookAtList(const Server &server, const Row &row, int count)
                 // the server has this very list: an edit whose answer was lost
                 const bool asked = row.kind == ListReplace && isAsAsked(list, row);
                 if (asked || (row.kind == ListReplace && isHalfRenamed(list, row))) {
-                    // (N8A-LOCKS, round 2) not if it counts more songs than it shows and the
-                    // owner changed them: one they took out may be in it still, its file missing
-                    const QStringList songs = songsOf(row.listSongs).value_or(QStringList());
-                    const bool songsChanged
-                        = !row.baseName || (songs != row.baseSongs && songs != row.baseSongsNow);
-                    if (songsChanged && count > entriesOf(list).size())
+                    // (N8A-LOCKS, round 3) not if it counts more songs than it shows: one that
+                    // was not asked for is in it, its file missing (added by an edit whose answer
+                    // was lost and taken out again, say)
+                    if (count > entriesOf(list).size())
                         return listNotTaken(key, row, NotTaken::Hidden, list);
                     if (asked)
                         return listTaken(key, row, changed);
