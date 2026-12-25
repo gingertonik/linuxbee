@@ -238,6 +238,7 @@ struct Catalogue::Private {
 
     struct Song {
         QString id, title, artist, album, albumId, albumArtist, genre, suffix;
+        QString mbid; // RM-MBID: the recording's id; not a column of songColumns
         int track = 0, disc = 0, year = 0, duration = 0, bitRate = 0, samplingRate = 0,
             channelCount = 0, rating = 0, playCount = 0;
         bool starred = false;
@@ -295,6 +296,86 @@ Catalogue::Private *privateOf(const Catalogue *catalogue)
 const QString songColumns = QStringLiteral(
     "id, title, artist, album, albumId, albumArtist, genre, suffix, track, disc, year, duration, "
     "bitRate, samplingRate, channelCount, rating, playCount, starred, size");
+
+// RM-MBID, the upgrade: `mbid` is added to `table` when the table is there without it.
+bool addRecordingColumn(const QSqlDatabase &db, const QString &table, QString *error)
+{
+    QSqlQuery query(db);
+    if (!query.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table))) {
+        *error = query.lastError().text();
+        return false;
+    }
+    bool there = false;
+    bool has = false;
+    while (query.next()) {
+        there = true;
+        has = has || query.value(1).toString() == QLatin1String("mbid");
+    }
+    query.finish();
+    if (!there || has)
+        return true;
+    if (query.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN mbid TEXT").arg(table)))
+        return true;
+    *error = query.lastError().text();
+    return false;
+}
+
+// RM-STORE, RM-MBID: the tables are made and a file of an older schema is brought to 2, all in one
+// transaction. The columns are looked at whatever the number says (an older linuxBee set it back
+// to 1), and a newer number stays.
+bool makeSchema(const QSqlDatabase &db, QString *error)
+{
+    QSqlQuery query(db);
+    // the write lock first, so that the version read is the one that is written over
+    if (!query.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
+        *error = query.lastError().text();
+        return false;
+    }
+    auto run = [&](const QString &sql) {
+        if (query.exec(sql))
+            return true;
+        *error = query.lastError().text();
+        return false;
+    };
+    const QStringList tables {
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS songs (id TEXT PRIMARY KEY, title TEXT, artist TEXT, "
+            "album TEXT, albumId TEXT, albumArtist TEXT, genre TEXT, suffix TEXT, track "
+            "INTEGER, "
+            "disc INTEGER, year INTEGER, duration INTEGER, bitRate INTEGER, samplingRate "
+            "INTEGER, "
+            "channelCount INTEGER, rating INTEGER, playCount INTEGER, starred INTEGER, size "
+            "INTEGER, mbid TEXT)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS albums (id TEXT PRIMARY KEY, name TEXT, artist TEXT, "
+            "year INTEGER, songCount INTEGER)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT, owner TEXT, "
+            "changed TEXT, readonly INTEGER, partial INTEGER)"),
+        QStringLiteral(
+            "CREATE TABLE IF NOT EXISTS playlist_songs (playlistId TEXT, position INTEGER, "
+            "songId TEXT, PRIMARY KEY (playlistId, position))"),
+    };
+    bool wrote = true;
+    for (const QString &sql : tables)
+        wrote = wrote && run(sql);
+    wrote = wrote && addRecordingColumn(db, QStringLiteral("songs"), error)
+        && addRecordingColumn(db, QStringLiteral("pending"), error)
+        && run(QStringLiteral("PRAGMA user_version"));
+    if (wrote) {
+        wrote = query.next();
+        const int version = wrote ? query.value(0).toInt() : 0;
+        query.finish();
+        if (!wrote)
+            *error = query.lastError().text();
+        else if (version < 2)
+            wrote = run(QStringLiteral("PRAGMA user_version = 2"));
+    }
+    wrote = wrote && run(QStringLiteral("COMMIT"));
+    if (!wrote)
+        QSqlQuery(db).exec(QStringLiteral("ROLLBACK"));
+    return wrote;
+}
 
 }
 
@@ -356,7 +437,7 @@ bool Catalogue::Private::store(
     {
         QSqlQuery query(db);
         if (!query.prepare(QStringLiteral("INSERT OR REPLACE INTO songs (") + songColumns
-                + QStringLiteral(") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")))
+                + QStringLiteral(", mbid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")))
             return broke(query);
         for (const Song &s : all.songs) {
             seen.insert(s.id);
@@ -379,6 +460,7 @@ bool Catalogue::Private::store(
             query.addBindValue(s.playCount);
             query.addBindValue(s.starred ? 1 : 0);
             query.addBindValue(s.size);
+            query.addBindValue(s.mbid.isEmpty() ? QVariant() : QVariant(s.mbid)); // RM-MBID
             if (!query.exec())
                 return broke(query);
         }
@@ -567,35 +649,12 @@ bool Catalogue::open(const QString &databasePath, const QString &serverKey, QStr
             QSqlDatabase::removeDatabase(name);
             return fail(QStringLiteral("The catalogue could not be opened: ") + words);
         }
-        const QStringList tables {
-            QStringLiteral("PRAGMA user_version = 1"),
-            QStringLiteral(
-                "CREATE TABLE IF NOT EXISTS songs (id TEXT PRIMARY KEY, title TEXT, artist TEXT, "
-                "album TEXT, albumId TEXT, albumArtist TEXT, genre TEXT, suffix TEXT, track "
-                "INTEGER, "
-                "disc INTEGER, year INTEGER, duration INTEGER, bitRate INTEGER, samplingRate "
-                "INTEGER, "
-                "channelCount INTEGER, rating INTEGER, playCount INTEGER, starred INTEGER, size "
-                "INTEGER)"),
-            QStringLiteral(
-                "CREATE TABLE IF NOT EXISTS albums (id TEXT PRIMARY KEY, name TEXT, artist TEXT, "
-                "year INTEGER, songCount INTEGER)"),
-            QStringLiteral(
-                "CREATE TABLE IF NOT EXISTS playlists (id TEXT PRIMARY KEY, name TEXT, owner TEXT, "
-                "changed TEXT, readonly INTEGER, partial INTEGER)"),
-            QStringLiteral(
-                "CREATE TABLE IF NOT EXISTS playlist_songs (playlistId TEXT, position INTEGER, "
-                "songId TEXT, PRIMARY KEY (playlistId, position))"),
-        };
-        for (const QString &sql : tables) {
-            QSqlQuery query(db);
-            if (!query.exec(sql)) {
-                const QString words = query.lastError().text();
-                db.close();
-                db = QSqlDatabase();
-                QSqlDatabase::removeDatabase(name);
-                return fail(QStringLiteral("The catalogue could not be made: ") + words);
-            }
+        QString words;
+        if (!makeSchema(db, &words)) {
+            db.close();
+            db = QSqlDatabase();
+            QSqlDatabase::removeDatabase(name);
+            return fail(QStringLiteral("The catalogue could not be made: ") + words);
         }
     }
     QFile::setPermissions(databasePath, ownerOnly);
@@ -1186,7 +1245,8 @@ bool Sync::Private::readSong(const QJsonObject &o, Catalogue::Private::Song *s)
         || !textField(o, QStringLiteral("displayAlbumArtist"), &displayArtist)
         || !textField(o, QStringLiteral("albumArtist"), &plainArtist)
         || !textField(o, QStringLiteral("genre"), &s->genre)
-        || !textField(o, QStringLiteral("suffix"), &s->suffix))
+        || !textField(o, QStringLiteral("suffix"), &s->suffix)
+        || !textField(o, QStringLiteral("musicBrainzId"), &s->mbid))
         return false;
     // Album Artist: the server's display name, else the album artists joined as the server joins
     // them.
