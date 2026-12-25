@@ -35,6 +35,10 @@ to be sent and the pins. Opening a file that does not exist creates it and its t
 catalogue makes for it, 0700; a folder that was there is left as it is. The file carries a schema
 version (`PRAGMA user_version`; 1, and 2 from N-9a: RM-MBID).
 
+(N-9b1 round 4) **Whose catalogue it is:** each pass that stores writes the server's address (as text, RM-PIN) into the
+table `catalogue_for`, in the transaction that stores the songs. Lost settings can give a name to another server, and its file
+is then still the old one's. **A file with no address** (every one written before this) is taken for this address's own.
+
 ## RM-TRACK
 
 A song becomes a `LibraryTrack`:
@@ -184,6 +188,10 @@ Anything else stops the pass, storing nothing.
 **Removals held:** a pass that completes having read fewer distinct songs than `count` stores what it
 read and removes nothing: no song, no album, no playlist, and no playlist it did not read is changed.
 Its report says `removalsHeld`.
+
+(N-9b1 round 4) **Over another address's file nothing is held back:** its songs, albums and lists go, what was read is stored,
+and the address is written. Else a server whose every pass is held would never have a catalogue of its own. The queue in that file
+is not touched.
 
 (N-1L) **A held pass empties no playlist either:** a read playlist that comes back with no entry keeps
 the entries it had, and is not counted in `playlistsRemoved`. A read playlist that has entries is
@@ -1071,14 +1079,22 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
 - **An album's or a list's new songs,** (N-9b1 round 3) and those that come under a pin again, are fetched, in order, as
   long as they fit; those that do not are said, and looked at
   again after the next sync.
+- (N-9b1 round 4) **Only this address's catalogue is news** (RM-STORE). One of another address, or with none, moves nothing, and no pin is taken
+  from it: `Navidrome's catalogue has not been read from this address yet.` One that cannot be read: `Navidrome's catalogue could not
+  be read just now.`
+- (N-9b1 round 4) **Only the proof below moves a copy to another id.** A pass that held its removals took no id away. A look that failed is no
+  news at all (RM-LOOK): nothing is changed, marked or said.
 - **A vanished id** is looked for as RM-PLAYS and RM-MBID do. (N-9b1 round 2) **A match alone never gives a copy away:** a song
   whose drive is not mounted on the server has vanished too, and the same recording on another album then fits it. The copy
   becomes the found song's only when every pin that holds the song now holds the found one, and the recording ids are the
-  same (case aside) or, one of them missing, the titles are. Then nothing is fetched unless the `size` differs. Otherwise the
-  copy stays, as of a song that left the server.
-- (N-9b1 round 2) **An album is never followed by its name alone:** only when its songs all moved to one album, with the same
-  name and artist or the same file sizes. **Known:** an album really replaced by another edition keeps the old copies beside
-  the new ones, both counted, until it is unpinned.
+  same (case aside) or, one of them missing, the titles are. (N-9b1 round 4) And when the copy is **the very same file** (its `size`) or the
+  found song is **of the same album** (its id): another release of the recording is another file. Then nothing is fetched unless
+  the `size` differs. Otherwise the copy stays, as of a song that left the server.
+- (N-9b1 round 4) **An album is never followed by its name,** not with its artist either: two releases of one album have both, and one of
+  them may be away on the server for a while. Only when all its songs moved to one album, each under its own id or as the very same file (its
+  `size`). **Known:** an album whose ids and sizes both changed (moved and re-tagged between two scans) is marked `gone`, keeps its
+  copies, and is pinned anew by hand. A song of a pinned list, moved and re-tagged so, is fetched, and its old copy stays until the unpin.
+  The same for every song whose id changed, for an owner who sees only part of Navidrome's libraries: all his passes are held.
 - **A song that left the server** and is not found again **keeps its copy** until its pin goes, and is said once: `1 kept
   song is no longer on the server`. Navidrome (read in v0.65.0) leaves a song whose file is missing out of its answers and
   its count alike, so a drive not mounted there looks like a whole, honest sync with fewer songs: just when the copies are
@@ -1101,7 +1117,19 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
 - (N-9b1 round 3) **A `kept.db` that cannot be read is no news either:** held by another program, damaged, of another address,
   or gone or empty while `files/` holds copies. Nothing is fetched, removed or written there, a pin is refused, and that is
   said once a run: `The kept songs could not be read: ...`. **It is never begun anew over copies.** It is looked at again after
-  the wait, with no sync. While one cannot be read, no server's pin is taken: how much room is left is not known.
+  the wait, with no sync.
+- (N-9b1 round 4) **While the list of a server in the settings cannot be read, no pin is taken,** of any server: how much room is left is not
+  known. `The room the kept songs take could not be read: ` and that server's host. **A removed server's** counts by the sizes of
+  linuxBee's own files in its `files/`; when those cannot be told either, the words end with that folder.
+- (N-9b1 round 4) **A sync goes on without the room:** ids, names, marks and what left a list. New and grown songs are not taken on, and that is
+  said once a run: `New songs are not kept. The room ...`. They are looked at again after the next sync.
+- (N-9b1 round 4) **No fetch passes the cap:** what was not counted (a removed server's pins, its list not read) waits for room when it is back.
+  That is told before each fetch by the sizes of the files alone, all servers': no list is opened for it, so one that is held or damaged
+  holds no other server's songs up. Half copies do not count; copies that no list names do, here. When a `files/` cannot be listed, nothing is fetched, and it is asked again after the wait.
+- (N-9b1 round 4) **A held file is not waited for long:** a copy asked for by the audio side, some 50 ms, then the stream is taken; on the
+  window's thread half a second, once a file and not at each read.
+- **Known:** the cap can be passed when the folder of one address alone is on a drive that is away; a `kept.db` changed by hand; two
+  entries of one address, one with an old catalogue, fetch and remove a song in turn.
 - **Known:** copies that no `kept.db` names (a stop between a file's name and the table is found again; one put back from a
   backup may name fewer) stay, are not counted, and are never removed.
 - **Known:** the flush of a song to the drive (some 100 ms for 500 MB on a fast one) is on the window's thread. Error 40 from

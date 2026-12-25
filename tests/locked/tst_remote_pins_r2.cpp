@@ -409,6 +409,13 @@ void RemotePinsR2Test::aSongThatDripsHoldsNoneBack()
     second.address = other.url();
     second.apiKey = other.key;
     other.songs = r.fake.songs;
+    { // N-9b1 round 4: as if a sync of this address had stored the catalogue
+        QSqlDatabase db = QSqlDatabase::addDatabase(s(u"QSQLITE"), s(u"stored-by"));
+        db.setDatabaseName(r.remoteData() + s(u"/n2/remote.db"));
+        QVERIFY(db.open());
+        QVERIFY(QSqlQuery(db).exec(s(u"UPDATE catalogue_for SET address = '%1'").arg(other.url().toString())));
+    }
+    QSqlDatabase::removeDatabase(s(u"stored-by"));
     r.pins->setServers({ r.server(), second });
     QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
     QTRY_COMPARE(r.streams(), 1);

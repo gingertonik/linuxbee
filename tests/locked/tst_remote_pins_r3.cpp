@@ -219,6 +219,12 @@ QStringList sqlOn(const QString &path, const QString &text)
     return out;
 }
 
+// N-9b1 round 4: as if a sync of this address had stored the catalogue.
+void storedBy(const Rig &r, const QString &key, const QString &address)
+{
+    QCOMPARE(sqlOn(r.remoteData() + u'/' + key + s(u"/remote.db"), s(u"UPDATE catalogue_for SET address = '%1'").arg(address)), QStringList());
+}
+
 // Another program holds a database: it can be neither read nor written.
 struct Holder {
     explicit Holder(const QString &path)
@@ -272,6 +278,7 @@ void RemotePinsR3Test::theFolderOfAnAddressNeverChanges()
     Rig r;
     QVERIFY(r.start());
     r.pins->setServers({ { s(u"n1"), QUrl(s(u"https://music.example.org/navidrome")), QString() } });
+    storedBy(r, s(u"n1"), s(u"https://music.example.org:443/navidrome"));
     QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a0")));
     QVERIFY(QFileInfo(r.remoteData() + s(u"/kept/fce2f0165e261e3bfefe91a056a50369ace3de18abbe7e341f1fb08dcf856ba4/kept.db")).isFile());
     r.pins->setServers({ { s(u"n7"), QUrl(s(u"HTTPS://Music.Example.ORG:443/navidrome/")), QString() } });
@@ -338,6 +345,8 @@ void RemotePinsR3Test::anotherServerUnderAnOldNameHasNothingOfIt()
     r.pins->setServers({ r.again(s(u"n2"), s(u"n1")) });
     QVERIFY(r.pins->pins(s(u"n1")).isEmpty());
     QVERIFY(r.pins->localCopy(r.uri(s(u"s0"))).isEmpty());
+    QVERIFY(!r.pins->pin(s(u"n1"), Album, s(u"a1"))); // the catalogue is the first one's still
+    storedBy(r, s(u"n1"), r.fake.url().toString() + s(u"/n2"));
     QVERIFY(r.pins->pin(s(u"n1"), Album, s(u"a1")));
     QTRY_VERIFY(r.whole(kOther));
     r.pins->setServers({ r.again(s(u"n2"), s(u"n1")), r.again(s(u"n1"), s(u"n2")) });
@@ -550,6 +559,8 @@ void RemotePinsR3Test::aSongUnderAPinAgainMustFit()
     QVERIFY2(r.pins->bytesHeld() <= 400000, qPrintable(QString::number(r.pins->bytesHeld())));
     QCOMPARE(said.size(), 1);
     QCOMPARE(said.first().at(1).toString(), Pins::unfitWords(1));
+    // (N-9b1 round 4) the one that did not fit is asked for like a new song when its album is pinned
+    QVERIFY(!r.pins->pin(s(u"n1"), Album, s(u"a0")));
 }
 
 void RemotePinsR3Test::aSongTooBigForTheDriveHoldsNoOtherServerBack()
@@ -603,6 +614,7 @@ void RemotePinsR3Test::anAnswerWithoutEndHoldsNoneBack()
     r.setAudio(0, 400000, 'z');
     QVERIFY(r.sync(s(u"n2")));
     Server second { s(u"n2"), QUrl(QStringLiteral("http://127.0.0.1:%1").arg(pours.serverPort())), QString() };
+    storedBy(r, s(u"n2"), s(u"http://127.0.0.1:%1").arg(pours.serverPort()));
     r.pins->setServers({ second, r.mute() });
     r.pins->setTimeoutMs(300);
     r.pins->setRetryMs(60000);
