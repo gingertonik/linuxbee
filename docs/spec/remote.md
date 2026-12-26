@@ -1151,6 +1151,8 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
   though there are none, and count against the cap at a pin. A sync cannot tell that from a folder that is away, and one that is away must go on counting.
 - **Known:** linuxBee stopped between a file's name and the table, and `files/` away at the very next start and sync: that copy counts as never made, and
   can be lost to another release.
+- **Known** (N-9b2): the same id encoded anew on the server while `files/` is away, then a second sync: the old copy is replaced by the new file, as
+  it would be with `files/` there.
 - (N-9b1 round 5) **What a copy is found again by** (album, disc, track, title, recording) changes only when the catalogue's song of its id is that
   very file, or there is no copy yet. A catalogue can still hold another server's words for that id (a `remote.db` with no address,
   its first pass held).
@@ -1215,3 +1217,33 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
 
 **Not in N-9b1:** a copy played by the engine, and the library kept out of `<data>/remote/` (N-9b2); the commands and the
 node (N-9c); the streamed copies.
+
+## RM-KEPT
+
+(N-9b2; design 14, section 4.5, and the rulings of 12-24.) What the rest of linuxBee does with the copies of RM-PIN.
+
+**Playing**
+- **A song with a whole copy is opened as that file,** by the source the engine has (RM-PLAY): the server down, its key not
+  read (a locked keyring), or refused, makes no difference, and nothing is asked of it, the prefetch of a next song included. It
+  is gapless and seekable as a local file is. Its tags and its length still come from the catalogue.
+- **The copy is asked for at every start of ffmpeg** (a play, a seek, a next file), so one that goes meanwhile is not
+  opened again: the song goes on from the server.
+- An answer that is not the absolute path of a file that is there is no copy: the relay's address, as before.
+- **A play of a copy is a play of the song:** counted and sent as RM-PLAYS says.
+
+**No file of the library**
+- **A kept copy is told by its place, and by nothing else:** a path in `kept/<64 lowercase hex digits>/files` (RM-PIN, where),
+  and that folder. No setting names it, so every profile's copies are known, and the command line knows them. **A
+  `kept.db` that is gone or damaged changes nothing:** the copies are then in no list, and must not become the library's.
+- **A folder `files` reached through a link** is the one it leads to: a link to `kept/<...>` or above is no way in.
+- **`claimsRemote` is true for it,** so every guard of RM-GUARD refuses it, with the same words: no tag is written, undone,
+  organised (out of the folder or into it), converted (from it or into it), trashed, or put in a local playlist, and the
+  library takes no row for it. This is the one absolute path that a guard refuses. `isRemote` stays false: it is no track.
+- **The search for music, the count of unreadable names, and the folder monitor** do not go into such a folder, whether a
+  parent is a library folder, or the folder itself is one, or a link to it is. So a fetch wakes no scan.
+- `Pins` (RM-PIN) is what writes and removes there; it asks no guard.
+
+**Known:** a link the owner makes to one copy, in a folder of his own, is a file of his folder: the guards look at the path
+they are given, not at where a link of a file leads.
+
+**Not in N-9b2:** the window's wiring and commands (N-9c).

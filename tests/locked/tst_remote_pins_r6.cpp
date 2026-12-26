@@ -484,6 +484,36 @@ private slots:
         }
     }
 
+    void aCopyThatIsAwayStillFollowsItsOwnFile()
+    {
+        // (N-9b2) The other side: files/ is away for the sync in which every song gets a new id, the files as they were. The copies go
+        // with their songs: when files/ is back they are given under the new ids, and none is fetched again.
+        Rig r;
+        QVERIFY(r.start());
+        recordingIds(r);
+        QVERIFY(r.syncAndTell());
+        QVERIFY(pinnedWhole(r));
+        const Away away(r);
+        QVERIFY(away.go());
+        r.fake.pre = [](const FakeSubsonic::Request &q) { return q.endpoint == QLatin1String("stream") ? -503 : 0; };
+        for (int i = 0; i < 6; ++i)
+            r.fake.songs[i].id = u'x' + r.fake.songs[i].id;
+        r.fake.changeListElsewhere(s(u"pl1"), { s(u"xs0"), s(u"xs4") });
+        QVERIFY(r.syncAndTell());
+        QVERIFY(!r.last.removalsHeld);
+        QTest::qWait(300);
+        r.pins.reset();
+        r.fake.pre = nullptr;
+        QVERIFY(away.back());
+        const int asked = r.streams();
+        startAgain(r);
+        QTRY_VERIFY(r.whole({ s(u"xs0"), s(u"xs1"), s(u"xs2") }));
+        QVERIFY(r.syncAndTell());
+        QTest::qWait(400);
+        QCOMPARE(r.streams(), asked);
+        QCOMPARE(r.in(r.files()).size(), 3);
+    }
+
     void aCopyOfNoKnownSizeGoesToNoOther()
     {
         // As above, and kept.db does not say what size the copies should have. That is not "any size": when files/ and the songs are

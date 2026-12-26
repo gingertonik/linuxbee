@@ -31,6 +31,12 @@ public:
     // that cannot be reached.
     void setServers(const QList<Server> &servers);
 
+    // RM-KEPT (N-9b2): the whole copy of a remote song on this computer, a file to open, or empty
+    // (the window's is Pins::localCopy). Set once, before the source is given to a backend; called
+    // from any thread, at every open and prefetch. With none set, every song goes to the relay.
+    using LocalCopy = std::function<QString(const QString &path)>;
+    void setLocalCopies(LocalCopy copies);
+
     QString open(const QString &path, QString *error) override;
     QString failure(const QString &opened) const override;
     void release(const QString &opened) override;
