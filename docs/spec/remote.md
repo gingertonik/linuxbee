@@ -1090,6 +1090,14 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
   same (case aside) or, one of them missing, the titles are. (N-9b1 round 5) And only when the copy is **the very same file** (its `size`):
   another release of the recording is another file, and Navidrome can put two releases under one album id. A song that has no copy yet
   may follow freely. Otherwise the copy stays, as of a song that left the server.
+- (N-9b1 round 6) **A copy that cannot be found just now is not one that never was.** `files/` may be away for a sync (its drive not mounted, the
+  folder moved). A song whose copy was named in `kept.db` and is not found is held to the size its copy should have, in the rule above and in the next
+  one; when that size is not known, to none. Only a song that never had a copy follows freely. `files/` deleted for good looks the same:
+  every pinned song the server has is fetched again.
+- **Known,** with `files/` deleted for good and the songs encoded anew under new ids: the old rows stay until the unpin, are said to have copies that stay,
+  though there are none, and count against the cap at a pin. A sync cannot tell that from a folder that is away, and one that is away must go on counting.
+- **Known:** linuxBee stopped between a file's name and the table, and `files/` away at the very next start and sync: that copy counts as never made, and
+  can be lost to another release.
 - (N-9b1 round 5) **What a copy is found again by** (album, disc, track, title, recording) changes only when the catalogue's song of its id is that
   very file, or there is no copy yet. A catalogue can still hold another server's words for that id (a `remote.db` with no address,
   its first pass held).
