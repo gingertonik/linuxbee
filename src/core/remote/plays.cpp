@@ -878,7 +878,8 @@ bool numberOrderLess(const QString &a, const QString &b)
 
 namespace detail {
 
-bool findAgain(const QSqlDatabase &db, const QString &songId, const SongKeys &keys, QString *found)
+std::optional<bool> findAgain(
+    const QSqlDatabase &db, const QString &songId, const SongKeys &keys, QString *found)
 {
     Row row;
     row.songId = songId;
@@ -889,7 +890,10 @@ bool findAgain(const QSqlDatabase &db, const QString &songId, const SongKeys &ke
     row.track = keys.track;
     row.title = keys.title;
     row.mbid = keys.mbid;
-    if (lookFor(db, &row) != Found::Again)
+    const Found outcome = lookFor(db, &row);
+    if (outcome == Found::Failed)
+        return std::nullopt;
+    if (outcome != Found::Again)
         return false;
     *found = row.songId;
     return true;

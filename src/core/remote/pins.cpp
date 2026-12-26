@@ -59,7 +59,8 @@ constexpr qint64 kFloor = 64 * 1024; // the least a fetch brings in kFloorLimits
 constexpr int kFloorLimits = 3;
 constexpr qint64 kLongestWait = 60 * 60 * 1000; // a song's, after it broke off again and again
 constexpr int kWriteBusyMs = 500; // on the window's thread: a short wait for another writer
-constexpr int kReadBusyMs = 2000;
+constexpr int kReadBusyMs = 500;
+constexpr int kAudioBusyMs = 50; // localCopy: the stream is taken when the list is not free
 
 std::atomic<int> nextConnection { 0 };
 
@@ -183,16 +184,6 @@ public:
         return ::openat(m_fd, QFile::encodeName(name).constData(),
             O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     }
-    // rename(2) into `to`. True too when there is nothing at `from` (it was moved before).
-    bool move(const QString &from, const Folder &to, const QString &as) const
-    {
-        if (!ok() || !to.ok() || !ownName(from) || !ownName(as))
-            return false;
-        return ::renameat(m_fd, QFile::encodeName(from).constData(), to.m_fd,
-                   QFile::encodeName(as).constData())
-            == 0
-            || errno == ENOENT;
-    }
     bool rename(const QString &from, const QString &to) const
     {
         return ok() && ownName(from) && ownName(to)
@@ -231,7 +222,7 @@ bool makeFolders(const QString &folder)
 class Db {
 public:
     enum Mode { Read, Write, Create };
-    Db(const QString &path, Mode mode)
+    Db(const QString &path, Mode mode, int readBusyMs = kReadBusyMs)
         : m_name(QStringLiteral("linuxbee-remote-pins-%1").arg(nextConnection.fetch_add(1)))
     {
         if (!QFileInfo::exists(path)) {
@@ -248,7 +239,7 @@ public:
         QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), m_name);
         db.setDatabaseName(path);
         db.setConnectOptions(mode == Read
-                ? QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=%1").arg(kReadBusyMs)
+                ? QStringLiteral("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=%1").arg(readBusyMs)
                 : QStringLiteral("QSQLITE_BUSY_TIMEOUT=%1").arg(kWriteBusyMs));
         m_added = true;
         m_ok = db.open();
@@ -427,6 +418,36 @@ bool holdsNames(const QString &files)
     return found;
 }
 
+// The bytes of linuxBee's own files in files/, by their names, half copies or not; nothing when it
+// cannot be listed. A files/ that is a link is not looked into.
+std::optional<qint64> bytesOfNames(const QString &files, bool halfCopies)
+{
+    const QByteArray path = QFile::encodeName(files);
+    struct stat at { };
+    if (::lstat(path.constData(), &at) != 0)
+        return errno == ENOENT ? std::optional<qint64>(0) : std::nullopt;
+    if (!S_ISDIR(at.st_mode))
+        return 0;
+    DIR *folder = ::opendir(path.constData());
+    if (!folder)
+        return std::nullopt;
+    qint64 sum = 0;
+    errno = 0;
+    while (const dirent *entry = ::readdir(folder)) {
+        const QString name = QFile::decodeName(entry->d_name);
+        if (ownName(name) && (halfCopies || !name.endsWith(QLatin1String(".part")))) {
+            if (::fstatat(::dirfd(folder), entry->d_name, &at, AT_SYMLINK_NOFOLLOW) != 0)
+                break;
+            if (S_ISREG(at.st_mode))
+                sum = std::min(sum + std::min(qint64(at.st_size), kMost), kMost);
+        }
+        errno = 0;
+    }
+    const bool all = errno == 0;
+    ::closedir(folder);
+    return all ? std::optional(sum) : std::nullopt;
+}
+
 // "Nothing is kept" and "it cannot be told" are two answers.
 struct Look {
     enum State { Nothing, Kept, Unread };
@@ -532,6 +553,27 @@ std::optional<QHash<QString, Song>> songsOf(
     return songs;
 }
 
+// Whether a sync of this address stored the catalogue: under a name given again it is another
+// server's until then.
+enum class Whose { Own, NotOwn, Unread };
+
+Whose whoseIs(Db &catalogue, const QUrl &address)
+{
+    const auto table = catalogue.rows(QStringLiteral(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'catalogue_for'"));
+    if (!table)
+        return Whose::Unread;
+    if (table->isEmpty())
+        return Whose::NotOwn;
+    const auto rows = catalogue.rows(QStringLiteral("SELECT address FROM catalogue_for"));
+    if (!rows)
+        return Whose::Unread;
+    return rows->size() == 1
+            && rows->first().first().toString() == detail::serverAddressKey(address)
+        ? Whose::Own
+        : Whose::NotOwn;
+}
+
 // The songs an album or a list holds in the catalogue, in order, each once.
 std::optional<QStringList> listed(Db &db, Pins::Kind kind, const QString &id)
 {
@@ -633,6 +675,7 @@ struct Pins::Private {
     qint64 floorMark = 0; // the bytes that had come at its last look
     bool cannotSaid = false; // once a run: a copy could not be made or take its name
     bool unreadSaid = false; // once a run: a list could not be read
+    bool roomSaid = false; // once a run: a sync did not take new songs, the room not known
     QSet<QString> unread; // places whose list could not be read at the last look
     QList<Server> refused; // RM-AUTH
     bool fullSaid = false;
@@ -654,6 +697,22 @@ struct Pins::Private {
         return places.value(key);
     }
 
+    // Empty for a server that was not given.
+    QUrl addressOf(const QString &key) const
+    {
+        QUrl address;
+        for (const Server &server : servers) {
+            if (server.key == key)
+                address = server.address;
+        }
+        return address;
+    }
+
+    static QString roomWords(const QString &where)
+    {
+        return Pins::tr("The room the kept songs take could not be read: %1").arg(where);
+    }
+
     static bool same(const Server &a, const Server &b)
     {
         return a.key == b.key && a.address == b.address && a.apiKey == b.apiKey;
@@ -664,34 +723,85 @@ struct Pins::Private {
             [&server](const Server &other) { return same(other, server); });
     }
 
-    // Every address's totals but `without`'s, those of removed servers too; nothing when one
-    // could not be read.
-    std::optional<Totals> totals(const QString &without = { }) const
+    // The folders of all addresses, those of removed servers too; nothing when kept/ cannot be
+    // listed.
+    std::optional<QStringList> allPlaces() const
     {
         static const QRegularExpression named(QStringLiteral("\\A[0-9a-f]{64}\\z"));
         const QDir kept(keptFolder());
         if (kept.exists() && !kept.isReadable())
             return std::nullopt;
-        Totals all;
+        QStringList all;
         const QStringList names = kept.entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot);
         for (const QString &name : names) {
-            const QString place = keptFolder() + u'/' + name;
-            if (!named.match(name).hasMatch() || place == without)
+            if (named.match(name).hasMatch())
+                all.append(keptFolder() + u'/' + name);
+        }
+        return all;
+    }
+
+    // Every address's totals but `without`'s; nothing when they cannot be told, and then `where`
+    // says whose: the host of a server in the settings, else a folder. A removed server's list that
+    // cannot be read is nobody's to put right: its files are counted.
+    std::optional<Totals> totals(const QString &without = { }, QString *where = nullptr) const
+    {
+        const auto cannot = [this, where](const QString &place, const QString &folder) {
+            if (where) {
+                *where = folder;
+                for (const Server &server : servers) {
+                    if (safeKey(server.key) && placeFor(server) == place)
+                        *where = server.address.host();
+                }
+            }
+            return std::nullopt;
+        };
+        const auto folders = allPlaces();
+        if (!folders)
+            return cannot({ }, keptFolder());
+        Totals all;
+        for (const QString &place : *folders) {
+            if (place == without)
                 continue;
             const Look look = lookAt(place);
             if (look.state == Look::Nothing)
                 continue;
-            if (look.state == Look::Unread)
-                return std::nullopt;
-            Db db(listPath(place), Db::Read);
-            const auto one = totalsOf(db);
-            if (!one)
-                return std::nullopt;
+            std::optional<Totals> one;
+            if (look.state == Look::Kept) {
+                Db db(listPath(place), Db::Read);
+                one = totalsOf(db);
+            }
+            if (!one) {
+                const bool listed = std::any_of(
+                    servers.cbegin(), servers.cend(), [this, &place](const Server &server) {
+                        return safeKey(server.key) && placeFor(server) == place;
+                    });
+                const auto bytes = listed ? std::nullopt : bytesOfNames(filesPath(place), true);
+                if (!bytes)
+                    return cannot(place, filesPath(place));
+                one = Totals { *bytes, 0, *bytes };
+            }
             all.used = added(all.used, one->used);
             all.pending = added(all.pending, one->pending);
             all.held = added(all.held, one->held);
         }
         return all;
+    }
+
+    // What the copies of all addresses take, by their files alone: no list is opened, so one that
+    // is held or damaged holds nothing up. Nothing when a files/ cannot be listed.
+    std::optional<qint64> bytesInFiles() const
+    {
+        const auto folders = allPlaces();
+        if (!folders)
+            return std::nullopt;
+        qint64 sum = 0;
+        for (const QString &place : *folders) {
+            const auto one = bytesOfNames(filesPath(place), false);
+            if (!one)
+                return std::nullopt;
+            sum = added(sum, *one);
+        }
+        return sum;
     }
 
     qint64 room(const QString &folder) const
@@ -856,6 +966,7 @@ void Pins::Private::next()
         return;
     }
     QString noRoom; // a server with a song the drive has no room for
+    std::optional<qint64> inFiles; // told once, before the first fetch that adds
     const QList<Server> now = servers; // said() may change them
     for (const Server &server : now) {
         const QString key = server.key;
@@ -890,10 +1001,10 @@ void Pins::Private::next()
         {
             Db db(listPath(place), Db::Read);
             rows = db.rows(
-                QStringLiteral("SELECT songId, file, next, suffix, want FROM kept_songs s "
+                QStringLiteral("SELECT songId, file, next, suffix, want, have FROM kept_songs s "
                                "WHERE gone = 0 AND want > 0 AND have <> want AND ")
                     + kHeld + QStringLiteral(" ORDER BY rowid"),
-                { }, 5);
+                { }, 6);
             why = db.error();
         }
         if (!rows) {
@@ -934,6 +1045,16 @@ void Pins::Private::next()
         const qint64 spare = room(filesPath(place));
         for (const QVariantList &row : std::as_const(*rows)) {
             const qint64 want = row.at(4).toLongLong();
+            // RM-PIN: no fetch passes the cap, whatever could not be counted when it was taken on
+            const qint64 more = want - row.at(5).toLongLong();
+            if (more > 0) {
+                if (!inFiles)
+                    inFiles = bytesInFiles();
+                if (!inFiles)
+                    return kick(retryMs);
+                if (more > cap - *inFiles)
+                    continue; // asked again at the next unpin, sync or start
+            }
             if (want > spare) {
                 if (noRoom.isEmpty())
                     noRoom = key;
@@ -1344,19 +1465,35 @@ bool Pins::pin(const QString &serverKey, Kind kind, const QString &id, QString *
         std::optional<QStringList> members;
         std::optional<QHash<QString, Song>> songs;
         {
-            Db catalogue(d->cataloguePath(serverKey), Db::Read);
-            catalogue.run(QStringLiteral("BEGIN")); // one state of it
+            const auto unreadNow
+                = [&] { return refuse(tr("Navidrome's catalogue could not be read just now.")); };
+            const QString path = d->cataloguePath(serverKey);
+            if (!QFileInfo::exists(path))
+                return refuse(unknown);
+            Db catalogue(path, Db::Read);
+            if (!catalogue.run(QStringLiteral("BEGIN"))) // one state of it
+                return unreadNow();
+            const Whose whose = whoseIs(catalogue, d->addressOf(serverKey));
+            if (whose == Whose::Unread)
+                return unreadNow();
+            if (whose == Whose::NotOwn)
+                return refuse(tr("Navidrome's catalogue has not been read from this address yet."));
             const auto found = catalogue.rows(kind == Kind::Album
                     ? QStringLiteral("SELECT name, artist FROM albums WHERE id = ?")
                     : QStringLiteral("SELECT name, '' FROM playlists WHERE id = ?"),
                 { id }, 2);
-            if (!found || found->isEmpty())
+            if (!found)
+                return unreadNow();
+            if (found->isEmpty())
                 return refuse(unknown);
             named = found->first();
             members = listed(catalogue, kind, id);
-            songs = songsOf(catalogue);
+            if (members)
+                songs = songsOf(catalogue);
+            if (!members || !songs)
+                return unreadNow();
         }
-        if (!members || !songs || songs->isEmpty())
+        if (songs->isEmpty())
             return refuse(unknown);
         if (!makeFolders(place))
             return refuse(tr("The folder for kept songs cannot be used."));
@@ -1365,9 +1502,10 @@ bool Pins::pin(const QString &serverKey, Kind kind, const QString &id, QString *
             return refuse(tr("The folder for kept songs is a link, and is not used."));
         if (!folder.ok())
             return refuse(tr("The folder for kept songs cannot be used."));
-        const auto others = d->totals(place);
+        QString where;
+        const auto others = d->totals(place, &where);
         if (!others)
-            return refuse(tr("The room the kept songs take could not be read."));
+            return refuse(Private::roomWords(where));
         Db db(listPath(place), Db::Create);
         const auto cannot
             = [&] { return refuse(tr("The kept songs could not be written: %1").arg(db.error())); };
@@ -1509,7 +1647,7 @@ QString Pins::localCopy(const QString &path) const
     const QString place = d->placeOf(song->first);
     if (place.isEmpty())
         return { };
-    Db db(listPath(place), Db::Read);
+    Db db(listPath(place), Db::Read, kAudioBusyMs);
     const auto rows = db.rows(QStringLiteral("SELECT file, have, (SELECT address FROM kept_for) "
                                              "FROM kept_songs WHERE songId = ? AND have > 0"),
         { song->second }, 3);
@@ -1556,11 +1694,14 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
     const bool proof = report.completed && !report.removalsHeld && report.songs > 0;
     int newlyGone = 0;
     int unfit = 0;
+    int notTaken = 0; // the room is not known
+    QString where; // whose list kept it from being known
     QStringList resized; // their waits begin anew
     {
         // read in one state; one that is missing, held or without a song is no news
         Db catalogue(d->cataloguePath(serverKey), Db::Read);
-        if (!catalogue.run(QStringLiteral("BEGIN")))
+        if (!catalogue.run(QStringLiteral("BEGIN"))
+            || whoseIs(catalogue, d->addressOf(serverKey)) != Whose::Own)
             return;
         const auto songs = songsOf(catalogue);
         const auto albums
@@ -1571,9 +1712,8 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
             return;
         d->verify(place);
         Db db(listPath(place), Db::Write);
-        const auto others = d->totals(place);
-        if (!others)
-            return;
+        // Nothing: the room is not known, and none is taken. What needs none goes on.
+        const auto others = d->totals(place, &where);
         Change change(db);
         if (!change.open())
             return;
@@ -1581,8 +1721,8 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
         // 1. the ids that vanished, matched again; what is not found keeps its copy
         const auto kept = db.rows(
             QStringLiteral("SELECT songId, albumId, album, albumArtist, disc, track, title, mbid, "
-                           "said FROM kept_songs"),
-            { }, 9);
+                           "said, have FROM kept_songs"),
+            { }, 10);
         if (!kept)
             return;
         QSet<QString> ids;
@@ -1595,13 +1735,17 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
         QHash<QString, QString> again;
         for (const QVariantList &row : *kept) {
             const QString was = row.at(0).toString();
-            if (songs->contains(was))
+            // a pass that held its removals took no id away: there is nothing to follow
+            if (!proof || songs->contains(was))
                 continue;
             const detail::SongKeys keys { row.at(1), row.at(2), row.at(3), row.at(4), row.at(5),
                 row.at(6), row.at(7) };
             QString found;
+            const auto matched = detail::findAgain(catalogue.handle(), was, keys, &found);
+            if (!matched)
+                return; // a look that failed is not "no"
             // a song another copy already has is not taken for this one
-            if (!detail::findAgain(catalogue.handle(), was, keys, &found) || ids.contains(found))
+            if (!*matched || ids.contains(found))
                 continue;
             const Song song = songs->value(found);
             const QString theirs = song.mbid.toString();
@@ -1609,6 +1753,10 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
             if (theirs.isEmpty() || ours.isEmpty() ? song.title.toString() != row.at(6).toString()
                                                    : theirs.compare(ours, Qt::CaseInsensitive) != 0)
                 continue; // another recording
+            // a copy that is there goes only to the very same file, or within its album
+            const qint64 have = row.at(9).toLongLong();
+            if (have > 0 && song.size != have && song.albumId.toString() != row.at(1).toString())
+                continue;
             again.insert(was, found);
             ids.insert(found);
         }
@@ -1616,8 +1764,7 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
             QStringLiteral("SELECT m.kind, m.id, m.songId, s.gone, s.want FROM kept_members m "
                            "JOIN kept_songs s ON s.songId = m.songId"),
             { }, 5);
-        const auto pinned = db.rows(
-            QStringLiteral("SELECT id, name, artist FROM kept_pins WHERE kind = 0"), { }, 3);
+        const auto pinned = db.rows(QStringLiteral("SELECT id FROM kept_pins WHERE kind = 0"));
         if (!held || !pinned)
             return;
         QHash<QString, const QVariantList *> albumRows;
@@ -1630,16 +1777,16 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
             if (row.at(0).toInt() == int(Kind::Album))
                 ofAlbum[row.at(1).toString()].append(&row);
         }
-        // An album that is not there has another id only when its songs all moved to one album: one
-        // of its name and artist, or the very same files. Else it is gone, and keeps everything.
+        // An album that is not there has another id only when its songs all moved to one album,
+        // each under its own id or as the very same file. Never by name or artist: another release
+        // has both. Else it is gone, and keeps everything.
         QHash<QString, QString> albumNow;
         for (const QVariantList &pin : *pinned) {
             const QString id = pin.at(0).toString();
-            if (albumRows.contains(id))
+            if (!proof || albumRows.contains(id))
                 continue;
             QSet<QString> theirs;
-            bool present = true; // every song that was there at the last sync has moved
-            bool same = true; // every song has, and is as long as it was
+            bool same = true; // every song has moved, by its own id or as the very same file
             int moved = 0;
             const auto its = ofAlbum.value(id);
             for (const QVariantList *row : its) {
@@ -1647,26 +1794,23 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
                 const auto song = songs->constFind(songs->contains(was) ? was : again.value(was));
                 if (song == songs->constEnd()) {
                     same = false;
-                    present = present && row->at(3).toInt() != 0;
                     continue;
                 }
                 ++moved;
-                same = same && song->size == row->at(4).toLongLong();
+                same = same && (songs->contains(was) || song->size == row->at(4).toLongLong());
                 theirs.insert(song->albumId.toString());
             }
             if (!moved || theirs.size() != 1)
                 continue;
             const QVariantList *album = albumRows.value(*theirs.cbegin());
-            if (album
-                && (same
-                    || (present && album->at(1).toString() == pin.at(1).toString()
-                        && album->at(2).toString() == pin.at(2).toString())))
+            if (album && same)
                 albumNow.insert(id, album->at(0).toString());
         }
         QSet<QString> wasPinned; // by the id each has after step 1
         for (auto it = holders.keyBegin(); it != holders.keyEnd(); ++it)
             wasPinned.insert(*it);
         QHash<QString, QSet<QString>> listNow;
+        bool lookFailed = false; // the songs of a list that could not be read are not "none"
         const auto holdsNow = [&](const std::pair<int, QString> &pin, const QString &song) {
             if (pin.first == int(Kind::Album)) {
                 const QString id = albumNow.value(pin.second, pin.second);
@@ -1674,9 +1818,12 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
             }
             auto list = listNow.constFind(pin.second);
             if (list == listNow.constEnd()) {
-                const QStringList its
-                    = listed(catalogue, Kind::Playlist, pin.second).value_or(QStringList());
-                list = listNow.insert(pin.second, QSet<QString>(its.cbegin(), its.cend()));
+                const auto its = listed(catalogue, Kind::Playlist, pin.second);
+                if (!its) {
+                    lookFailed = true;
+                    return false;
+                }
+                list = listNow.insert(pin.second, QSet<QString>(its->cbegin(), its->cend()));
             }
             return list->contains(song);
         };
@@ -1687,9 +1834,12 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
             if (!songs->contains(was)) {
                 const QString found = again.value(was);
                 const auto pins = holders.value(was);
-                if (found.isEmpty() || pins.isEmpty()
-                    || !std::all_of(pins.cbegin(), pins.cend(),
-                        [&](const auto &pin) { return holdsNow(pin, found); })) {
+                const bool follows = !found.isEmpty() && !pins.isEmpty()
+                    && std::all_of(pins.cbegin(), pins.cend(),
+                        [&](const auto &pin) { return holdsNow(pin, found); });
+                if (lookFailed)
+                    return;
+                if (!follows) {
                     if (!proof)
                         continue;
                     newlyGone += row.at(8).toInt() || pins.isEmpty() ? 0 : 1;
@@ -1823,8 +1973,8 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
             { }, 4);
         if (!own || !members)
             return;
-        qint64 left = d->cap - own->used - others->used;
-        qint64 spare = d->room(filesPath(place)) - own->pending - others->pending;
+        qint64 left = others ? d->cap - own->used - others->used : 0;
+        qint64 spare = others ? d->room(filesPath(place)) - own->pending - others->pending : 0;
         QSet<QString> seen;
         for (const QVariantList &row : *members) {
             const QString id = row.at(0).toString();
@@ -1840,7 +1990,7 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
                 - (rowed ? std::clamp<qint64>(std::max(want, row.at(3).toLongLong()), 0, kMost)
                          : 0);
             if (more > 0 && (more > left || song->size > spare)) {
-                ++unfit;
+                ++(others ? unfit : notTaken);
                 continue;
             }
             if (rowed && want > 0)
@@ -1875,6 +2025,10 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
         emit said(serverKey, goneWords(newlyGone));
     if (unfit > 0)
         emit said(serverKey, unfitWords(unfit));
+    if (notTaken > 0 && !d->roomSaid) {
+        d->roomSaid = true;
+        emit said(serverKey, tr("New songs are not kept. %1").arg(Private::roomWords(where)));
+    }
     emit changed(serverKey);
 }
 

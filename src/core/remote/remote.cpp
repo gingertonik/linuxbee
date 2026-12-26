@@ -269,8 +269,9 @@ struct Catalogue::Private {
     // RM-SYNC: one transaction; nothing stored on any failure. `removed` counts songs;
     // `playlistsRemoved` counts playlists removed or emptied. (round 4) `hold`: write what was read
     // and remove nothing (no song, album or playlist); a playlist that was read is replaced.
-    bool store(
-        const Everything &all, bool hold, int *removed, int *playlistsRemoved, QString *error);
+    // `address` (its key) is written with them: whose catalogue it is (RM-STORE).
+    bool store(const Everything &all, const QString &address, bool hold, int *removed,
+        int *playlistsRemoved, QString *error);
 };
 
 namespace {
@@ -402,8 +403,8 @@ void Catalogue::Private::close()
     connection.clear();
 }
 
-bool Catalogue::Private::store(
-    const Everything &all, bool hold, int *removed, int *playlistsRemoved, QString *error)
+bool Catalogue::Private::store(const Everything &all, const QString &address, bool hold,
+    int *removed, int *playlistsRemoved, QString *error)
 {
     auto fail = [&](const QString &words) {
         if (error)
@@ -423,6 +424,31 @@ bool Catalogue::Private::store(
         return undo(
             QStringLiteral("The catalogue could not be written: ") + query.lastError().text());
     };
+
+    // Whose file this is. Made here and not at the open, which must not begin to need a write.
+    bool marked = false; // this address is written
+    bool another = false; // another's is
+    {
+        QSqlQuery query(db);
+        if (!query.exec(
+                QStringLiteral("CREATE TABLE IF NOT EXISTS catalogue_for (address TEXT NOT NULL)"))
+            || !query.exec(QStringLiteral("SELECT address FROM catalogue_for")))
+            return broke(query);
+        while (query.next()) {
+            marked = query.value(0).toString() == address;
+            another = !marked;
+        }
+    }
+    // Another server's songs are not this one's to hold back: a server whose every pass is held
+    // would never have a catalogue of its own. A file with no address is this address's own. The
+    // queue is not touched.
+    if (hold && another) {
+        for (const char *table : { "songs", "albums", "playlists", "playlist_songs" }) {
+            QSqlQuery query(db);
+            if (!query.exec(QStringLiteral("DELETE FROM ") + QLatin1String(table)))
+                return broke(query);
+        }
+    }
 
     // The songs: what was there, then each song as read, then the ones not seen again.
     QSet<QString> before;
@@ -576,6 +602,15 @@ bool Catalogue::Private::store(
                     return broke(entry);
             }
         }
+    }
+    if (!marked) {
+        QSqlQuery query(db);
+        if (!query.exec(QStringLiteral("DELETE FROM catalogue_for"))
+            || !query.prepare(QStringLiteral("INSERT INTO catalogue_for (address) VALUES (?)")))
+            return broke(query);
+        query.addBindValue(address);
+        if (!query.exec())
+            return broke(query);
     }
     // RM-RATE: a change still waiting is the owner's latest act, whatever the server said.
     QString why;
@@ -1479,7 +1514,9 @@ void Sync::Private::finish()
     // nothing is removed.
     const bool hold = qint64(seenSongs.size()) < firstScan.count;
     Catalogue::Private *held = privateOf(catalogue);
-    if (!held || !held->store(read, hold, &removed, &playlistsRemoved, &error))
+    if (!held
+        || !held->store(read, detail::serverAddressKey(server.address), hold, &removed,
+            &playlistsRemoved, &error))
         return end(error.isEmpty() ? QStringLiteral("The catalogue is not open.") : error);
     running = false;
     SyncReport report;

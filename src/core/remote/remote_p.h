@@ -7,6 +7,7 @@
 #include <QUrl>
 #include <QVariant>
 
+#include <optional>
 #include <utility>
 
 // What the Sync (remote.cpp) and the Check (servers.cpp) share, so that RM-AUTH, RM-ONLY, RM-HTTP
@@ -41,8 +42,10 @@ struct SongKeys {
 };
 
 // RM-PLAYS, a vanished id: the one song of this catalogue the keys name. False when the id is still
-// there, when nothing fits, or when more than one does. Defined in plays.cpp.
-bool findAgain(const QSqlDatabase &db, const QString &songId, const SongKeys &keys, QString *found);
+// there, when nothing fits, or when more than one does; nothing when a look failed, which is no
+// news (RM-LOOK). Defined in plays.cpp.
+std::optional<bool> findAgain(
+    const QSqlDatabase &db, const QString &songId, const SongKeys &keys, QString *found);
 
 // Scheme, host, port and path, a trailing "/" aside: what makes two addresses one server
 // (carrying). Defined in plays.cpp.
