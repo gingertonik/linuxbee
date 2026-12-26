@@ -729,7 +729,7 @@ void RemotePinsR4Test::aLookThatFailsIsNoNews()
         r.pins->catalogueSynced(s(u"n1"), r.last);
         refuse = nullptr;
         for (const QList<QVariant> &each : std::as_const(said))
-            QVERIFY2(!each.at(1).toString().contains(s(u"no longer on the server")), at.constData());
+            QVERIFY2(!each.at(1).toString().contains(s(u"gone from the server")), at.constData());
         for (const QString &id : { s(u"s0"), s(u"s1"), s(u"s2"), s(u"s4") })
             QVERIFY2(r.whole({ id }) || r.whole({ u'x' + id }), (at + ": " + id.toUtf8()).constData());
         r.pins->catalogueSynced(s(u"n1"), r.last);

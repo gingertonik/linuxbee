@@ -406,8 +406,8 @@ void RemotePinsTest::theWordsSayTheRoom()
     QCOMPARE(Pins::capWords(1, 0, 20000000000), s(u"This needs 1 MB, and 0 MB of the 20.0 GB for kept songs is left."));
     QCOMPARE(Pins::driveWords(3000000000, 2999999999), s(u"This needs 3.0 GB, and the disk has 2.9 GB to spare."));
     QCOMPARE(Pins::driveWords(5000000, -7), s(u"This needs 5 MB, and the disk has 0 MB to spare."));
-    QCOMPARE(Pins::goneWords(1), s(u"1 kept song is no longer on the server"));
-    QCOMPARE(Pins::goneWords(2), s(u"2 kept songs are no longer on the server"));
+    QCOMPARE(Pins::goneWords(1), s(u"1 kept song is gone from the server or was replaced there. Its copy stays until you unpin it."));
+    QCOMPARE(Pins::goneWords(2), s(u"2 kept songs are gone from the server or were replaced there. Their copies stay until you unpin them."));
     QCOMPARE(Pins::unfitWords(1), s(u"1 song of a pinned list does not fit, and is not kept"));
     QCOMPARE(Pins::unfitWords(3), s(u"3 songs of pinned lists do not fit, and are not kept"));
     QCOMPARE(Pins::fullWords(), s(u"The disk is full: pinned songs are not being fetched."));
@@ -453,8 +453,11 @@ void RemotePinsTest::aVanishedIdIsFollowed()
     r.setAudio(2, 65000, 'M');
     QVERIFY(r.syncAndTell());
     QTRY_COMPARE(r.copyOf(s(u"new2")), r.fake.songs[2].audio);
-    QCOMPARE(r.in(r.files()).size(), 3);
-    QVERIFY(said.isEmpty());
+    // (N-9b1 round 5) another size is another file: fetched beside the old copy, which stays until the unpin
+    QCOMPARE(r.in(r.files()).size(), 4);
+    QVERIFY(!r.pins->localCopy(r.uri(s(u"s2"))).isEmpty());
+    QCOMPARE(said.size(), 1);
+    QCOMPARE(said.first().at(1).toString(), Pins::goneWords(1));
 }
 
 void RemotePinsTest::aRenumberedAlbumIsFollowed()

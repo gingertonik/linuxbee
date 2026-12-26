@@ -1087,16 +1087,21 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
 - **A vanished id** is looked for as RM-PLAYS and RM-MBID do. (N-9b1 round 2) **A match alone never gives a copy away:** a song
   whose drive is not mounted on the server has vanished too, and the same recording on another album then fits it. The copy
   becomes the found song's only when every pin that holds the song now holds the found one, and the recording ids are the
-  same (case aside) or, one of them missing, the titles are. (N-9b1 round 4) And when the copy is **the very same file** (its `size`) or the
-  found song is **of the same album** (its id): another release of the recording is another file. Then nothing is fetched unless
-  the `size` differs. Otherwise the copy stays, as of a song that left the server.
+  same (case aside) or, one of them missing, the titles are. (N-9b1 round 5) And only when the copy is **the very same file** (its `size`):
+  another release of the recording is another file, and Navidrome can put two releases under one album id. A song that has no copy yet
+  may follow freely. Otherwise the copy stays, as of a song that left the server.
+- (N-9b1 round 5) **What a copy is found again by** (album, disc, track, title, recording) changes only when the catalogue's song of its id is that
+  very file, or there is no copy yet. A catalogue can still hold another server's words for that id (a `remote.db` with no address,
+  its first pass held).
 - (N-9b1 round 4) **An album is never followed by its name,** not with its artist either: two releases of one album have both, and one of
   them may be away on the server for a while. Only when all its songs moved to one album, each under its own id or as the very same file (its
   `size`). **Known:** an album whose ids and sizes both changed (moved and re-tagged between two scans) is marked `gone`, keeps its
-  copies, and is pinned anew by hand. A song of a pinned list, moved and re-tagged so, is fetched, and its old copy stays until the unpin.
+  copies, and is pinned anew by hand. (N-9b1 round 5) Any song that was both renumbered and changed in `size` is fetched, and its old copy stays until
+  the unpin: a pinned library moved and re-tagged between two scans takes up to twice its room till then, and near the cap the new songs
+  wait (said). Room is lost and no copy; an unpin and a new pin gives it back.
   The same for every song whose id changed, for an owner who sees only part of Navidrome's libraries: all his passes are held.
-- **A song that left the server** and is not found again **keeps its copy** until its pin goes, and is said once: `1 kept
-  song is no longer on the server`. Navidrome (read in v0.65.0) leaves a song whose file is missing out of its answers and
+- **A song that left the server** and is not found again **keeps its copy** until its pin goes, and is said once: (N-9b1 round 5)
+  `1 kept song is gone from the server or was replaced there. Its copy stays until you unpin it.` Navidrome (read in v0.65.0) leaves a song whose file is missing out of its answers and
   its count alike, so a drive not mounted there looks like a whole, honest sync with fewer songs: just when the copies are
   wanted most. When the song comes back its copy is there, and nothing is fetched.
 - **A sync removes a copy** only when its song is still on the server and no pin holds it any more: it was taken out of a
@@ -1126,6 +1131,10 @@ computer, by `Pins`: the pin, and a whole copy of each of its songs.
 - (N-9b1 round 4) **No fetch passes the cap:** what was not counted (a removed server's pins, its list not read) waits for room when it is back.
   That is told before each fetch by the sizes of the files alone, all servers': no list is opened for it, so one that is held or damaged
   holds no other server's songs up. Half copies do not count; copies that no list names do, here. When a `files/` cannot be listed, nothing is fetched, and it is asked again after the wait.
+  (N-9b1 round 5) The file a song's fetch replaces does not count against it, damaged or not.
+- (N-9b1 round 5) **What keeps pinned songs from being fetched is said, once a run each:** the cap, when nothing else is left to fetch: `The room for
+  kept songs is used up: pinned songs are not being fetched.`; a `files/` that cannot be listed or used, with that folder: `Pinned songs are not being
+  fetched. The room the kept songs take could not be read: ...`. A changed cap asks for the next fetch at once.
 - (N-9b1 round 4) **A held file is not waited for long:** a copy asked for by the audio side, some 50 ms, then the stream is taken; on the
   window's thread half a second, once a file and not at each read.
 - **Known:** the cap can be passed when the folder of one address alone is on a drive that is away; a `kept.db` changed by hand; two

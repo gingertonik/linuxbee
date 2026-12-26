@@ -64,7 +64,9 @@ public:
     static QString capWords(qint64 need, qint64 left, qint64 cap);
     // "This needs 3.1 GB, and the disk has 1.2 GB to spare."
     static QString driveWords(qint64 need, qint64 spare);
-    // "1 kept song is no longer on the server", "2 kept songs are no longer on the server".
+    // "1 kept song is gone from the server or was replaced there. Its copy stays until you unpin
+    // it.", "2 kept songs are gone from the server or were replaced there. Their copies stay until
+    // you unpin them."
     static QString goneWords(int count);
     // "1 song of a pinned list does not fit, and is not kept", "2 songs of pinned lists do not fit,
     // and are not kept".
