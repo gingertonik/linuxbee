@@ -669,7 +669,7 @@ private slots:
         QCOMPARE(sent, 1);
         QCOMPARE(copies(r), 2);
         QCOMPARE(said.size(), 1);
-        QCOMPARE(said.first().at(1).toString(), s(u"\"Copy\" was made 2 times on Navidrome: the first answer came too late. Delete the ones you do not want."));
+        QCOMPARE(said.first().at(1).toString(), s(u"\"Copy\" was made on Navidrome. Another new list of that name is there too: look which one you want to keep."));
     }
 
     void hisOwnListOfThatNameIsNoCopy_data()

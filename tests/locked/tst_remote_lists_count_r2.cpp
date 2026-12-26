@@ -663,6 +663,106 @@ private slots:
         QCOMPARE(wordsOf(said), QStringList());
     }
 
+    void aRestartBetweenTwoSendsForgetsNoCopy_data()
+    {
+        QTest::addColumn<int>("how");
+        QTest::newRow("the copy was made, another list is beside it") << 0;
+        QTest::newRow("not made: sent again, and both come") << 1;
+        QTest::newRow("made, and nothing beside it") << 2;
+    }
+    void aRestartBetweenTwoSendsForgetsNoCopy()
+    {
+        // (HELD-PLAYS) The answer to the first send is lost, and linuxBee is closed and started. It does not know then how often the copy
+        // was sent: what is there is found, no third is made, and two lists of the name are never left unsaid.
+        QFETCH(int, how);
+        Rig r;
+        QVERIFY(r.start());
+        r.plays->setServers({ r.server() });
+        int sent = 0;
+        r.fake.pre = [&](const FakeSubsonic::Request &q) {
+            if (q.endpoint != QLatin1String("createPlaylist"))
+                return 0;
+            if (++sent == 1) {
+                if (how != 1)
+                    putList(r, s(u"ours"), s(u"Copy"), { s(u"s3") });
+                if (how == 0)
+                    putList(r, s(u"his"), s(u"Copy"), { s(u"s1") });
+            } else {
+                putList(r, s(u"first"), s(u"Copy"), { s(u"s3") });
+                putList(r, s(u"second"), s(u"Copy"), { s(u"s3") });
+            }
+            return -504;
+        };
+        QVERIFY(r.plays->copyToServer(s(u"n1"), s(u"Copy"), { track(4) }));
+        QTRY_COMPARE(sent, 1);
+        QTest::qWait(60); // in the wait
+        r.make();
+        QSignalSpy said(r.plays.get(), &Plays::listNotSent);
+        r.plays->setServers({ r.server() });
+        r.plays->sendWaiting();
+        QTRY_VERIFY_WITH_TIMEOUT(r.plays->waiting(s(u"n1")).isEmpty(), 15000);
+        QTest::qWait(500);
+        QCOMPARE(sent, how == 1 ? 2 : 1);
+        QCOMPARE(copies(r), how == 2 ? 1 : 2);
+        QCOMPARE(wordsOf(said), how == 0 ? QStringList { kBeside } : how == 1 ? QStringList { kTwice } : QStringList());
+    }
+
+    void anEmptyListOfHisIsNotTheCopyAfterOneSend()
+    {
+        // (HELD-PLAYS) Every song has left the server, and there are two new empty lists after one send: one of them is the owner's, and
+        // whether the other is the copy cannot be told. It is sent once more, not given up, and that there are several is said.
+        Rig r;
+        QVERIFY(r.start());
+        r.plays->setServers({ r.server() });
+        QSignalSpy said(r.plays.get(), &Plays::listNotSent);
+        r.fake.songs.removeLast(); // s4
+        int sent = 0;
+        r.fake.pre = [&](const FakeSubsonic::Request &q) {
+            if (q.endpoint == QLatin1String("createPlaylist") && ++sent == 1)
+                putList(r, s(u"his"), s(u"Copy"), {});
+            return 0;
+        };
+        r.fake.post = [&](const FakeSubsonic::Request &q) { return q.endpoint == QLatin1String("createPlaylist") && sent == 1 ? -1 : 0; };
+        QVERIFY(r.plays->copyToServer(s(u"n1"), s(u"Copy"), { track(5) }));
+        QTRY_VERIFY_WITH_TIMEOUT(r.plays->waiting(s(u"n1")).isEmpty(), 15000);
+        QTest::qWait(500);
+        QCOMPARE(sent, 2);
+        QCOMPARE(copies(r), 3);
+        QCOMPARE(said.size(), 2); // that there are several, and that the copy lacks its song
+    }
+
+    void afterOneSendTheOtherMayBeHis_data()
+    {
+        QTest::addColumn<QStringList>("his");
+        QTest::newRow("the same songs") << QStringList { s(u"s3"), s(u"s4") };
+        QTest::newRow("more songs") << QStringList { s(u"s4"), s(u"s1"), s(u"s3") };
+        QTest::newRow("some of them") << QStringList { s(u"s3") };
+    }
+    void afterOneSendTheOtherMayBeHis()
+    {
+        // (HELD-PLAYS) The copy was sent once and its answer lost; the owner made a list of that name with its songs. It is not said that
+        // the copy was made twice, for it was not: only that there is another list of that name.
+        QFETCH(QStringList, his);
+        Rig r;
+        QVERIFY(r.start());
+        r.plays->setServers({ r.server() });
+        QSignalSpy said(r.plays.get(), &Plays::listNotSent);
+        int sent = 0;
+        r.fake.pre = [&](const FakeSubsonic::Request &q) {
+            if (q.endpoint != QLatin1String("createPlaylist") || ++sent > 1)
+                return 0;
+            putList(r, s(u"ours"), s(u"Copy"), { s(u"s3"), s(u"s4") });
+            putList(r, s(u"his"), s(u"Copy"), his);
+            return -504;
+        };
+        QVERIFY(r.plays->copyToServer(s(u"n1"), s(u"Copy"), { track(4), track(5) }));
+        QTRY_VERIFY(r.plays->waiting(s(u"n1")).isEmpty());
+        QTest::qWait(200);
+        QCOMPARE(sent, 1);
+        QCOMPARE(copies(r), 2);
+        QCOMPARE(wordsOf(said), QStringList { kBeside });
+    }
+
     void aKeyRefusedInTheMiddleOfTheLooks()
     {
         // RM-AUTH: the row stays, nothing more is asked; with a new key it goes on, and the copy that is there is found.

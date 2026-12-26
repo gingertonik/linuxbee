@@ -959,12 +959,16 @@ plays, ratings and list edits go in the order they were made.
 - (LISTS-COUNT round 2) **Any other new list of that name may be the copy, changed, or the owner's:** that cannot be told. The copy is made
   again, and that is never left unsaid: `"Name" was made on Navidrome. Another new list of that name is there too: look which one you want to
   keep.`, `... 2 other new lists of that name are there too: look which ones you want to keep.` The same when a list beside the copy could not be
-  looked at after a second send. Several that are the copy: `"Name" was made 2 times ...`, as before.
+  looked at after a second send. Several that are the copy: `"Name" was made 2 times ...`, as before; (HELD-PLAYS)
+  but only when it was sent more than once: after one send the other may be the owner's, or a gateway's, and the new words are said.
 - (LISTS-COUNT round 2) **A look at such a list that fails** is made again after the wait, and is no refusal of the copy. After three it is a list that
   cannot be told: it holds back nothing behind it.
 - **Known:** a copy the owner made shorter is said to lack songs that are "no longer there", though he took them out. When linuxBee closes
-  after a short copy was confirmed and before it was counted, nothing says which songs it lacks. A list of the owner's that holds the copy's
-  songs is counted among "made 2 times".
+  after a short copy was confirmed and before it was counted, nothing says which songs it lacks. (HELD-PLAYS) When the look after a second send
+  fails itself (`getPlaylists`), a second copy is not said. With every song gone and an empty list of the owner's beside the copy, a third
+  empty one can be made, and his is counted among "made 3 times". A list of the owner's that holds the copy's
+  songs is counted among "made 2 times", after a second send. A copy sent once and made twice by a gateway, when the look at one of the two
+  fails: nothing is said.
 - (LISTS-COUNT) **One version is kept for one edit:** when its write came out short, its version was kept then, and its name's
   answer is lost with songs hidden, nothing is kept or said a second time.
 - (LISTS-COUNT) **An emptied list that still has songs** when it is read after the write (someone put one in between) is said:
@@ -1019,19 +1023,34 @@ answer of "nothing there".
   for "has the catalogue any song", and for reading the queue itself.
 - **Then nothing is sent to that server,** neither from the file nor from memory (a play held there is younger than those in the
   file), and it is tried again after the wait (30 s), like a server that is not reached.
-- (BUSY-LOOK round 2) **That wait is 30 to 33 s,** another length each time, by a precise timer: a program that locks the file
+- (BUSY-LOOK round 2; HELD-PLAYS) **That wait is 30 to 45 s,** another length each time, by a precise timer: a program that locks the file
   in step with the clock is not met at every try.
 - (BUSY-LOOK round 2) **"Is the file there" is a look too.** It is not there only when the system says so. A folder that may not be
   entered is a failed look: nothing is sent out of order, a play the server confirmed is not forgotten, and what waits is as it was
   last read. A file is made only where there is none, never over one.
-- (BUSY-LOOK round 2) **A play held in memory is sent by its own id** once five waits in a row have ended in a failed look (some
-  two and a half minutes): the file may not be readable again in this run, and the play would be lost with it. The server is first
+- (BUSY-LOOK round 2) **A play held in memory is sent by its own id** once five waits in a row have ended in a failed look (two and
+  a half to four minutes): the file may not be readable again in this run, and the play would be lost with it. The server is first
   asked whether it still has that id (`getSong`), for it takes a play of an id it does not have and drops it:
   - it has: the play is sent, with its own time. No key is looked by, so no other song can be meant;
-  - it has not (error 70): the play stays held, is not asked for again while the looks fail, and holds no other back;
+  - it has not (error 70): the play stays held, is not asked for again until a sync has completed (HELD-PLAYS), and holds no other back;
   - no answer: asked again after the wait. Written into the file meanwhile: it is that row's, and goes in the file's order.
   Each time the file is tried first; one look that succeeds ends this. Only plays are ever held in memory: a rating, a Love or a
   list's edit that the file does not take is refused at the call.
+- (HELD-PLAYS) **A file that was there earlier in this run and is not there now** (its drive went away) is a failed look, not "no file". And
+  **no new one is made in its place** while linuxBee runs: under the mount point it would be hidden when the drive comes back, with the
+  plays in it. They are held in memory, said, and written into the file when it is back, or sent by their own ids as above. A
+  rating, a Love or a list's edit is refused at the call. Only when linuxBee closes is a file made there for them.
+- (HELD-PLAYS) **A confirmed play is forgotten only when its row was taken out,** known by its number and its time: another file in that place
+  may have another play under the same number.
+- (HELD-PLAYS) **The server is asked first (`getSong`) whenever no look was made** for a play or a Love: there is no file, or its catalogue has
+  no song. What it says it has not is kept and said (RM-PLAYS), and not sent until a sync has completed, though linuxBee's older
+  catalogue still has that id. With a look made nothing is asked.
+- (HELD-PLAYS) **A question that is not answered well** (another error, a gateway, none) gives the next held play its turn; it is asked again after.
+- (HELD-PLAYS) A file made through a link is the owner's alone (0600) as any other.
+- **Known:** closed with the drive away, the plays are written under its mount point: saved, and sent when linuxBee next runs with it
+  away. The same for plays of a run that was started so. Nothing is said of it at the close: only plays that could not be saved are.
+- **Known:** a `remote.db` deleted while linuxBee runs is made anew at the next start: until then plays go by their own ids, and ratings and
+  edits are refused.
 - **Known:** such a play goes before older ones in the file. Navidrome counts plays and keeps the latest time (v0.65.0
   `persistence/sql_annotations.go:166-187`), so nothing there differs by it.
 - **Known:** a play held in memory is still lost when linuxBee closes before the five waits are over, before the server
