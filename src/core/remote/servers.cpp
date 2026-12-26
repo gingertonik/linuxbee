@@ -38,22 +38,6 @@ int numberOf(const QString &serverKey)
     return ok && number > 0 ? number : 0;
 }
 
-// RM-SAVE round 2: one entry per address. Scheme and host without case, the port with its default
-// filled in, the path with every trailing "/" removed (QUrl::StripTrailingSlash keeps a lone "/",
-// so it is done by hand).
-QString addressIdentity(const QUrl &address)
-{
-    const QString scheme = address.scheme().toLower();
-    const int fallbackPort = scheme == QLatin1String("https") ? 443 : 80;
-    QString path = address.path(QUrl::FullyEncoded);
-    while (path.endsWith(QLatin1Char('/')))
-        path.chop(1);
-    return QStringLiteral("%1://%2:%3%4")
-        .arg(scheme, address.host(QUrl::FullyEncoded).toLower())
-        .arg(address.port(fallbackPort))
-        .arg(path);
-}
-
 // RM-SAVE (N2L): every segment of the path, as decoded, holds only ASCII letters, digits and
 // - . _ ~, and none holds the API key (in any case, when one was given). Empty parts are skipped,
 // so a trailing slash and a doubled one pass.
@@ -154,10 +138,10 @@ QString ServerList::add(const QUrl &address, const QString &apiKey, ServerEntry 
             "The address of Navidrome has a path with something in it that an address's path "
             "may not hold (only letters, digits and - . _ ~ between slashes, and never the key).");
     // (round 2) one entry per address.
-    const QString identity = addressIdentity(address);
+    const QString identity = detail::serverAddressKey(address);
     const QList<ServerEntry> listed = servers();
     for (const ServerEntry &entry : listed) {
-        if (addressIdentity(entry.address) == identity)
+        if (detail::serverAddressKey(entry.address) == identity)
             return QStringLiteral("That address of Navidrome is already in the list.");
     }
     // 2. an API key was given.
@@ -256,6 +240,18 @@ std::optional<Server> ServerList::server(const QString &serverKey, QString *erro
     if (!secret)
         return std::nullopt;
     return Server { found->key, found->address, *secret };
+}
+
+QList<Server> ServerList::everyServer() const
+{
+    QList<Server> all;
+    const QList<ServerEntry> held = servers();
+    for (const ServerEntry &entry : held) {
+        QString error;
+        const std::optional<QString> secret = m_keys->read(entry.keyringEntry, &error);
+        all.append(Server { entry.key, entry.address, secret.value_or(QString()) });
+    }
+    return all;
 }
 
 // ---------------------------------------------------------------------------------------------

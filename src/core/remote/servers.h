@@ -87,6 +87,9 @@ public:
     QString setState(const QString &serverKey, ServerEntry::State state);
     std::optional<Server> server(
         const QString &serverKey, QString *error) const; // the key read back
+    // RM-PIN (N-9b1 round 3): every server of the list, in the order added, for Pins::setServers:
+    // one whose key cannot be read now (a locked keyring) has an empty one, and is not left out.
+    QList<Server> everyServer() const;
 
 private:
     QSettings *m_settings;

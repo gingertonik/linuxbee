@@ -878,6 +878,32 @@ bool numberOrderLess(const QString &a, const QString &b)
 
 namespace detail {
 
+std::optional<bool> findAgain(
+    const QSqlDatabase &db, const QString &songId, const SongKeys &keys, QString *found)
+{
+    Row row;
+    row.songId = songId;
+    row.albumId = keys.albumId;
+    row.album = keys.album;
+    row.albumArtist = keys.albumArtist;
+    row.disc = keys.disc;
+    row.track = keys.track;
+    row.title = keys.title;
+    row.mbid = keys.mbid;
+    const Found outcome = lookFor(db, &row);
+    if (outcome == Found::Failed)
+        return std::nullopt;
+    if (outcome != Found::Again)
+        return false;
+    *found = row.songId;
+    return true;
+}
+
+QString serverAddressKey(const QUrl &address)
+{
+    return addressKey(address);
+}
+
 bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
 {
     const QString unread = QStringLiteral("a waiting change could not be read");
