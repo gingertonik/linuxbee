@@ -745,7 +745,8 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
   saved: it is sent as soon as it can be, and lost if linuxBee closes first`; and 0 once all are written. Only
   then can a play be lost, and never silently.
 - (N-6 round 2) **A queue is sent nothing until a sync of this run has completed** for its server
-  (`catalogueSynced`): a song re-tagged while linuxBee was closed has a new id, and the server takes a stale one and
+  (`catalogueSynced`): a song may have a new id since linuxBee was closed (N-7c: moved and re-tagged between two of
+  Navidrome's scans; one re-tagged in its place, or only moved, keeps its id), and the server takes a stale one and
   drops the play. Now-playing goes at once. A server whose syncs never complete keeps its queue.
 - (N-6 round 2) **A re-added server:** Remove and Add (the only way to change a key) gives a new server name. Plays
   waiting under a server name no longer in the snapshot are carried to the server of the same address (scheme, host,
@@ -784,6 +785,14 @@ the key in its body (RM-SECRET), only to the servers of the snapshot (RM-PLAY), 
 - **A crash** after a play is counted loses nothing: the queue is read again at start, and the window sends
   it then, and after every sync and every change of the server list.
 
+- (N-7c) **Known: an id the server no longer has.** Navidrome 0.65.0 answers ok to a play (or a Love) of an id it does not
+  have, and drops it. linuxBee looks the id up in its own catalogue, which is as old as the last sync of this run. So a play is
+  lost when its id goes from the server after the song was heard and before the play is sent: with the server there, that is
+  seconds; with a server that was away and comes back changed, all the plays that waited (SYNC-FIRST is to close that).
+  - An id goes when the admin deletes missing files, has them purged, or remaps one, when the database is made anew, or when
+    the user loses the library. **A song moved and re-tagged between two scans** has a new id, and its old one stays, marked
+    missing: a play of the old id is counted there, and no list shows it. A play sent by its own id (RM-LOOK) too.
+
 ## RM-SHOW
 
 (N-5c.) How a remote song is shown where a file's name would be:
@@ -818,6 +827,33 @@ persisted queue as the plays (RM-PLAYS): **one queue, one order**, plays and cha
   the catalogue can show the older value until the next sync. The server has the change.
 - **Not in N-7a:** no command in the window sets a rating or Love. The menus' `track.rate.*` and `playing.rate.*`,
   and a Love command, come with N-7b, after the owner rules whether menu rating comes to local files first.
+
+## RM-REFUSED
+
+(N-7c.) A play, a rating or a Love that the server answers and does not take. Without this one such row holds the plays and
+changes behind it for good.
+- **A refusal** is Navidrome's own error, but 40 to 44 (RM-AUTH), or a plain HTTP error of 400 to 499 but 401, 403, 408 and 429.
+  **Everything else waits,** as no answer does, however often: also 500 and above, and a page that is not Navidrome's (a
+  proxy's, a hotel's login page).
+- **At the third refusal** the row is **kept, not sent again in this run,** and said: `Navidrome did not take 1 play or rating: it
+  is kept, and sent once more when linuxBee next starts`. The rows behind it go at once. It is never dropped. The refusals are
+  counted in the row, over restarts; while the file is held, in memory.
+- **Sent once more in the next run,** after its first completed sync, in its place. Refused again, it is kept again, at once.
+- **It is apart from the plays whose song is gone** (`notSent`): its count is `refusedCount`, said by `notTaken` when it changes,
+  and again after each completed sync.
+- **A refused rating or Love is not shown:** the next sync gives the catalogue the server's value. When it is taken in a later
+  run, the sync after that shows it.
+- **A newer change wins:** when the owner rates the same song again (or Loves it again), a refused older one is taken out, and
+  so is one that is refused with a newer already waiting behind it. The older value is never sent after the newer.
+- **A play held in memory** (RM-PLAYS, round 2) is counted and kept in the same way, and written so when the file takes it.
+- **The question before a send** (RM-LOOK, `getSong`) that is refused with anything but error 70 counts like a refused send, for a play or a Love in
+  the file. One held in memory goes behind the others and is asked for again.
+- **A carry** takes such rows along as they are, refused and counted.
+- **A carry and the owner's last word:** of one song's ratings (and of its Loves) in the queue and among those carried into it, only
+  the latest by its time is kept: an old queue that could not be read at an earlier carry comes in before what was carried then.
+  Plays are not touched. **Known:** the later one sent and gone before the older queue can be read, the older one is sent too.
+- **While the file cannot be read** (RM-LOOK) the count is the one last read, and is not said to be 0; a sync does not take the
+  waiting changes for ones that are not refused, and a new rating is not taken, for an older one of the song may be there.
 
 ## RM-LISTS
 
@@ -1009,9 +1045,10 @@ plays, ratings and list edits go in the order they were made.
   not reached no timer runs.
 - **When it is back** (it answered and takes the key), by the try or by any other request:
   - a check or sync that got no answer is made again, once; one that had completed is not;
-  - the plays that wait are sent: after that sync, or at once when none is due.
+  - the plays that wait are sent: after that sync, or at once when this run has completed a sync already.
 - **When the try is refused:** the server is marked refused, that is said (`Navidrome refused the key.`), and neither a sync
-  nor another try follows: each refused key counts towards Navidrome's lockout. The same when a play was refused.
+  nor another try follows: each refused key counts towards Navidrome's lockout. The same when a play was refused,
+  also by a server that had answered until then (N-7c): `keyRefused` comes at the first refusal, once.
 - **It shows nothing yet:** the line on the node and the greyed songs are N-9c's.
 
 ## RM-LOOK

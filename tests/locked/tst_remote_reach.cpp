@@ -97,10 +97,13 @@ void RemoteReachTest::nothingIsAskedOfAServerThatAnswers()
     QVERIFY(!r.reach.notReached(s(u"n1")));
     QTest::qWait(500);
     r.reach.answered(s(u"n1"));
+    QCOMPARE(r.refused.size(), 0);
+    r.reach.answered(s(u"n1"), true); // (N-7c) a key refused by a server that had answered: said, once
     r.reach.answered(s(u"n1"), true);
     QTest::qWait(400);
     QCOMPARE(r.fake.requests.size(), 0);
-    QCOMPARE(r.changed.size() + r.back.size() + r.refused.size(), 0);
+    QCOMPARE(r.refused.size(), 1);
+    QCOMPARE(r.changed.size() + r.back.size(), 0);
     r.reach.noAnswer(s(u"n9")); // no such server
     QVERIFY(!r.reach.notReached(s(u"n9")));
     QTest::qWait(300);
