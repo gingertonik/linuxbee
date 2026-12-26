@@ -929,6 +929,29 @@ plays, ratings and list edits go in the order they were made.
 - (N8A-LOCKS) **When every song's file is missing** the write comes out short too (the answer shows none and counts them):
   the version is kept, and that is said. **A copy** goes by the count: a song whose file is missing is in the list, so it is
   not said to be gone.
+- (LISTS-COUNT) **Only `getPlaylists` counts the hidden songs.** The `songCount` of `getPlaylist` and of `createPlaylist`'s
+  answer is the number of songs shown (v0.65.0: `model/playlist.go:72-85`). Nothing is decided by it. So:
+  - **a copy whose answer shows fewer songs than were sent** is counted by one `getPlaylists` more. When that is not
+    answered it cannot be told which: `"Name" was made on Navidrome, which shows it without 1 of its songs.`, `... without 2 of
+    its songs.`;
+  - **after a conflict or a refusal** the list shown is marked as short (and its next edit refused at the call) by
+    `getPlaylists`' count. A delete asks for none: it is then told at the next sync.
+- (LISTS-COUNT) **No count told** (or the list not named) by `getPlaylists`: the very list asked for, with a `changed` that is not
+  ours, is not called taken. It is a change there: the version is kept and said. Navidrome always tells one.
+- (LISTS-COUNT) **The count and the songs are of one state of the list:** when `getPlaylists` and `getPlaylist` give the list
+  another `changed`, both are asked once more; when they differ again, the count is one that was not told. No request more
+  when nothing moved. A write of linuxBee's that lands between the two, long after it gave up on it, is seen so.
+- (LISTS-COUNT) **A copy is told from another list of its name by its songs:** those shown are among the ones sent, in their
+  order. A list the owner made meanwhile under that name is no copy: it is not taken for one, nor counted. Looked at (one
+  `getPlaylist` each) only when there are several new ones, or one with another count than was sent. **Several copies found by a
+  later look** are said, as after a second send.
+- (LISTS-COUNT) **One version is kept for one edit:** when its write came out short, its version was kept then, and its name's
+  answer is lost with songs hidden, nothing is kept or said a second time.
+- (LISTS-COUNT) **An emptied list that still has songs** when it is read after the write (someone put one in between) is said:
+  `"Name" was emptied on Navidrome, but songs were added to it meanwhile: it still has 1 song.`, `... it still has 2 songs.`
+- (LISTS-COUNT) **Known:** a write that lands on the server long after linuxBee gave up on it (a gateway that holds requests
+  open; a stock Navidrome 0.65 waits 15 s for its database, and ends the write when the connection closes) can leave a second
+  copy that no look sees. More than 50,000 songs in one list are refused by Navidrome: the version is kept, and said.
 - (N8A-LOCKS) **An edit made while another write of the same list is on its way** began from linuxBee's own last version,
   also when the queue's file was held and has been written since: it is no conflict.
 - (N8A-LOCKS) **No answer** is also a redirect, and an answer that was cut: these wait, as a play does.
