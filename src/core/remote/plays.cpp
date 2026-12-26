@@ -995,6 +995,10 @@ struct Plays::Private {
         QHash<qint64, int> listTries; // by row: how often its answer was no ok
         QHash<qint64, qint64> songsSent; // seq to time: replacements whose songs were sent
         QSet<qint64> lookedFor; // copies with no ok, looked for once since their last send
+        // (LISTS-COUNT round 2) seq to time: copies sent once and no more, as far as this run
+        // knows. A row from an earlier run is not among them
+        QHash<qint64, qint64> sentOnce;
+        QHash<QString, int> unreadLooks; // failed looks at one new list of one copy
         // RM-LISTS (round 2): each list as it was last written in this run, with every `changed`
         // it had before that. A sync that read it before the write can still store it afterwards.
         struct Written {
@@ -1114,10 +1118,11 @@ struct Plays::Private {
     using Copies = QHash<QString, int>;
     void lookAtCopies(const Server &server, const Row &row, const QStringList &ids,
         const QHash<QString, int> &counts, const Copies &copies,
-        std::function<void(const std::optional<Copies> &, const QJsonObject &)> then);
+        std::function<void(const std::optional<Copies> &, const QStringList &)> then);
     void countCopy(const Server &server, const Row &row, const QString &madeId, qsizetype unseen);
     void copyTaken(const QString &key, const Row &row, int count, qsizetype unseen);
     void sayCopies(const QString &key, const Row &row, qsizetype made);
+    void sayBeside(const QString &key, const Row &row, qsizetype others);
     int triesOf(const QString &key, const Row &row) const
     {
         return std::max(row.tries, states.value(key).listTries.value(row.seq));
@@ -2462,12 +2467,30 @@ QHash<QString, int> countsOf(const QJsonArray &all)
     return counts;
 }
 
-// (LISTS-COUNT) Whether a list with this count can be a copy of these songs at all: it cannot
-// have more than were sent. An empty list counted as empty is not told from one the owner made,
-// and is not taken for ours.
+// (LISTS-COUNT) Whether a list with this count can be a copy of these songs at all. An empty
+// list counted as empty is not told from one the owner made, and is not taken for ours.
 bool canBeCopy(int count, const QStringList &sent)
 {
-    return count < 0 || (count <= sent.size() && (count > 0 || sent.isEmpty()));
+    return count != 0 || sent.isEmpty();
+}
+
+// (LISTS-COUNT round 2) How many of the sent songs a list shows if it is a copy, or nothing if it
+// is not one. It is one when it holds every song sent, as often, whatever else is in it; or holds
+// only songs that were sent, in their order. A list counted as longer than what was sent holds
+// more than those, shown or not.
+std::optional<int> heldOfCopy(const QStringList &shown, int count, const QStringList &sent)
+{
+    if (sent.isEmpty())
+        return shown.isEmpty() && count <= 0 ? std::optional<int>(0) : std::nullopt;
+    QStringList has = shown;
+    QStringList wanted = sent;
+    has.sort();
+    wanted.sort();
+    if (std::includes(has.cbegin(), has.cend(), wanted.cbegin(), wanted.cend()))
+        return int(sent.size());
+    if ((shown.isEmpty() && count <= 0) || count > sent.size() || !isAmong(shown, sent))
+        return std::nullopt;
+    return int(shown.size());
 }
 
 }
@@ -2716,43 +2739,73 @@ void Plays::Private::sendNewList(const Server &server, const Row &row)
                 QStringList fresh = named;
                 fresh.removeIf([&before](const QString &id) { return before->contains(id); });
                 const QStringList sent = sentSongs(row);
-                // (LISTS-COUNT) one new list with the count sent is the copy: nothing more asked
-                if (fresh.size() == 1 && counts.value(fresh.first(), -1) == sent.size())
-                    return copyTaken(key, row, int(sent.size()), 0);
-                // else each is told by its songs
+                // (LISTS-COUNT round 2) each new list is told by its songs, one with the count
+                // sent too: the owner may have made or changed one meanwhile
                 lookAtCopies(server, row, fresh, counts, { },
-                    [this, key, server, row, counts, sent](
-                        const std::optional<Copies> &copies, const QJsonObject &failed) {
+                    [this, key, server, row, counts, sent, fresh](
+                        const std::optional<Copies> &copies, const QStringList &unread) {
                         if (isRefused(key, server)) // RM-AUTH: the row is kept, nothing asked
                             return;
-                        if (!copies) // a look that fails is not an answer
-                            return listAnswered(key, row, failed);
+                        if (!copies)
+                            return;
+                        State &state = states[key];
+                        const bool once = state.sentOnce.value(row.seq, -1) == row.timeMs;
+                        // a look that failed is made again after the wait, and is no try of the
+                        // copy; after kListTries that list cannot be told. A list beside a copy
+                        // sent once is the owner's: nothing waits for it
+                        if (copies->isEmpty() || !once) {
+                            bool again = false;
+                            for (const QString &id : unread) {
+                                const QString look = QString::number(row.seq) + u'/'
+                                    + QString::number(row.timeMs) + u'/' + id;
+                                again = ++state.unreadLooks[look] < kListTries || again;
+                            }
+                            if (again)
+                                return listWaits(key);
+                        }
+                        // (every song gone from the server) one empty list may be the owner's
+                        // own; two show that the copy comes out empty: never a third
+                        const auto blank = std::count_if(fresh.cbegin(), fresh.cend(),
+                            [&counts](const QString &id) { return counts.value(id, -1) == 0; });
+                        if (copies->isEmpty() && blank > 1 && !once) {
+                            if (blank < fresh.size())
+                                sayBeside(key, row, fresh.size() - 1);
+                            else
+                                sayCopies(key, row, blank);
+                            return copyTaken(key, row, 0, sent.size());
+                        }
                         if (copies->isEmpty()) {
                             // (N8A-LOCKS) not there yet: a gateway may give up before Navidrome
                             // has made it
-                            State &state = states[key];
                             if (triesOf(key, row) < kListTries
                                 && !state.lookedFor.contains(row.seq)) {
                                 state.lookedFor.insert(row.seq);
                                 return listWaits(key);
                             }
                             state.lookedFor.remove(row.seq);
+                            state.sentOnce.remove(row.seq);
                             Row resend = row;
                             resend.sentAgain = true;
                             return writeList(server, resend, 0);
                         }
-                        // the fullest of them stands for the copy
+                        // the one that holds most of what was sent stands for the copy
                         QString best;
                         for (auto it = copies->cbegin(); it != copies->cend(); ++it) {
-                            if (best.isEmpty()
-                                || counts.value(it.key(), -1) > counts.value(best, -1))
+                            if (best.isEmpty() || it.value() > copies->value(best)
+                                || (it.value() == copies->value(best)
+                                    && counts.value(it.key(), -1) > counts.value(best, -1)))
                                 best = it.key();
                         }
                         const int count = counts.value(best, -1);
+                        const int held = copies->value(best);
                         // (round 3) it may have come out short, its answer lost with it
-                        const qsizetype unseen = std::max<qsizetype>(
-                            0, sent.size() - (count >= 0 ? count : copies->value(best)));
-                        sayCopies(key, row, copies->size());
+                        const qsizetype unseen = held >= sent.size()
+                            ? 0
+                            : std::max<qsizetype>(0, sent.size() - (count >= 0 ? count : held));
+                        if (!once && copies->size() < fresh.size())
+                            sayBeside(key, row, fresh.size() - 1);
+                        else
+                            sayCopies(key, row, copies->size());
                         copyTaken(key, row, count, unseen);
                     });
                 return;
@@ -2766,6 +2819,7 @@ void Plays::Private::sendNewList(const Server &server, const Row &row)
                     return listWaits(key); // not sent before it can be told from a second one
                 Row sent = row;
                 sent.listChanged = songsText(named);
+                states[key].sentOnce.insert(row.seq, row.timeMs);
                 return writeList(server, sent, 0);
             }
             writeList(server, row, 0);
@@ -2869,20 +2923,22 @@ void Plays::Private::askList(const Server &server, const QString &endpoint,
 }
 
 // (LISTS-COUNT) Which of these new lists of the copy's name are copies of it: one getPlaylist
-// each, one after another. `then` gets nothing when a look could not be made, and that answer.
+// each, one after another. `then` gets the copies, each with how many of the sent songs it shows,
+// and the lists whose look failed; no copies at all when the key was refused.
 void Plays::Private::lookAtCopies(const Server &server, const Row &row, const QStringList &ids,
     const QHash<QString, int> &counts, const Copies &copies,
-    std::function<void(const std::optional<Copies> &, const QJsonObject &)> then)
+    std::function<void(const std::optional<Copies> &, const QStringList &)> then)
 {
     if (ids.isEmpty())
         return then(copies, { });
     const QString id = ids.first();
     const QStringList rest = ids.mid(1);
     const QStringList sent = sentSongs(row);
-    if (!canBeCopy(counts.value(id, -1), sent))
+    const int count = counts.value(id, -1);
+    if (!canBeCopy(count, sent))
         return lookAtCopies(server, row, rest, counts, copies, then);
     askList(server, QStringLiteral("getPlaylist"), { { QStringLiteral("id"), id } },
-        [this, server, row, id, rest, sent, counts, copies, then](
+        [this, server, row, id, count, rest, sent, counts, copies, then](
             Answer answer, const QJsonObject &top) {
             const QString key = server.key;
             if (answer == Answer::Refused) { // the row stays as it is
@@ -2892,14 +2948,18 @@ void Plays::Private::lookAtCopies(const Server &server, const Row &row, const QS
             }
             const QJsonObject list = top.value(QStringLiteral("playlist")).toObject();
             Copies found = copies;
+            bool unread = false;
             if (answer == Answer::Ok && list.value(QStringLiteral("id")).toString() == id) {
-                const QStringList shown = entriesOf(list);
-                if (isAmong(shown, sent))
-                    found.insert(id, int(shown.size()));
-            } else if (!isGone(top)) {
-                return then(std::nullopt, top);
+                if (const std::optional<int> held = heldOfCopy(entriesOf(list), count, sent))
+                    found.insert(id, *held);
+            } else {
+                unread = !isGone(top);
             }
-            lookAtCopies(server, row, rest, counts, found, then);
+            // one that failed does not end the looks at the others
+            lookAtCopies(server, row, rest, counts, found,
+                [id, unread, then](const std::optional<Copies> &all, const QStringList &failed) {
+                    then(all, unread ? QStringList(id) + failed : failed);
+                });
         });
 }
 
@@ -2910,6 +2970,22 @@ void Plays::Private::sayCopies(const QString &key, const Row &row, qsizetype mad
             Plays::tr("\"%1\" was made %2 times on Navidrome: the first answer came too late. "
                       "Delete the ones you do not want.")
                 .arg(row.listName.toString(), QString::number(made)));
+}
+
+// (LISTS-COUNT round 2) Other new lists of the copy's name that may be the copy, or the owner's.
+void Plays::Private::sayBeside(const QString &key, const Row &row, qsizetype others)
+{
+    const QString name = row.listName.toString();
+    if (others == 1)
+        emit owner->listNotSent(key,
+            Plays::tr("\"%1\" was made on Navidrome. Another new list of that name is there "
+                      "too: look which one you want to keep.")
+                .arg(name));
+    else if (others > 1)
+        emit owner->listNotSent(key,
+            Plays::tr("\"%1\" was made on Navidrome. %2 other new lists of that name are there "
+                      "too: look which ones you want to keep.")
+                .arg(name, QString::number(others)));
 }
 
 // (LISTS-COUNT) A copy the server has. unseen: how many of the sent songs it does not show;
@@ -2959,10 +3035,20 @@ void Plays::Private::countCopy(
             if (!row.sentAgain || others.isEmpty())
                 return copyTaken(key, row, count, unseen);
             lookAtCopies(server, row, others, counts, { },
-                [this, key, row, count, unseen, madeThere](
-                    const std::optional<Copies> &copies, const QJsonObject &) {
-                    if (copies) // else it cannot be told, and nothing is claimed
-                        sayCopies(key, row, copies->size() + (madeThere ? 1 : 0));
+                [this, key, row, count, unseen, madeThere, others, counts](
+                    const std::optional<Copies> &copies, const QStringList &) {
+                    // (LISTS-COUNT round 2) a second send never goes unsaid: a list that is
+                    // no copy, or cannot be looked at, is told of too. Ours came out empty:
+                    // so did the other new empty ones
+                    const auto alike
+                        = std::count_if(others.cbegin(), others.cend(), [&](const QString &id) {
+                              return (copies && copies->contains(id))
+                                  || (count == 0 && counts.value(id, -1) == 0);
+                          });
+                    if (alike == others.size())
+                        sayCopies(key, row, alike + (madeThere ? 1 : 0));
+                    else
+                        sayBeside(key, row, others.size());
                     copyTaken(key, row, count, unseen);
                 });
         });

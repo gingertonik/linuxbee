@@ -6,7 +6,8 @@ settings and the library file may still change.
 
 ## Unreleased
 
-- **Navidrome playlists with songs whose files are missing are counted as Navidrome counts them.** Such a song is no longer said to be gone from a copy that has it; a list of the same name with other songs is told from the copy where the counts differ or several are new; one edit keeps one version; and an emptied list that still has songs is said.
+- **Navidrome playlists with songs whose files are missing are counted as Navidrome counts them.** Such a song is no longer said to be gone from a copy that has it; a list of the same name with other songs is told from the copy by its songs; one edit keeps one version; and an emptied list that still has songs is said.
+- **A copy to Navidrome whose answer was lost is the new list that holds every song sent, even if it was changed meanwhile; when linuxBee sends again and cannot tell another new list of that name from the copy, it says so.**
 - Preferences has a Tags page with "Also save ID3v1 tags (MP3)", on by default. Off, a save removes an
   MP3's ID3v1 tag and adds none. Undo gives each file back the ID3v1 tag it had, or none.
 
