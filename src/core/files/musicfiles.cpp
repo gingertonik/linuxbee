@@ -11,6 +11,8 @@
 #include <set>
 #include <utility>
 
+#include "remote/guard.h"
+
 namespace linuxbee {
 
 namespace {
@@ -46,7 +48,8 @@ void collectMusicFiles(const QString &folder, bool recursive, QStringList *found
         = QDir(folder).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QFileInfo &entry : entries) {
         if (entry.isDir()) {
-            if (recursive && !entry.isSymLink())
+            if (recursive && !entry.isSymLink()
+                && !remote::isKeptCopy(entry.absoluteFilePath())) // RM-KEPT
                 collectMusicFiles(entry.absoluteFilePath(), recursive, found);
         } else if (hasMusicExtension(entry.fileName())) {
             found->append(entry.absoluteFilePath());
@@ -78,6 +81,8 @@ struct UnreadableWalk {
 // by its parent and not gone into, since no path to it can be made in text.
 void walkForUnreadable(const QString &folder, UnreadableWalk *walk)
 {
+    if (remote::isKeptCopy(folder)) // RM-KEPT
+        return;
     const QByteArray path = folder.toUtf8();
     struct stat rootInfo;
     if (::stat(path.constData(), &rootInfo) != 0 || !S_ISDIR(rootInfo.st_mode))
@@ -127,8 +132,12 @@ QStringList findMusicFiles(const QString &folder, bool recursive)
     // An empty name would mean the working directory to QDir; it means nothing here.
     if (folder.isEmpty())
         return { };
+    const QString given = QDir::cleanPath(QFileInfo(folder).absoluteFilePath());
+    // RM-KEPT: not a folder of kept copies, nor a link to one
+    if (remote::isKeptCopy(given) || remote::isKeptCopy(QFileInfo(given).canonicalFilePath()))
+        return { };
     QStringList found;
-    collectMusicFiles(QDir::cleanPath(QFileInfo(folder).absoluteFilePath()), recursive, &found);
+    collectMusicFiles(given, recursive, &found);
     found.sort();
     return found;
 }
@@ -136,8 +145,10 @@ QStringList findMusicFiles(const QString &folder, bool recursive)
 UnreadableNames unreadableNamesBelow(const QStringList &folders)
 {
     UnreadableWalk walk;
-    for (const QString &folder : folders)
-        walkForUnreadable(folder, &walk);
+    for (const QString &folder : folders) {
+        if (!remote::isKeptCopy(QFileInfo(folder).canonicalFilePath())) // RM-KEPT: nor a link
+            walkForUnreadable(folder, &walk);
+    }
     walk.folders.removeDuplicates();
     walk.folders.sort();
     return { walk.names, walk.folders };

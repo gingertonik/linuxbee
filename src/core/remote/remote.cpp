@@ -1,5 +1,6 @@
 #include "remote/remote.h"
 
+#include "remote/guard.h"
 #include "remote/remote_p.h"
 
 #include <QDir>
@@ -85,6 +86,10 @@ bool isRemote(const QString &path)
 // asked whether it starts with `navidrome:`.
 bool claimsRemote(const QString &text)
 {
+    // RM-KEPT (N-9b2): a kept copy is no file of the library. Asked of the text as it is, since a
+    // file's name may hold a `%`.
+    if (isKeptCopy(text))
+        return true;
     // RM-GUARD (N-3L): every leading byte-order mark (U+FEFF) is not part of the text, so the rule
     // does not rest on Qt's conversion dropping one. A mark anywhere else stays part of the text.
     qsizetype first = 0;

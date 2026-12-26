@@ -7,6 +7,8 @@
 
 #include <algorithm>
 
+#include "remote/guard.h"
+
 namespace linuxbee {
 
 namespace {
@@ -21,6 +23,8 @@ bool addBelow(const QString &folder, int limit, QStringList &listed, QSet<QStrin
         if (child.fileName().startsWith(QLatin1Char('.')))
             continue; // a hidden folder, and everything below it
         const QString sub = child.absoluteFilePath();
+        if (remote::isKeptCopy(sub))
+            continue; // RM-KEPT: kept copies, and everything below them
         if (seen.contains(sub))
             continue; // a root: its own turn covers the folders below it
         if (listed.size() >= limit)
@@ -45,6 +49,9 @@ QStringList directoriesToWatch(const QStringList &roots, int limit, bool *limite
         if (root.trimmed().isEmpty())
             continue;
         const QString folder = cleanFolderPath(root);
+        // RM-KEPT: not a folder of kept copies, nor a link to one
+        if (remote::isKeptCopy(folder) || remote::isKeptCopy(QFileInfo(folder).canonicalFilePath()))
+            continue;
         if (QFileInfo(folder).isDir() && !rootFolders.contains(folder))
             rootFolders.append(folder);
     }

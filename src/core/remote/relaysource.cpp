@@ -1,5 +1,6 @@
 #include "remote/relaysource.h"
 
+#include <QFileInfo>
 #include <QMutex>
 #include <QMutexLocker>
 
@@ -25,13 +26,26 @@ QString refusedWords()
 }
 
 // Which thread touches which member: `relay` and `tracks` are set in the constructor and never
-// changed. `servers` is written by the owner's thread (setServers) and read by any thread, both
-// only while holding `lock`. Nothing here is held across a call into the relay or the catalogue.
+// changed; `copies` is set once, before the source is given to a backend (RM-KEPT). `servers` is
+// written by the owner's thread (setServers) and read by any thread, both only while holding
+// `lock`. Nothing here is held across a call into the relay or the catalogue.
 struct RelaySource::Private {
     Relay *relay = nullptr;
     TrackFor tracks;
+    LocalCopy copies;
     mutable QMutex lock;
     QList<Server> servers;
+
+    // RM-KEPT: the song's whole copy, asked for afresh each time; empty unless the answer is the
+    // absolute path of a file that is there.
+    QString copyOf(const QString &path) const
+    {
+        if (!copies)
+            return { };
+        const QString copy = copies(path);
+        const QFileInfo file(copy);
+        return !copy.isEmpty() && file.isAbsolute() && file.isFile() ? copy : QString();
+    }
 
     // The snapshot's server for a key, a copy, so the lock is not held while it is used.
     bool serverFor(const QString &key, Server *out) const
@@ -65,6 +79,11 @@ void RelaySource::setServers(const QList<Server> &servers)
     d->servers = servers;
 }
 
+void RelaySource::setLocalCopies(LocalCopy copies)
+{
+    d->copies = std::move(copies);
+}
+
 QString RelaySource::open(const QString &path, QString *error)
 {
     auto fail = [error](const QString &words) {
@@ -73,8 +92,14 @@ QString RelaySource::open(const QString &path, QString *error)
         return QString();
     };
     const auto parsed = parseSongUri(path);
+    if (!parsed)
+        return fail(unreachedWords());
+    // RM-KEPT: before the servers and a refused key, so a kept song plays without them
+    const QString copy = d->copyOf(path);
+    if (!copy.isEmpty())
+        return copy;
     Server server;
-    if (!parsed || !d->serverFor(parsed->first, &server))
+    if (!d->serverFor(parsed->first, &server))
         return fail(unreachedWords());
     if (d->relay->refused(server)) // RM-AUTH: the server is asked nothing more
         return fail(refusedWords());
@@ -102,7 +127,7 @@ void RelaySource::prefetch(const QString &path)
 {
     const auto parsed = parseSongUri(path);
     Server server;
-    if (!parsed || !d->serverFor(parsed->first, &server))
+    if (!parsed || !d->copyOf(path).isEmpty() || !d->serverFor(parsed->first, &server))
         return;
     d->relay->prefetch(server, parsed->second); // the relay asks nothing of a refusing server
 }

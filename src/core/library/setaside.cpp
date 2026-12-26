@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "files/names.h"
+#include "remote/guard.h"
 
 namespace linuxbee::setaside {
 namespace {
@@ -288,6 +289,8 @@ struct Walk {
             if (!S_ISDIR(entry.info.st_mode))
                 continue; // a link is never followed
             const QByteArray path = folder + '/' + entry.name;
+            if (remote::isKeptCopy(QFile::decodeName(path)))
+                continue; // RM-KEPT: nothing in a folder of kept copies is removed or moved
             if (isWaitingName(entry.name))
                 waiting(path);
             else if (!entry.name.startsWith('.'))
@@ -307,6 +310,9 @@ Swept sweepSetAside(const QStringList &folders)
         if (folder.isEmpty() || seen.contains(folder))
             continue;
         seen.insert(folder);
+        // RM-KEPT: not a folder of kept copies, nor a link to one
+        if (remote::isKeptCopy(folder) || remote::isKeptCopy(QFileInfo(folder).canonicalFilePath()))
+            continue;
         walk.below(QFile::encodeName(folder));
     }
     // 2g: every path is said as NM-SHOWN, and ascending is the order of those texts (QString),
