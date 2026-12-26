@@ -486,7 +486,7 @@ private slots:
                 FakeSubsonic::Playlist made;
                 made.id = s(u"late");
                 made.name = s(u"Copy");
-                made.songIds = { s(u"s4") };
+                made.songIds = { s(u"s3") }; // track 4, as sent
                 r.fake.playlists.append(made);
             }
         };

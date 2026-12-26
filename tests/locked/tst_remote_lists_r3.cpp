@@ -630,7 +630,7 @@ private slots:
         QVERIFY(r.plays->copyToServer(s(u"n1"), s(u"Copy"), { local(s(u"Album 0"), {}, s(u"4")), local(s(u"Album 0"), {}, s(u"5")) }));
         QTRY_VERIFY(r.plays->waiting(s(u"n1")).isEmpty());
         QCOMPARE(r.fake.madeNew, 1);
-        QCOMPARE(said.size(), 1);
+        QTRY_COMPARE(said.size(), 1); // (LISTS-COUNT) said after one request more
         QCOMPARE(said.first().at(1).toString(), s(u"\"Copy\" was made on Navidrome without 1 song that is no longer there."));
     }
 

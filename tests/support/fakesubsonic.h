@@ -58,6 +58,17 @@ public:
         QStringList songIds; // in order; an id may be there twice
         // (N-8a round 2) ids of songIds whose files are missing just now: getPlaylist leaves them out
         // (persistence/playlist_repository.go:160-161), getPlaylists' songCount counts them (:329-351)
+        // (LISTS-COUNT) Each list answer, read once more in v0.65.0. All three are built by server/subsonic/playlists.go:142-163
+        // from the playlist's row: id, name, songCount, duration, created, changed (updated_at), comment, owner, public,
+        // coverArt; readonly by :165-184 (a smart list, another user's, or one synced from a file). They differ in songCount:
+        //   getPlaylists    :19-31, GetAll: the row's song_count, set at each write (refreshCounters, playlist_repository.go:329-361)
+        //                   over every song of the list, its file missing or not.
+        //   getPlaylist     :43-60, GetWithTracks: SetTracks sets it to the number of songs SHOWN (playlist_repository.go:160-167,
+        //                   model/playlist.go:72-85). So it never says that songs are hidden.
+        //   createPlaylist  :62-80: its answer is getPlaylist's.
+        // songCount has no omitempty (responses/responses.go:310): it is always told; `entry` has (:336). `changed` is one
+        // column in all three: two answers with the same one are of the same state of the list (but for what moves none).
+        // More than 50,000 songs in one request: error 0 (:135-140, conf/configuration.go:1144). Not in the fake.
         QStringList hidden = {}; // a default, so that a list of values may leave it out
     };
     struct Request {
@@ -569,7 +580,7 @@ private:
             // (N-8a round 3) the answer is getPlaylist's (server/subsonic/playlists.go:79): the songs shown, and their count
             const QJsonArray entries = shownOf(*p);
             QJsonObject o { { QStringLiteral("id"), p->id }, { QStringLiteral("name"), p->name },
-                { QStringLiteral("owner"), p->owner }, { QStringLiteral("songCount"), int(p->songIds.size()) },
+                { QStringLiteral("owner"), p->owner }, { QStringLiteral("songCount"), int(entries.size()) },
                 { QStringLiteral("changed"), p->changed }, { QStringLiteral("readonly"), p->readonly } };
             if (!entries.isEmpty())
                 o.insert(QStringLiteral("entry"), entries);
@@ -692,7 +703,7 @@ private:
                     continue;
                 const QJsonArray entries = shownOf(p);
                 QJsonObject o { { QStringLiteral("id"), p.id }, { QStringLiteral("name"), p.name },
-                    { QStringLiteral("owner"), p.owner }, { QStringLiteral("songCount"), int(p.songIds.size()) },
+                    { QStringLiteral("owner"), p.owner }, { QStringLiteral("songCount"), int(entries.size()) },
                     { QStringLiteral("changed"), p.changed }, { QStringLiteral("readonly"), p.readonly } };
                 if (!entries.isEmpty())
                     o.insert(QStringLiteral("entry"), entries);
