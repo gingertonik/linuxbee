@@ -6,6 +6,7 @@ settings and the library file may still change.
 
 ## Unreleased
 
+- **A play, rating or Love that Navidrome refuses no longer holds back the ones behind it.** After the third refusal it is kept, said in the status bar and sent once more in the next run; a newer rating or Love of the same song replaces a refused older one.
 - **A Navidrome queue whose drive goes away no longer sends a confirmed play twice or hides plays under the mount point.** A file that was there in this run is not made anew while linuxBee runs, except to save held plays as it closes; a play or Love chosen with no file or no songs to look in is first asked for, so one the server no longer has is kept and said; one held play whose question fails lets the next have its turn; and after one send a copied list is no longer said to have been made twice.
 - **Navidrome playlists with songs whose files are missing are counted as Navidrome counts them.** Such a song is no longer said to be gone from a copy that has it; a list of the same name with other songs is told from the copy by its songs; one edit keeps one version; and an emptied list that still has songs is said.
 - **A copy to Navidrome whose answer was lost is the new list that holds every song sent, even if it was changed meanwhile; when linuxBee sends again and cannot tell another new list of that name from the copy, it says so.**

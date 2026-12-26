@@ -404,6 +404,12 @@ int main(int argc, char *argv[])
             if (count > 0)
                 window.statusBar()->showMessage(linuxbee::remote::Plays::notSentWords(count));
         });
+    // RM-REFUSED: what the server did not take is kept, and said as the lost songs are.
+    QObject::connect(&plays, &linuxbee::remote::Plays::notTaken, &remoteShell,
+        [&window](const QString &, int count) {
+            if (count > 0)
+                window.statusBar()->showMessage(linuxbee::remote::Plays::notTakenWords(count));
+        });
     // RM-PLAYS (round 2): plays the queue cannot take are held in memory, and said.
     // RM-PLAYS (round 3): the words go when the held count is 0 (all servers together), if the bar
     // still shows them and nothing else has taken its place.
