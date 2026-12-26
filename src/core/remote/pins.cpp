@@ -1767,13 +1767,24 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
         // 1. the ids that vanished, matched again; what is not found keeps its copy
         const auto kept = db.rows(
             QStringLiteral("SELECT songId, albumId, album, albumArtist, disc, track, title, mbid, "
-                           "said, have FROM kept_songs"),
-            { }, 10);
+                           "said, have, file, want FROM kept_songs"),
+            { }, 12);
         if (!kept)
             return;
         QSet<QString> ids;
         for (const QVariantList &row : *kept)
             ids.insert(row.at(0).toString());
+
+        // The size of a song's copy. files/ may be away for a moment: a copy that was named and is
+        // not found now is not one that never was. 0 is no copy; -1 one of no known size, which no
+        // song has.
+        const auto copyOf = [](const QVariantList &row) -> qint64 {
+            const qint64 have = row.at(9).toLongLong();
+            if (have > 0 || row.at(10).toString().isEmpty())
+                return have;
+            const qint64 want = row.at(11).toLongLong();
+            return want > 0 ? want : -1;
+        };
 
         // What each vanished song may be now. A song whose drive is not mounted on the server has
         // vanished too, and the same recording on another album fits it then: a match alone never
@@ -1800,8 +1811,8 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
                                                    : theirs.compare(ours, Qt::CaseInsensitive) != 0)
                 continue; // another recording
             // a copy that is there goes only to the very same file
-            const qint64 have = row.at(9).toLongLong();
-            if (have > 0 && song.size != have)
+            const qint64 have = copyOf(row);
+            if (have != 0 && (have < 0 || song.size != have))
                 continue;
             again.insert(was, found);
             ids.insert(found);
@@ -1913,8 +1924,8 @@ void Pins::catalogueSynced(const QString &serverKey, const SyncReport &report)
             // The words a copy is found again by are those of the file it is. A catalogue that says
             // another file is at its id may still hold another server's words (a remote.db with no
             // address, its first pass held), and by those the copy would go to another song.
-            const qint64 have = row.at(9).toLongLong();
-            if (have > 0 && song.size != have)
+            const qint64 have = copyOf(row);
+            if (have != 0 && (have < 0 || song.size != have))
                 continue;
             if (!db.run(QStringLiteral("UPDATE kept_songs SET albumId = ?, album = ?, "
                                        "albumArtist = ?, disc = ?, track = ?, title = ?, mbid = ? "
