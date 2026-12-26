@@ -1099,14 +1099,25 @@ struct Plays::Private {
     void waitThenSend(const QString &key, bool lookFailed = false);
     bool editList(const QString &key, const QString &listId, Kind kind, const QString &name,
         const QStringList &songIds, QString *error);
-    void sendList(const Server &server, const Row &row);
+    void sendList(const Server &server, const Row &row, bool again = false);
     void postList(const Server &server, const QString &endpoint,
         const QList<std::pair<QString, QString>> &params,
         std::function<void(Answer, const QJsonObject &)> then);
     void sendNewList(const Server &server, const Row &row);
-    void lookAtList(const Server &server, const Row &row, int count);
+    void lookAtList(
+        const Server &server, const Row &row, int count, const QString &countChanged, bool again);
     bool cameShort(const QString &key, const Row &row, const QJsonObject &list) const;
-    void lookForCopies(const Server &server, const Row &row, qsizetype shortBy);
+    using Then = std::function<void(Answer, const QJsonObject &)>;
+    void askList(const Server &server, const QString &endpoint,
+        const QList<std::pair<QString, QString>> &params, Then then);
+    // The id of a list that is a copy, to how many songs it shows.
+    using Copies = QHash<QString, int>;
+    void lookAtCopies(const Server &server, const Row &row, const QStringList &ids,
+        const QHash<QString, int> &counts, const Copies &copies,
+        std::function<void(const std::optional<Copies> &, const QJsonObject &)> then);
+    void countCopy(const Server &server, const Row &row, const QString &madeId, qsizetype unseen);
+    void copyTaken(const QString &key, const Row &row, int count, qsizetype unseen);
+    void sayCopies(const QString &key, const Row &row, qsizetype made);
     int triesOf(const QString &key, const Row &row) const
     {
         return std::max(row.tries, states.value(key).listTries.value(row.seq));
@@ -2418,6 +2429,47 @@ bool isAsAsked(const QJsonObject &list, const Row &row)
         && entriesOf(list) == songsOf(row.listSongs).value_or(QStringList());
 }
 
+// Whether `these` are among `all`, in their order.
+bool isAmong(const QStringList &these, const QStringList &all)
+{
+    qsizetype at = 0;
+    for (const QString &id : these) {
+        while (at < all.size() && all.at(at) != id)
+            ++at;
+        if (at++ >= all.size())
+            return false;
+    }
+    return true;
+}
+
+// The songs of a copy that are sent: those chosen, less the ones that are nowhere.
+QStringList sentSongs(const Row &row)
+{
+    QStringList songs = songsOf(row.listSongs).value_or(QStringList());
+    songs.removeIf([&row](const QString &id) { return row.gone.contains(id); });
+    return songs;
+}
+
+// getPlaylists' songCount of each list, or -1 where none is told.
+QHash<QString, int> countsOf(const QJsonArray &all)
+{
+    QHash<QString, int> counts;
+    for (const QJsonValue &each : all) {
+        const QJsonObject list = each.toObject();
+        counts.insert(list.value(QStringLiteral("id")).toVariant().toString(),
+            list.value(QStringLiteral("songCount")).toInt(-1));
+    }
+    return counts;
+}
+
+// (LISTS-COUNT) Whether a list with this count can be a copy of these songs at all: it cannot
+// have more than were sent. An empty list counted as empty is not told from one the owner made,
+// and is not taken for ours.
+bool canBeCopy(int count, const QStringList &sent)
+{
+    return count < 0 || (count <= sent.size() && (count > 0 || sent.isEmpty()));
+}
+
 }
 
 namespace {
@@ -2517,37 +2569,43 @@ void Plays::Private::writeAnswered(
 // the one the edit began from. (N8A-LOCKS) getPlaylist is the last look: only it shows a list put
 // in another order. Before a replacement getPlaylists is asked first: getPlaylist leaves out the
 // songs whose files are missing just then, getPlaylists counts them.
-void Plays::Private::sendList(const Server &server, const Row &row)
+void Plays::Private::sendList(const Server &server, const Row &row, bool again)
 {
     if (row.kind == ListNew)
         return sendNewList(server, row);
     if (row.kind == ListDelete)
-        return lookAtList(server, row, -1);
+        return lookAtList(server, row, -1, QString(), false);
     const QString key = server.key;
     postList(server, QStringLiteral("getPlaylists"), { },
-        [this, key, server, row](Answer answer, const QJsonObject &top) {
+        [this, key, server, row, again](Answer answer, const QJsonObject &top) {
             const QJsonValue lists = top.value(QStringLiteral("playlists"));
             if (answer != Answer::Ok || !lists.isObject())
                 return listAnswered(key, row, top);
             int count = -1; // not there, or not told
+            QString countChanged; // the state of the list that count is of
             const QJsonArray all = lists.toObject().value(QStringLiteral("playlist")).toArray();
             for (const QJsonValue &each : all) {
                 const QJsonObject list = each.toObject();
                 if (list.value(QStringLiteral("id")).toVariant().toString()
-                    == row.listId.toString())
+                    == row.listId.toString()) {
                     count = list.value(QStringLiteral("songCount")).toInt(-1);
+                    countChanged = list.value(QStringLiteral("changed")).toString();
+                }
             }
-            lookAtList(server, row, count);
+            lookAtList(server, row, count, countChanged, again);
         });
 }
 
-// Every decision is made on this answer. count: getPlaylists' songCount, or -1.
-void Plays::Private::lookAtList(const Server &server, const Row &row, int count)
+// Every decision is made on this answer. count: getPlaylists' songCount, or -1; countChanged: the
+// `changed` it gave with it.
+void Plays::Private::lookAtList(
+    const Server &server, const Row &row, int count, const QString &countChanged, bool again)
 {
     const QString key = server.key;
     const QString listId = row.listId.toString();
     postList(server, QStringLiteral("getPlaylist"), { { QStringLiteral("id"), listId } },
-        [this, key, server, row, listId, count](Answer answer, const QJsonObject &top) {
+        [this, key, server, row, listId, countChanged, again, counted = count](
+            Answer answer, const QJsonObject &top) {
             if (answer != Answer::Ok && isGone(top))
                 return listNotTaken(key, row, NotTaken::Gone);
             const QJsonObject list = top.value(QStringLiteral("playlist")).toObject();
@@ -2556,8 +2614,21 @@ void Plays::Private::lookAtList(const Server &server, const Row &row, int count)
             if (answer != Answer::Ok || list.value(QStringLiteral("id")).toString() != listId
                 || changed.isEmpty())
                 return listAnswered(key, row, top);
+            // (LISTS-COUNT) the count and the songs are of one state of the list: else both are
+            // asked once more, and then the count is one that was not told
+            int count = counted;
+            if (count >= 0 && changed != countChanged) {
+                if (!again)
+                    return sendList(server, row, true);
+                count = -1;
+            }
+            // (LISTS-COUNT) what is kept of the server's list has the count with the hidden songs
+            QJsonObject theirs = list;
+            theirs.remove(QStringLiteral("songCount"));
+            if (count >= 0)
+                theirs.insert(QStringLiteral("songCount"), count);
             Row seen = row;
-            seen.seen = list;
+            seen.seen = theirs;
             if (changed != states[key].from(listId, row.listChanged.toString())) {
                 // the server has this very list: an edit whose answer was lost
                 const bool asked = row.kind == ListReplace && isAsAsked(list, row);
@@ -2565,21 +2636,24 @@ void Plays::Private::lookAtList(const Server &server, const Row &row, int count)
                     // (N8A-LOCKS, round 3) not if it counts more songs than it shows: one that
                     // was not asked for is in it, its file missing (added by an edit whose answer
                     // was lost and taken out again, say)
+                    // (LISTS-COUNT) with no count it is not called taken
+                    if (count < 0)
+                        return listNotTaken(key, row, NotTaken::Changed, theirs);
                     if (count > entriesOf(list).size())
-                        return listNotTaken(key, row, NotTaken::Hidden, list);
+                        return listNotTaken(key, row, NotTaken::Hidden, theirs);
                     if (asked)
                         return listTaken(key, row, changed);
                     return renameNext(server, seen, changed, *row.baseName);
                 }
                 return listNotTaken(key, row,
-                    cameShort(key, row, list) ? NotTaken::CameShort : NotTaken::Changed, list);
+                    cameShort(key, row, list) ? NotTaken::CameShort : NotTaken::Changed, theirs);
             }
             if (list.value(QStringLiteral("readonly")).toBool())
-                return listNotTaken(key, row, NotTaken::Refused, list);
+                return listNotTaken(key, row, NotTaken::Refused, theirs);
             const bool asBegun = isAsBegun(list, row);
             if (row.kind == ListDelete)
                 return asBegun ? writeList(server, seen, 0)
-                               : listNotTaken(key, row, NotTaken::Changed, list);
+                               : listNotTaken(key, row, NotTaken::Changed, theirs);
             // (N8A-LOCKS) only the name is left: no song is written, so none can be taken out
             if (isHalfRenamed(list, row)
                 && row.baseSongs == songsOf(row.listSongs).value_or(QStringList())) {
@@ -2590,9 +2664,9 @@ void Plays::Private::lookAtList(const Server &server, const Row &row, int count)
                 return listAnswered(key, seen, top);
             const qsizetype held = entriesOf(list).size();
             if (count > held)
-                return listNotTaken(key, row, NotTaken::Hidden, list);
+                return listNotTaken(key, row, NotTaken::Hidden, theirs);
             if (!asBegun)
-                return listNotTaken(key, row, NotTaken::Changed, list);
+                return listNotTaken(key, row, NotTaken::Changed, theirs);
             writeList(server, seen, held);
         });
 }
@@ -2635,35 +2709,53 @@ void Plays::Private::sendNewList(const Server &server, const Row &row)
             const QJsonValue lists = top.value(QStringLiteral("playlists"));
             if (answer != Answer::Ok || !lists.isObject())
                 return listAnswered(key, row, top);
-            QHash<QString, int> counts;
             const QJsonArray all = lists.toObject().value(QStringLiteral("playlist")).toArray();
             const QStringList named = namedLists(all, row.listName.toString());
-            for (const QJsonValue &each : all) {
-                const QJsonObject list = each.toObject();
-                counts.insert(list.value(QStringLiteral("id")).toVariant().toString(),
-                    list.value(QStringLiteral("songCount")).toInt(-1));
-            }
+            const QHash<QString, int> counts = countsOf(all);
             if (const std::optional<QStringList> before = songsOf(row.listChanged)) {
-                for (const QString &id : std::as_const(named)) {
-                    if (before->contains(id))
-                        continue;
-                    // (round 3) it may have come out short, its answer lost with it
-                    const qsizetype asked
-                        = songsOf(row.listSongs).value_or(QStringList()).size() - row.gone.size();
-                    const int count = counts.value(id, -1);
-                    return listTaken(
-                        key, row, QString(), count >= 0 && count < asked ? asked - count : 0);
-                }
-                // (N8A-LOCKS) not there yet: a gateway may give up before Navidrome has made it
-                State &state = states[key];
-                if (triesOf(key, row) < kListTries && !state.lookedFor.contains(row.seq)) {
-                    state.lookedFor.insert(row.seq);
-                    return listWaits(key);
-                }
-                state.lookedFor.remove(row.seq);
-                Row again = row;
-                again.sentAgain = true;
-                return writeList(server, again, 0);
+                QStringList fresh = named;
+                fresh.removeIf([&before](const QString &id) { return before->contains(id); });
+                const QStringList sent = sentSongs(row);
+                // (LISTS-COUNT) one new list with the count sent is the copy: nothing more asked
+                if (fresh.size() == 1 && counts.value(fresh.first(), -1) == sent.size())
+                    return copyTaken(key, row, int(sent.size()), 0);
+                // else each is told by its songs
+                lookAtCopies(server, row, fresh, counts, { },
+                    [this, key, server, row, counts, sent](
+                        const std::optional<Copies> &copies, const QJsonObject &failed) {
+                        if (isRefused(key, server)) // RM-AUTH: the row is kept, nothing asked
+                            return;
+                        if (!copies) // a look that fails is not an answer
+                            return listAnswered(key, row, failed);
+                        if (copies->isEmpty()) {
+                            // (N8A-LOCKS) not there yet: a gateway may give up before Navidrome
+                            // has made it
+                            State &state = states[key];
+                            if (triesOf(key, row) < kListTries
+                                && !state.lookedFor.contains(row.seq)) {
+                                state.lookedFor.insert(row.seq);
+                                return listWaits(key);
+                            }
+                            state.lookedFor.remove(row.seq);
+                            Row resend = row;
+                            resend.sentAgain = true;
+                            return writeList(server, resend, 0);
+                        }
+                        // the fullest of them stands for the copy
+                        QString best;
+                        for (auto it = copies->cbegin(); it != copies->cend(); ++it) {
+                            if (best.isEmpty()
+                                || counts.value(it.key(), -1) > counts.value(best, -1))
+                                best = it.key();
+                        }
+                        const int count = counts.value(best, -1);
+                        // (round 3) it may have come out short, its answer lost with it
+                        const qsizetype unseen = std::max<qsizetype>(
+                            0, sent.size() - (count >= 0 ? count : copies->value(best)));
+                        sayCopies(key, row, copies->size());
+                        copyTaken(key, row, count, unseen);
+                    });
+                return;
             } else {
                 const Db handle(dbPath(key), false);
                 if (!handle.ok()
@@ -2725,17 +2817,18 @@ void Plays::Private::writeList(const Server &server, const Row &row, qsizetype h
             const qsizetype asked
                 = songsOf(row.listSongs).value_or(QStringList()).size() - row.gone.size();
             Row sent = row; // as the server has it
-            qsizetype shortBy = 0;
             QString shortWords;
-            if (told && row.kind == ListNew)
-                // a copy goes by the count: a song whose file is missing is in the list
-                shortBy = std::max<qsizetype>(0, asked - (count >= 0 ? count : shown.size()));
+            // (LISTS-COUNT) this answer shows no song whose file is missing: a copy that shows
+            // fewer than were sent is counted by getPlaylists, once it is confirmed
+            const qsizetype unseen
+                = told && row.kind == ListNew ? std::max<qsizetype>(0, asked - shown.size()) : 0;
             if (told && row.kind == ListReplace && !changed.isEmpty() && shown.size() < asked
                 && !keepShort(key, &sent, changed, name.toString(row.listName.toString()), shown,
                     &shortWords))
                 return;
-            if (row.kind == ListNew && row.sentAgain)
-                return lookForCopies(server, row, shortBy);
+            if (row.kind == ListNew && (unseen > 0 || row.sentAgain))
+                return countCopy(
+                    server, row, list.value(QStringLiteral("id")).toVariant().toString(), unseen);
             if (row.kind == ListReplace && name.isString() && !changed.isEmpty()
                 && name.toString() != row.listName.toString()) {
                 // Navidrome reads no name with a playlistId: the rename is a request of its own.
@@ -2744,54 +2837,135 @@ void Plays::Private::writeList(const Server &server, const Row &row, qsizetype h
                     emit owner->listNotSent(key, shortWords);
                 return renameNext(server, sent, changed, name.toString());
             }
-            listTaken(key, sent, changed, shortBy, shortWords);
+            listTaken(key, sent, changed, 0, shortWords);
         });
     // the words for a short list differ when its songs were sent (cameShort)
     if (row.kind == ListReplace && states[key].reply)
         states[key].songsSent.insert(row.seq, row.timeMs);
 }
 
-// (N8A-LOCKS, round 2) A copy that was sent again and answered ok: an earlier send may have been
+// (LISTS-COUNT) One request about a copy. `then` gets every answer, a refused key and no answer
+// among them, so that a copy already confirmed is never left without its words.
+void Plays::Private::askList(const Server &server, const QString &endpoint,
+    const QList<std::pair<QString, QString>> &params, Then then)
+{
+    const QString key = server.key;
+    if (isRefused(key, server)) // RM-AUTH: asked nothing more
+        return then(Answer::Refused, { });
+    QNetworkReply *reply = post(
+        server, endpoint, params,
+        [this, key, server, then](QNetworkReply *which, Answer answer, const QJsonObject &top) {
+            if (closing || states[key].reply != which)
+                return; // an answer to a send that was let go of
+            states[key].reply.clear();
+            if (answer == Answer::Refused)
+                states[key].refused = server;
+            then(answer, top);
+        },
+        kListAnswerCap);
+    states[key].reply = reply;
+    if (!reply) // not reached at all
+        then(Answer::Other, { });
+}
+
+// (LISTS-COUNT) Which of these new lists of the copy's name are copies of it: one getPlaylist
+// each, one after another. `then` gets nothing when a look could not be made, and that answer.
+void Plays::Private::lookAtCopies(const Server &server, const Row &row, const QStringList &ids,
+    const QHash<QString, int> &counts, const Copies &copies,
+    std::function<void(const std::optional<Copies> &, const QJsonObject &)> then)
+{
+    if (ids.isEmpty())
+        return then(copies, { });
+    const QString id = ids.first();
+    const QStringList rest = ids.mid(1);
+    const QStringList sent = sentSongs(row);
+    if (!canBeCopy(counts.value(id, -1), sent))
+        return lookAtCopies(server, row, rest, counts, copies, then);
+    askList(server, QStringLiteral("getPlaylist"), { { QStringLiteral("id"), id } },
+        [this, server, row, id, rest, sent, counts, copies, then](
+            Answer answer, const QJsonObject &top) {
+            const QString key = server.key;
+            if (answer == Answer::Refused) { // the row stays as it is
+                states[key].sending = false;
+                states[key].listSeq = 0;
+                return then(std::nullopt, { });
+            }
+            const QJsonObject list = top.value(QStringLiteral("playlist")).toObject();
+            Copies found = copies;
+            if (answer == Answer::Ok && list.value(QStringLiteral("id")).toString() == id) {
+                const QStringList shown = entriesOf(list);
+                if (isAmong(shown, sent))
+                    found.insert(id, int(shown.size()));
+            } else if (!isGone(top)) {
+                return then(std::nullopt, top);
+            }
+            lookAtCopies(server, row, rest, counts, found, then);
+        });
+}
+
+void Plays::Private::sayCopies(const QString &key, const Row &row, qsizetype made)
+{
+    if (made > 1)
+        emit owner->listNotSent(key,
+            Plays::tr("\"%1\" was made %2 times on Navidrome: the first answer came too late. "
+                      "Delete the ones you do not want.")
+                .arg(row.listName.toString(), QString::number(made)));
+}
+
+// (LISTS-COUNT) A copy the server has. unseen: how many of the sent songs it does not show;
+// count: getPlaylists' songCount of it, or -1. Only the count tells a song that is gone from one
+// whose file is missing: with none, neither is claimed.
+void Plays::Private::copyTaken(const QString &key, const Row &row, int count, qsizetype unseen)
+{
+    if (unseen <= 0)
+        return listTaken(key, row, QString());
+    if (count >= 0)
+        return listTaken(
+            key, row, QString(), std::max<qsizetype>(0, sentSongs(row).size() - count));
+    const qsizetype missing = row.gone.size() + unseen;
+    const QString name = row.listName.toString();
+    listTaken(key, row, QString(), 0,
+        missing == 1
+            ? Plays::tr("\"%1\" was made on Navidrome, which shows it without 1 of its songs.")
+                  .arg(name)
+            : Plays::tr("\"%1\" was made on Navidrome, which shows it without %2 of its songs.")
+                  .arg(name)
+                  .arg(missing));
+}
+
+// (N8A-LOCKS, round 2; LISTS-COUNT) A copy that was answered ok and needs one more getPlaylists:
+// it shows fewer songs than were sent, or it was sent again and an earlier send may have been
 // made after the last look for it. It is confirmed first, so it is taken whatever this look
-// gives; more than one new list of its name is said.
-void Plays::Private::lookForCopies(const Server &server, const Row &row, qsizetype shortBy)
+// gives; more than one copy is said.
+void Plays::Private::countCopy(
+    const Server &server, const Row &row, const QString &madeId, qsizetype unseen)
 {
     const QString key = server.key;
     states[key].confirmed.insert(row.seq, row.timeMs);
     takeOut(key);
-    if (isRefused(key, server)) // RM-AUTH
-        return listTaken(key, row, QString(), shortBy);
-    QNetworkReply *reply = post(
-        server, QStringLiteral("getPlaylists"), { },
-        [this, key, server, row, shortBy](
-            QNetworkReply *which, Answer answer, const QJsonObject &top) {
-            if (closing || states[key].reply != which)
-                return; // an answer to a send that was let go of
-            states[key].reply.clear();
-            if (answer == Answer::Refused) {
-                states[key].refused = server;
-            } else if (answer == Answer::Ok) {
-                const QString name = row.listName.toString();
-                const QStringList before = songsOf(row.listChanged).value_or(QStringList());
-                const QStringList named = namedLists(top.value(QStringLiteral("playlists"))
-                                                         .toObject()
-                                                         .value(QStringLiteral("playlist"))
-                                                         .toArray(),
-                    name);
-                const auto made = std::count_if(named.cbegin(), named.cend(),
-                    [&before](const QString &id) { return !before.contains(id); });
-                if (made > 1)
-                    emit owner->listNotSent(key,
-                        Plays::tr("\"%1\" was made %2 times on Navidrome: the first answer came "
-                                  "too late. Delete the ones you do not want.")
-                            .arg(name, QString::number(made)));
-            }
-            listTaken(key, row, QString(), shortBy);
-        },
-        kListAnswerCap);
-    states[key].reply = reply;
-    if (!reply)
-        listTaken(key, row, QString(), shortBy);
+    askList(server, QStringLiteral("getPlaylists"), { },
+        [this, key, server, row, madeId, unseen](Answer answer, const QJsonObject &top) {
+            const QJsonValue lists = top.value(QStringLiteral("playlists"));
+            if (answer != Answer::Ok || !lists.isObject())
+                return copyTaken(key, row, -1, unseen);
+            const QJsonArray all = lists.toObject().value(QStringLiteral("playlist")).toArray();
+            const QHash<QString, int> counts = countsOf(all);
+            const int count = counts.value(madeId, -1);
+            QStringList others = namedLists(all, row.listName.toString());
+            const bool madeThere = others.contains(madeId);
+            const std::optional<QStringList> before = songsOf(row.listChanged);
+            others.removeIf(
+                [&](const QString &id) { return id == madeId || !before || before->contains(id); });
+            if (!row.sentAgain || others.isEmpty())
+                return copyTaken(key, row, count, unseen);
+            lookAtCopies(server, row, others, counts, { },
+                [this, key, row, count, unseen, madeThere](
+                    const std::optional<Copies> &copies, const QJsonObject &) {
+                    if (copies) // else it cannot be told, and nothing is claimed
+                        sayCopies(key, row, copies->size() + (madeThere ? 1 : 0));
+                    copyTaken(key, row, count, unseen);
+                });
+        });
 }
 
 // The server has the row's songs, under `name` and with this `changed`: the rename is what is left.
@@ -2826,18 +3000,35 @@ void Plays::Private::updateList(const Server &server, const Row &row, qsizetype 
     if (triesOf(key, row) >= kListTries) // never a fourth write
         return refuseList(key, row, songsThere);
     postList(server, QStringLiteral("updatePlaylist"), params,
-        [this, key, server, row, listId, songsThere](Answer answer, const QJsonObject &top) {
+        [this, key, server, row, listId, songsThere, held](Answer answer, const QJsonObject &top) {
             if (answer != Answer::Ok) {
                 if (isGone(top))
                     return listNotTaken(key, row, NotTaken::Gone);
                 return writeAnswered(server, row, top, songsThere);
             }
             postList(server, QStringLiteral("getPlaylist"), { { QStringLiteral("id"), listId } },
-                [this, key, row](Answer read, const QJsonObject &now) {
+                [this, key, row, listId, held](Answer read, const QJsonObject &now) {
                     const QJsonObject list = now.value(QStringLiteral("playlist")).toObject();
                     const bool ours = read == Answer::Ok && isAsAsked(list, row);
+                    // (LISTS-COUNT) emptied, and songs are in it all the same
+                    QString words;
+                    const qsizetype left = entriesOf(list).size();
+                    if (read == Answer::Ok && held > 0 && left > 0
+                        && list.value(QStringLiteral("id")).toString() == listId
+                        && songsOf(row.listSongs).value_or(QStringList()).isEmpty()) {
+                        const QString name = row.listName.toString();
+                        words = left == 1
+                            ? Plays::tr("\"%1\" was emptied on Navidrome, but songs were added "
+                                        "to it meanwhile: it still has 1 song.")
+                                  .arg(name)
+                            : Plays::tr("\"%1\" was emptied on Navidrome, but songs were added "
+                                        "to it meanwhile: it still has %2 songs.")
+                                  .arg(name)
+                                  .arg(left);
+                    }
                     listTaken(key, row,
-                        ours ? list.value(QStringLiteral("changed")).toString() : QString());
+                        ours ? list.value(QStringLiteral("changed")).toString() : QString(), 0,
+                        words);
                 });
         });
 }
@@ -2861,7 +3052,7 @@ void Plays::Private::listTaken(const QString &key, const Row &row, const QString
         emit owner->listNotSent(key, shortWords);
     // a copy: all that are missing, those not sent and those the server dropped
     const qsizetype missing = row.gone.size() + shortBy;
-    if (row.kind == ListNew && missing > 0) {
+    if (row.kind == ListNew && shortWords.isEmpty() && missing > 0) {
         const QString name = row.listName.toString();
         emit owner->listNotSent(key,
             missing == 1
@@ -2929,15 +3120,54 @@ bool showAsWritten(const Db &handle, const QString &listId, const QString &name,
             { changed, listId });
 }
 
-bool keepVersion(const Db &handle, const Row &row, const QString &keptName)
+// (LISTS-COUNT) One version is kept for one edit. `seq` and `timeMs` name the row of the queue a
+// version is of; a kept one of this row, list and name that holds these songs stands for it (*held
+// is then set, and nothing is added). The row's number alone never drops a version. A file made
+// before gains the two columns; its versions have no row.
+bool keepVersion(const Db &handle, const Row &row, const QString &keptName, bool *held = nullptr)
 {
+    if (!runWith(handle,
+            QStringLiteral("CREATE TABLE IF NOT EXISTS kept_lists (seq INTEGER PRIMARY KEY "
+                           "AUTOINCREMENT, playlistId TEXT, name TEXT, songs TEXT)"),
+            { }))
+        return false;
+    const std::optional<QStringList> names = columnsOf(handle.db(), QStringLiteral("kept_lists"));
+    if (!names)
+        return false;
+    for (const char *column : { "rowSeq", "rowTime" }) {
+        if (!names->contains(QLatin1String(column), Qt::CaseInsensitive)
+            && !runWith(handle,
+                QStringLiteral("ALTER TABLE kept_lists ADD COLUMN %1 INTEGER")
+                    .arg(QLatin1String(column)),
+                { }))
+            return false;
+    }
+    if (const std::optional<QStringList> these = songsOf(row.listSongs)) {
+        QSqlQuery kept(handle.db());
+        if (!kept.prepare(QStringLiteral("SELECT songs FROM kept_lists WHERE rowSeq = ? AND "
+                                         "rowTime = ? AND playlistId = ? AND name = ?")))
+            return false;
+        kept.addBindValue(row.seq);
+        kept.addBindValue(row.timeMs);
+        kept.addBindValue(row.listId);
+        kept.addBindValue(keptName);
+        if (!kept.exec())
+            return false;
+        while (kept.next()) {
+            const std::optional<QStringList> songs = songsOf(kept.value(0));
+            if (songs && isAmong(*these, *songs)) {
+                if (held)
+                    *held = true;
+                return true;
+            }
+        }
+        if (kept.lastError().isValid())
+            return false;
+    }
     return runWith(handle,
-               QStringLiteral("CREATE TABLE IF NOT EXISTS kept_lists (seq INTEGER PRIMARY KEY "
-                              "AUTOINCREMENT, playlistId TEXT, name TEXT, songs TEXT)"),
-               { })
-        && runWith(handle,
-            QStringLiteral("INSERT INTO kept_lists (playlistId, name, songs) VALUES (?, ?, ?)"),
-            { row.listId, keptName, row.listSongs });
+        QStringLiteral("INSERT INTO kept_lists (playlistId, name, songs, rowSeq, rowTime) "
+                       "VALUES (?, ?, ?, ?, ?)"),
+        { row.listId, keptName, row.listSongs, row.seq, row.timeMs });
 }
 
 }
@@ -3055,11 +3285,12 @@ void Plays::Private::listNotTaken(
     const QString listId = row.listId.toString();
     bool wrote = false;
     bool shown = false; // (round 3) the catalogue now shows the server's list
+    bool held = false; // (LISTS-COUNT) this edit's version was kept, and said, already
     const bool deleted = row.kind == ListDelete && why == NotTaken::Gone;
     {
         const Db handle(dbPath(key), false);
         if (handle.ok() && QSqlQuery(handle.db()).exec(QStringLiteral("BEGIN IMMEDIATE"))) {
-            wrote = (row.kind == ListDelete || keepVersion(handle, row, keptName))
+            wrote = (row.kind == ListDelete || keepVersion(handle, row, keptName, &held))
                 && runWith(handle,
                     QStringLiteral("DELETE FROM pending WHERE seq = ? AND timeMs = ?"),
                     { row.seq, row.timeMs });
@@ -3105,6 +3336,9 @@ void Plays::Private::listNotTaken(
             state.wrote(as, changed);
         }
     }
+    // (LISTS-COUNT) its write came out short, and the list is as asked: nothing is said again
+    if (held && why == NotTaken::Hidden && isAsAsked(theirs, row))
+        return sendNext(key);
     if (why == NotTaken::CameShort) { // the list as the server names it, the version as he did
         const qsizetype missing
             = songsOf(row.listSongs).value_or(QStringList()).size() - entriesOf(theirs).size();
