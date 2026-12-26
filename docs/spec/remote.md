@@ -941,10 +941,21 @@ plays, ratings and list edits go in the order they were made.
 - (LISTS-COUNT) **The count and the songs are of one state of the list:** when `getPlaylists` and `getPlaylist` give the list
   another `changed`, both are asked once more; when they differ again, the count is one that was not told. No request more
   when nothing moved. A write of linuxBee's that lands between the two, long after it gave up on it, is seen so.
-- (LISTS-COUNT) **A copy is told from another list of its name by its songs:** those shown are among the ones sent, in their
-  order. A list the owner made meanwhile under that name is no copy: it is not taken for one, nor counted. Looked at (one
-  `getPlaylist` each) only when there are several new ones, or one with another count than was sent. **Several copies found by a
-  later look** are said, as after a second send.
+- (LISTS-COUNT round 2) **Which new list of its name is the copy,** when the copy's answer was lost. Each new one is looked at, by one
+  `getPlaylist`, a single one with the right count too. It is the copy when:
+  - **it holds every song sent,** in any order and whatever else is in it: the owner may have changed it meanwhile. If it was his own after
+    all, it holds all he asked for, and no other is made;
+  - or it holds only songs that were sent, in their order, and not all: a copy that came out short, said as one. An empty list is not
+    taken for one; when every song sent has left the server, two new empty ones are, and no third is made.
+- (LISTS-COUNT round 2) **Any other new list of that name may be the copy, changed, or the owner's:** that cannot be told. The copy is made
+  again, and that is never left unsaid: `"Name" was made on Navidrome. Another new list of that name is there too: look which one you want to
+  keep.`, `... 2 other new lists of that name are there too: look which ones you want to keep.` The same when a list beside the copy could not be
+  looked at after a second send. Several that are the copy: `"Name" was made 2 times ...`, as before.
+- (LISTS-COUNT round 2) **A look at such a list that fails** is made again after the wait, and is no refusal of the copy. After three it is a list that
+  cannot be told: it holds back nothing behind it.
+- **Known:** a copy the owner made shorter is said to lack songs that are "no longer there", though he took them out. When linuxBee closes
+  after a short copy was confirmed and before it was counted, nothing says which songs it lacks. A list of the owner's that holds the copy's
+  songs is counted among "made 2 times".
 - (LISTS-COUNT) **One version is kept for one edit:** when its write came out short, its version was kept then, and its name's
   answer is lost with songs hidden, nothing is kept or said a second time.
 - (LISTS-COUNT) **An emptied list that still has songs** when it is read after the write (someone put one in between) is said:

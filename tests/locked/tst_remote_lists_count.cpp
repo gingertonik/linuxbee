@@ -584,6 +584,42 @@ private slots:
             s(u"\"Mix\" has songs whose files Navidrome cannot find just now: your version is kept as \"%1\".").arg(Plays::keptListName(s(u"Mix"))));
     }
 
+    void aListThatMovedTwiceIsNotCountedByAnOlderState()
+    {
+        // (round 2) As above, but the list moves at both looks: someone changes it after the first count; after the second the
+        // write that added s0 lands, s0's file missing. The list shown is the one he asks for, and the count, 3 as well, is of the
+        // state before. That says nothing of this one: his edit is not called taken.
+        Rig r;
+        QVERIFY(r.start());
+        r.plays->setServers({ r.server() });
+        QSignalSpy said(r.plays.get(), &Plays::listNotSent);
+        bool given = false;
+        int looks = 0;
+        r.fake.pre = [&](const FakeSubsonic::Request &q) { return q.endpoint == QLatin1String("createPlaylist") && !given ? (given = true, -1) : 0; };
+        const QStringList with { s(u"s1"), s(u"s2"), s(u"s3"), s(u"s0") };
+        const QStringList his { s(u"s1"), s(u"s2"), s(u"s3") };
+        QVERIFY(r.plays->replacePlaylist(s(u"n1"), s(u"pl1"), s(u"Mix"), with));
+        QTRY_VERIFY(given);
+        QTest::qWait(60);
+        r.fake.listed = [&] {
+            ++looks;
+            if (looks == 1)
+                r.fake.changeListElsewhere(s(u"pl1"), { s(u"s1"), s(u"s2"), s(u"s4") });
+            if (looks == 2) {
+                r.fake.changeListElsewhere(s(u"pl1"), with);
+                mix(r).hidden = { s(u"s0") };
+            }
+        };
+        QVERIFY(r.plays->replacePlaylist(s(u"n1"), s(u"pl1"), s(u"Mix"), his));
+        QTRY_VERIFY(r.plays->waiting(s(u"n1")).isEmpty());
+        QCOMPARE(looks, 2);
+        QCOMPARE(mix(r).songIds, with);
+        QCOMPARE(r.plays->keptLists(s(u"n1")).size(), 1);
+        QCOMPARE(r.plays->keptLists(s(u"n1")).first().songIds, his);
+        QCOMPARE(said.size(), 1);
+        QCOMPARE(said.first().at(1).toString(), changedWords(s(u"Mix")));
+    }
+
     void anEditWithNothingMovedAsksEachOnce()
     {
         Rig r;
@@ -642,12 +678,14 @@ private slots:
         QTest::addColumn<QStringList>("songs");
         QTest::newRow("the copy was made too") << true << QStringList { s(u"s1"), s(u"s2") };
         QTest::newRow("the copy was not made") << false << QStringList { s(u"s1"), s(u"s2") };
-        QTest::newRow("the copy was not made, his has more songs") << false << QStringList { s(u"s3"), s(u"s1"), s(u"s2") };
+        QTest::newRow("the copy was not made, his has as many songs") << false << QStringList { s(u"s1") };
+        QTest::newRow("(round 2) the copy was not made, his holds every song sent") << false << QStringList { s(u"s3"), s(u"s1"), s(u"s2") };
     }
     void hisOwnListOfThatNameIsNoCopy()
     {
         // While the first send was given up he makes a list of that name himself, on Navidrome's page. It is not taken for the
-        // copy, and not counted as one: with no copy there, the copy is made.
+        // copy, and not counted as one: with no copy there, the copy is made. (round 2) That there are two is said then; and a list
+        // that holds every song sent is all he asked for: no other is made.
         QFETCH(bool, made);
         QFETCH(QStringList, songs);
         Rig r;
@@ -666,10 +704,11 @@ private slots:
         QVERIFY(r.plays->copyToServer(s(u"n1"), s(u"Copy"), { track(4) }));
         QTRY_VERIFY(r.plays->waiting(s(u"n1")).isEmpty());
         QTest::qWait(200);
-        QCOMPARE(sent, made ? 1 : 2);
-        QCOMPARE(copies(r), 2);
+        const bool all = songs.contains(s(u"s3"));
+        QCOMPARE(sent, made || all ? 1 : 2);
+        QCOMPARE(copies(r), all ? 1 : 2);
         QCOMPARE(onServer(r, s(u"his"))->songIds, songs);
-        QCOMPARE(said.size(), 0);
+        QCOMPARE(said.size(), made || all ? 0 : 1);
     }
 
     void oneVersionIsKeptForOneEdit_data()
