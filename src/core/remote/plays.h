@@ -89,11 +89,10 @@ public:
     QList<PendingPlay> waiting(const QString &serverKey) const; // in order, kept ones among them
     int keptCount(const QString &serverKey) const;
     // RM-REFUSED (N-7c): how many plays, ratings and Loves of that server it refused three times:
-    // kept, not among keptCount's, and sent once more in the next run.
+    // kept, not among keptCount's, and sent once more in the next run, or after a day.
     int refusedCount(const QString &serverKey) const;
-    // "Navidrome did not take 1 play or rating: it is kept, and sent once more when linuxBee next
-    // starts", "Navidrome did not take 2 plays or ratings: they are kept, and sent once more when
-    // linuxBee next starts". Empty for 0.
+    // "Navidrome did not take 1 play or rating: it is kept, and tried again later", "Navidrome did
+    // not take 2 plays or ratings: they are kept, and tried again later". Empty for 0.
     static QString notTakenWords(int count);
 
     // RM-PLAYS' words: "1 play could not be sent: its song is no longer on the server", "2 plays
@@ -103,12 +102,16 @@ public:
     // linuxBee closes first", "2 plays could not be saved: they are sent as soon as they can be,
     // and lost if linuxBee closes first".
     static QString notWrittenWords(int count);
+    // (N-7c round 2) The status bar's one line for all three, over all servers: what may be lost
+    // first (notWritten, notTaken, notSent), ". " between them. Empty when all are 0.
+    static QString statusWords(int notWritten, int notTaken, int notSent);
 
 signals:
     void sent(const QString &serverKey, const QString &songId, qint64 timeMs);
     void notSent(const QString &serverKey, int count); // the kept count of that server changed
     // RM-REFUSED (N-7c): refusedCount of that server changed; and again after each completed sync
-    // while it is not 0.
+    // while it is not 0. (round 2) Without the plays held in memory only: those are notWritten's,
+    // and are said here when the file has them.
     void notTaken(const QString &serverKey, int count);
     void listNotSent(
         const QString &serverKey, const QString &words); // RM-LISTS: an edit met a changed list

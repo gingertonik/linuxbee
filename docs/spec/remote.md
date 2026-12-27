@@ -832,15 +832,22 @@ persisted queue as the plays (RM-PLAYS): **one queue, one order**, plays and cha
 
 (N-7c.) A play, a rating or a Love that the server answers and does not take. Without this one such row holds the plays and
 changes behind it for good.
-- **A refusal** is Navidrome's own error, but 40 to 44 (RM-AUTH), or a plain HTTP error of 400 to 499 but 401, 403, 408 and 429.
+- **A refusal** is Navidrome's own error, but 40 to 44 (RM-AUTH), or a plain HTTP error of 400 to 499 but 401, 403, 408 and 429
+  **that Navidrome stands behind** (N-7c round 2): a `ping` right after it is answered ok. What stands before Navidrome sends such errors too:
+  Traefik answers 404 to everything while Navidrome's container is stopped, starting or unhealthy. A `ping` with no such answer: none, it waits. One
+  refused with 40 to 44: RM-AUTH.
   **Everything else waits,** as no answer does, however often: also 500 and above, and a page that is not Navidrome's (a
   proxy's, a hotel's login page).
 - **At the third refusal** the row is **kept, not sent again in this run,** and said: `Navidrome did not take 1 play or rating: it
-  is kept, and sent once more when linuxBee next starts`. The rows behind it go at once. It is never dropped. The refusals are
+  is kept, and tried again later`. The rows behind it go at once. It is never dropped. The refusals are
   counted in the row, over restarts; while the file is held, in memory.
 - **Sent once more in the next run,** after its first completed sync, in its place. Refused again, it is kept again, at once.
+- (N-7c round 2) **And once a day** in a run that lasts: at the first send, or play counted, 24 hours after the last time. No sync is needed for it.
 - **It is apart from the plays whose song is gone** (`notSent`): its count is `refusedCount`, said by `notTaken` when it changes,
   and again after each completed sync.
+- (N-7c round 2) **What is said is true, and all of it:** a refused play that only memory has is not said to be kept: it is `notWritten`'s ("lost if
+  linuxBee closes first") until the file has it. The status bar shows one line for the three counts over all servers (`statusWords`), what may be lost
+  first, and takes it away when all are 0, if it still shows it.
 - **A refused rating or Love is not shown:** the next sync gives the catalogue the server's value. When it is taken in a later
   run, the sync after that shows it.
 - **A newer change wins:** when the owner rates the same song again (or Loves it again), a refused older one is taken out, and
@@ -851,7 +858,10 @@ changes behind it for good.
 - **A carry** takes such rows along as they are, refused and counted.
 - **A carry and the owner's last word:** of one song's ratings (and of its Loves) in the queue and among those carried into it, only
   the latest by its time is kept: an old queue that could not be read at an earlier carry comes in before what was carried then.
-  Plays are not touched. **Known:** the later one sent and gone before the older queue can be read, the older one is sent too.
+  Plays are not touched. (N-7c round 2) It is looked over again, by the songs of the catalogue, after the first completed sync of every run whose file has
+  a record of a carry: linuxBee may have been closed between the two. **A change's time only orders changes,** and is never sent: a new one is
+  never given a time earlier than one that waits in the same queue, so a clock set back makes no older one the later. **Known:** two queues made by two clocks,
+  one of them wrong, are ordered by those. **Known:** the later one sent and gone before the older queue can be read, the older one is sent too.
 - **While the file cannot be read** (RM-LOOK) the count is the one last read, and is not said to be 0; a sync does not take the
   waiting changes for ones that are not refused, and a new rating is not taken, for an older one of the song may be there.
 
@@ -905,7 +915,9 @@ plays, ratings and list edits go in the order they were made.
 - (N-8a round 2) **An edit never holds the queue back for good.** Error 50 or 10 at once, and any other answer that is not
   an ok at the third try, ends it: the version is kept (a delete is dropped), and said: `Navidrome did not take "Name": your
   version is kept as "...".`, `Navidrome did not delete "Name".` An answer too long or unreadable is an answer; so is a
-  plain HTTP error of 400 to 499 but 401, 403, 408 and 429. **No answer** waits, as a play does, however often; so do those
+  plain HTTP error of 400 to 499 but 401, 403, 408 and 429. (N-7c round 2) Such a plain error, one of 500 and above to a write,
+  and an answer that cannot be read count only when a `ping` right after them is answered ok by Navidrome (RM-REFUSED): else a gateway's or a
+  login page's answer would end an edit that Navidrome never saw. **No answer** waits, as a play does, however often; so do those
   four, and 500 and above but at the write (round 3, below).
 - (N-8a round 2) **A copy is made once.** The ids of the server's lists of that name are written to its row before the first
   send; at a later send of the row a list of that name that is not among them is the copy, whose answer was lost.

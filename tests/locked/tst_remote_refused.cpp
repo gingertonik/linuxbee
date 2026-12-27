@@ -248,7 +248,7 @@ struct Hold {
 
 namespace {
 
-const QString kOne = QStringLiteral("Navidrome did not take 1 play or rating: it is kept, and sent once more when linuxBee next starts");
+const QString kOne = QStringLiteral("Navidrome did not take 1 play or rating: it is kept, and tried again later");
 
 // What the fake is to answer to the changes and plays of one song: an error's code, or minus an HTTP status, or -1 none.
 std::function<int(const FakeSubsonic::Request &)> refuses(const QString &id, int answer)
@@ -304,7 +304,7 @@ private slots:
     {
         QCOMPARE(Plays::notTakenWords(0), QString());
         QCOMPARE(Plays::notTakenWords(1), kOne);
-        QCOMPARE(Plays::notTakenWords(3), s(u"Navidrome did not take 3 plays or ratings: they are kept, and sent once more when linuxBee next starts"));
+        QCOMPARE(Plays::notTakenWords(3), s(u"Navidrome did not take 3 plays or ratings: they are kept, and tried again later"));
     }
 
     void aRefusedOneIsKeptAndTheRestGo_data()
