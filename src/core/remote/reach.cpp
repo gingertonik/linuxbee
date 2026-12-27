@@ -160,8 +160,11 @@ void Reach::answered(const QString &serverKey, bool refusedKey)
     entry->refused = refusedBefore || refusedKey;
     const bool refused = entry->refused;
     Private::stop(*entry);
-    if (!was)
+    if (!was) {
+        if (refused && !refusedBefore)
+            emit keyRefused(serverKey);
         return;
+    }
     emit changed(serverKey, false);
     // The listener may have taken the server out, begun it anew, or found it not reached again.
     const auto now = d->entries.constFind(serverKey);

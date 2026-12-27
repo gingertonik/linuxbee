@@ -737,6 +737,38 @@ private slots:
         QTRY_VERIFY(r.plays->waiting(s(u"n1")).isEmpty());
     }
 
+    void whatTheServerHasAgainIsSentAfterASync()
+    {
+        // (N-7c) The server says that s1's id is gone (a library of its own was away), and then has it again, the same id. A sync says so:
+        // the play goes, and is not held for the rest of the run.
+        Rig r;
+        QVERIFY(r.start());
+        r.plays->setRetryMs(100);
+        r.plays->setServers({});
+        {
+            const Hold hold(r.db());
+            QVERIFY(hold.ok);
+            count(r, s(u"s1"));
+        }
+        const FakeSubsonic::Song away = r.fake.songs.takeAt(1);
+        {
+            const Exclusive lock(r.db());
+            QVERIFY(lock.ok);
+            go(r);
+            QTRY_COMPARE_WITH_TIMEOUT(asked(r, s(u"getSong"), s(u"s1")), 1, 15000);
+            QTest::qWait(50);
+        }
+        r.fake.songs.insert(1, away);
+        r.plays->sendWaiting();
+        QTest::qWait(500);
+        QCOMPARE(sentLog(r), QStringList());
+        QVERIFY(r.sync());
+        r.mark = r.fake.requests.size();
+        r.plays->catalogueSynced(s(u"n1"));
+        QTRY_COMPARE(sentLog(r), QStringList { s(u"scrobble s1") });
+        QTRY_VERIFY(r.plays->waiting(s(u"n1")).isEmpty());
+    }
+
     void oneThatIsNeverAnsweredHoldsNoOtherBack_data()
     {
         QTest::addColumn<int>("what");
