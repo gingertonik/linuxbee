@@ -419,7 +419,7 @@ WriteResult TagUndo::write(const QString &path, const TagChanges &changes, const
 {
     // RM-GUARD: a remote track is refused before anything else: the writer is never asked and no
     // file is recorded.
-    if (remote::claimsRemote(path)) {
+    if (remote::claimsRemote(path) || remote::leadsToKeptCopy(path)) {
         WriteResult guarded;
         guarded.status = WriteResult::Status::NotWritable;
         guarded.problems = QStringList { remote::guardWords() };

@@ -12,6 +12,8 @@
 #include <QTreeWidget>
 #include <QWidget>
 
+#include "remote/guard.h"
+
 namespace linuxbee::ui {
 
 namespace {
@@ -135,7 +137,9 @@ bool ConvertDialog::run()
     // CD-RUN 2: the options are stored now, and only now.
     d->saveSettings();
     const BatchOptions chosen = options();
-    if (!chosen.outputFolder.isEmpty())
+    // RM-KEPT: no folder is made among the kept copies; each job is then refused by the converter.
+    if (!chosen.outputFolder.isEmpty()
+        && !remote::liesInKeptCopies(QDir::cleanPath(chosen.outputFolder)))
         QDir().mkpath(chosen.outputFolder);
     d->batch->setMaxParallel(d->parallelSpin->value());
 

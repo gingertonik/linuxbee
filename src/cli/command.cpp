@@ -3,6 +3,7 @@
 #include <QTextStream>
 
 #include "remote/remote.h"
+#include "remote/guard.h"
 
 #include <algorithm>
 #include <cstring>
@@ -51,7 +52,7 @@ int refuseRemotePaths(const QStringList &arguments)
                 texts.append(argument.mid(equals + 1));
         }
         for (const QString &text : std::as_const(texts)) {
-            if (!remote::claimsRemote(text))
+            if (!remote::claimsRemote(text) && !remote::leadsToKeptCopy(text))
                 continue;
             QTextStream err(stderr);
             if (remote::isRemote(text)) {

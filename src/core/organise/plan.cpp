@@ -5,6 +5,7 @@
 #include <QSet>
 
 #include "remote/remote.h"
+#include "remote/guard.h"
 #include "tags/tagreader.h"
 
 namespace linuxbee {
@@ -46,7 +47,9 @@ PlannedMove planFile(const QString &file, const OrganiseOptions &options)
     // RM-GUARD: a remote track's path is kept as given, never made clean (that would make it a
     // relative path), and nothing is read or planned for it. Round 2: the scheme in any form
     // is remote, and so is a target folder that claims it: every entry is planned as remote.
-    if (remote::claimsRemote(file) || remote::claimsRemote(options.targetRoot)) {
+    // RM-KEPT: so is a file that lies among the kept copies, as given or as made clean.
+    if (remote::claimsRemote(file) || remote::claimsRemote(options.targetRoot)
+        || remote::liesInKeptCopies(file) || remote::liesInKeptCopies(absoluteClean(file))) {
         move.source = file;
         move.remote = true;
         move.status = PlannedMove::Status::NotFound;
@@ -106,6 +109,14 @@ PlannedMove planFile(const QString &file, const OrganiseOptions &options)
     } else {
         move.target = QDir::cleanPath(
             QFileInfo(options.targetRoot).absoluteFilePath() + QLatin1Char('/') + relative);
+    }
+
+    // RM-KEPT: asked of the target as built, since a template can lead on into the kept copies.
+    if (remote::claimsRemote(move.target) || remote::liesInKeptCopies(move.target)) {
+        move.target.clear();
+        move.remote = true;
+        move.status = PlannedMove::Status::NotFound;
+        return move;
     }
 
     // Step 4.

@@ -3,13 +3,35 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
 
+#include "remote/guard.h"
+
 namespace linuxbee {
 
 namespace {
+
+// RM-KEPT: a folder of one server's copies, `kept/<64 lowercase hex digits>`, by the text.
+bool isServersFolder(const QString &folder)
+{
+    static const QRegularExpression place(QStringLiteral("/kept/[0-9a-f]{64}\\z"));
+    return place.match(folder).hasMatch();
+}
+
+// The same, or a folder that leads to one. It is not watched, since kept.db is written in it.
+bool isUnwatched(const QString &folder)
+{
+    static const QRegularExpression hash(QStringLiteral("\\A[0-9a-f]{64}\\z"));
+    if (isServersFolder(folder))
+        return true;
+    const QFileInfo info(folder);
+    // the drive is looked at only for a link, or for a name that could be such a folder
+    return (info.isSymLink() || hash.match(info.fileName()).hasMatch())
+        && isServersFolder(info.canonicalFilePath());
+}
 
 // Adds the folders below `folder` (not `folder` itself), depth first.
 // Returns false when the limit stopped it before the end.
@@ -21,12 +43,19 @@ bool addBelow(const QString &folder, int limit, QStringList &listed, QSet<QStrin
         if (child.fileName().startsWith(QLatin1Char('.')))
             continue; // a hidden folder, and everything below it
         const QString sub = child.absoluteFilePath();
+        // RM-KEPT: kept copies, and everything below them; a folder `files` is looked at where it
+        // leads
+        if (remote::isKeptCopy(sub)
+            || (child.fileName() == QLatin1String("files") && remote::leadsToKeptCopy(sub)))
+            continue;
         if (seen.contains(sub))
             continue; // a root: its own turn covers the folders below it
-        if (listed.size() >= limit)
+        const bool watched = !isUnwatched(sub);
+        if (watched && listed.size() >= limit)
             return false;
         seen.insert(sub);
-        listed.append(sub);
+        if (watched)
+            listed.append(sub);
         if (!addBelow(sub, limit, listed, seen))
             return false;
     }
@@ -45,6 +74,9 @@ QStringList directoriesToWatch(const QStringList &roots, int limit, bool *limite
         if (root.trimmed().isEmpty())
             continue;
         const QString folder = cleanFolderPath(root);
+        // RM-KEPT: not a folder of kept copies, nor a link to one
+        if (remote::isKeptCopy(folder) || remote::leadsToKeptCopy(folder))
+            continue;
         if (QFileInfo(folder).isDir() && !rootFolders.contains(folder))
             rootFolders.append(folder);
     }
@@ -54,12 +86,14 @@ QStringList directoriesToWatch(const QStringList &roots, int limit, bool *limite
     bool cut = false;
     // Every root is taken before the folders below any root.
     for (const QString &root : rootFolders) {
-        if (listed.size() >= limit) {
+        const bool watched = !isUnwatched(root);
+        if (watched && listed.size() >= limit) {
             cut = true;
             break;
         }
         seen.insert(root);
-        listed.append(root);
+        if (watched)
+            listed.append(root);
     }
     if (!cut) {
         for (const QString &root : rootFolders) {

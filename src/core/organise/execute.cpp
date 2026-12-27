@@ -19,6 +19,7 @@
 #include "transfer.h"
 #include "transfer_io.h"
 #include "trashrecord.h"
+#include "remote/guard.h"
 
 namespace linuxbee {
 
@@ -310,7 +311,8 @@ OrganiseReport executeOrganise(const QList<PlannedMove> &plan, const OrganiseOpt
             outcome.status = MoveOutcome::Status::Skipped;
             outcome.source = move.source;
             outcome.target = move.target;
-            outcome.message = skipMessage(move.status, move.missingFields);
+            outcome.message
+                = move.remote ? remote::guardWords() : skipMessage(move.status, move.missingFields);
             settle(index, outcome);
             continue;
         }
