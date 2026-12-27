@@ -1070,12 +1070,19 @@ server was synced for the whole run, and so none of its plays sent (RM-PLAYS), a
 
 - **Opening asks for no write when none is needed:** a file with all its tables and columns, of version 2 or above, is opened
   though another program is writing to it, and its songs are shown at once. Only an older file, or a new one, is written to.
-- **No wait on the window's thread is longer than half a second,** at the open and as a sync is stored alike.
+- **No wait on the window's thread is longer than half a second.** (HELD-START round 2)
+  - As a sync is stored: half a second, once, however many songs. A store's pages stay in memory until its commit; written out earlier, each row would
+    wait for a reader anew. A writer at that moment is waited for as long: it is the price of a sync that is not lost.
+  - At an open, and at the look whether a sync could be stored: a tenth of a second. linuxBee's own reads on the player's threads are not another program.
+    A file held for only a moment as linuxBee starts may so be said to be in use; it is looked at again 30 s later.
+  - Several files are looked at one by one, with the window's other work between.
 - **The window says it once:** `Navidrome (<host>): The catalogue is in use by another program, and is tried again.`
 - **It is looked at again** every 30 s, and that asks the server nothing: whether the file can be opened, and written to. Then
   the node shows its songs, and the sync that was asked for is made. `synced()` comes for that sync too.
 - **No sync is begun** while the file cannot be written: it would read the whole server to store nothing. One that began before
-  the file was held stores nothing (`SyncReport::notStored`), and is made again when the file is free.
+  the file was held stores nothing (`SyncReport::notStored`), and is made again when the file is free: 30 s after it at the earliest, and
+  twice as long after each further one in a row, to half an hour, since each read the whole server. A sync that was stored, or a refresh by hand,
+  begins again at 30 s.
 - **The file is made only where there is none,** here as in RM-LOOK: one that another program makes in the same instant is opened, never
   emptied (it may hold a queue).
 - **A file that was there in this run is not made anew** (RM-LOOK's rule, for the catalogue): its drive may have gone since, and a new file would be under
@@ -1084,15 +1091,18 @@ server was synced for the whole run, and so none of its plays sent (RM-PLAYS), a
 - **A file that cannot be read or written any more** (its drive was pulled out or came back over another file, its bytes are damaged) under an open catalogue is
   closed, and opened again by the same look: `The catalogue cannot be used just now, and is tried again.` A full drive, or a row the file refuses, is no such failure.
 - **A failed read is never "none":** the node on show keeps its songs, and the navigator its count and playlists, until the file can be read. Another node
-  of that server opened meanwhile has nothing to show; the status bar says why.
+  of that server opened meanwhile has nothing to show; the status bar says why, each time one is opened.
 - **A sync that could not be stored so** is made again by itself once, when the file can be opened. If that fails too, it waits for a refresh by hand: each one
   reads the whole server.
-- **A damaged file is never replaced,** nor written to: plays may be waiting in it. `The catalogue is damaged. Plays may be waiting in it, so linuxBee makes no new
+- **A damaged file is never replaced,** and no sync is stored in it once it is known to be damaged. Its queue goes on as long as that can be read and written: plays
+  counted meanwhile are put into it, sent and taken out (RM-PLAYS). Plays may be waiting in it. `The catalogue is damaged. Plays may be waiting in it, so linuxBee makes no new
   one: <path>`, said once. One that does not open is looked at again every 30 s (an open and one short read), so a good copy put back is taken up. One that
   opens and cannot be read right after is not looked at any more in this run: a refresh by hand does. Moved away by the owner, a new one is made
   at the next start. Plays counted meanwhile are held, and sent by their own ids (RM-LOOK).
 - **Known:** plays waiting in a damaged file cannot be saved out of it by linuxBee. The owner moves the file away and starts linuxBee again: a new one
   is made, and those plays are not sent.
+- **Known** (HELD-START round 2): a node that is left and opened again while its file cannot be read is empty, and says why. Its last list is not kept: that would be
+  every server's whole catalogue in memory, for the one time that a file is lost. With the server's folder gone linuxBee showed the songs here before HELD-START, out of the file it still had open.
 - **Any other failure to open** (no permission) is said with its own words, once, and looked at again the same way.
 - A server that refused its key (RM-STATE) is asked nothing when its file is free; its node shows its songs. One that is no longer
   in the list is not looked at. A sync asked for by hand meanwhile looks at once, and says the same words.

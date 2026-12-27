@@ -397,6 +397,9 @@ private slots:
         QSignalSpy told(w.window.statusBar(), &QStatusBar::messageChanged);
         QTest::qWait(700);
         QCOMPARE(told.size(), 0);
+        w.window.statusBar()->showMessage(s(u"another's words")); // not written over at each look
+        QTest::qWait(700);
+        QCOMPARE(w.window.statusBar()->currentMessage(), s(u"another's words"));
         QVERIFY(w.fake.requests.isEmpty());
         QVERIFY(f.seek(0));
         QCOMPARE(f.readAll(), bad);

@@ -154,6 +154,7 @@ private slots:
     {
         QTest::addColumn<QStringList>("older");
         QTest::newRow("version 1, no column of songs") << QStringList { s(u"ALTER TABLE songs DROP COLUMN mbid"), s(u"PRAGMA user_version = 1") };
+        QTest::newRow("version 1, with all its columns") << QStringList { s(u"PRAGMA user_version = 1") };
         QTest::newRow("version 2, no column of songs") << QStringList { s(u"ALTER TABLE songs DROP COLUMN mbid") };
         QTest::newRow("a queue without the column") << QStringList { s(u"CREATE TABLE pending (seq INTEGER PRIMARY KEY, songId TEXT)") };
         QTest::newRow("a table is not there") << QStringList { s(u"DROP TABLE playlist_songs") };
