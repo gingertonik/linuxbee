@@ -32,6 +32,7 @@ public:
     // catalogue was read (its songs) since the shell was made.
     int catalogueReads() const;
     void setTimeoutMs(int ms); // for tests: RM-TIMEOUT of each sync
+    void setHeldRetryMs(int ms); // for tests: RM-HELD, between two looks at a held file: 30 s
     // RM-REACH (N-9d): told what each check and sync found, before synced(); and when it says a
     // server is back, a sync that got no answer is made again. Not owned; set once, and outlives
     // this.
