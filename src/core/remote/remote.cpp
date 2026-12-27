@@ -23,7 +23,6 @@
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QSqlRecord>
 
 #include <algorithm>
 #include <atomic>
@@ -237,9 +236,57 @@ QNetworkRequest buildRequest(const QUrl &address, const QString &endpoint, int t
 // ---------------------------------------------------------------------------------------------
 // The catalogue
 
+namespace detail {
+QString lossWordsOf(const Catalogue::Private &held);
+}
+
+namespace {
+
+// RM-HELD: how long the catalogue waits for another program, on the window's thread.
+constexpr int kHeldWaitMs = 500;
+
+// SQLite's primary result code (the low byte of an extended one); 0 when there is none.
+int codeOf(const QSqlError &error)
+{
+    bool number = false;
+    const int code = error.nativeErrorCode().toInt(&number);
+    return number ? code & 0xff : 0;
+}
+
+// SQLite's BUSY (5) and LOCKED (6).
+bool isBusy(const QSqlError &error)
+{
+    const int code = codeOf(error);
+    if (code == 5 || code == 6)
+        return true;
+    const QString words = error.text();
+    return words.contains(QLatin1String("locked"), Qt::CaseInsensitive)
+        || words.contains(QLatin1String("busy"), Qt::CaseInsensitive);
+}
+
+// CORRUPT (11) and NOTADB (26).
+bool isDamage(const QSqlError &error)
+{
+    return codeOf(error) == 11 || codeOf(error) == 26;
+}
+
+// What a store loses the file by: READONLY, IOERR, CORRUPT, CANTOPEN and NOTADB. A full drive or a
+// refused row is none of these.
+bool losesTheFile(const QSqlError &error)
+{
+    const int code = codeOf(error);
+    return code == 8 || code == 10 || code == 14 || isDamage(error);
+}
+
+}
+
 struct Catalogue::Private {
     QString connection;
     QString serverKey;
+    QString path; // the one asked for last
+    QString seenPath; // RM-HELD: where a file was found or made; outlives a failed open
+    Trouble trouble = Trouble::None;
+    bool damaged = false; // the loss was CORRUPT or NOTADB
 
     struct Song {
         QString id, title, artist, album, albumId, albumArtist, genre, suffix;
@@ -269,14 +316,22 @@ struct Catalogue::Private {
 
     QSqlDatabase database() const { return QSqlDatabase::database(connection, false); }
     bool isOpen() const { return !connection.isEmpty() && database().isOpen(); }
-    int count(const QString &table) const;
+    int count(const QString &table);
     void close();
+    // The file cannot be used: closed until open() is called again. No query of this connection
+    // may be alive here.
+    void lose(const QSqlError &error);
+    // What a read, or canWrite(), met: any failure that is not "busy" loses the file.
+    void met(const QSqlError &error);
     // RM-SYNC: one transaction; nothing stored on any failure. `removed` counts songs;
     // `playlistsRemoved` counts playlists removed or emptied. (round 4) `hold`: write what was read
     // and remove nothing (no song, album or playlist); a playlist that was read is replaced.
     // `address` (its key) is written with them: whose catalogue it is (RM-STORE).
     bool store(const Everything &all, const QString &address, bool hold, int *removed,
         int *playlistsRemoved, QString *error);
+    // The transaction of store(); `failed` is what the database said when it did not go through.
+    bool write(const Everything &all, const QString &address, bool hold, int *removed,
+        int *playlistsRemoved, QString *error, QSqlError *failed);
 };
 
 namespace {
@@ -298,17 +353,36 @@ Catalogue::Private *privateOf(const Catalogue *catalogue)
     return registry().value(catalogue, nullptr);
 }
 
+}
+
+namespace detail {
+
+QString lossWordsOf(const Catalogue::Private &held)
+{
+    return held.damaged ? Catalogue::damagedWords(held.path) : Catalogue::lostWords();
+}
+
+QString lossWords(const Catalogue &catalogue)
+{
+    const Catalogue::Private *held = privateOf(&catalogue);
+    return held ? lossWordsOf(*held) : Catalogue::lostWords();
+}
+
+}
+
+namespace {
+
 // The songs in one statement's order of columns.
 const QString songColumns = QStringLiteral(
     "id, title, artist, album, albumId, albumArtist, genre, suffix, track, disc, year, duration, "
     "bitRate, samplingRate, channelCount, rating, playCount, starred, size");
 
 // RM-MBID, the upgrade: `mbid` is added to `table` when the table is there without it.
-bool addRecordingColumn(const QSqlDatabase &db, const QString &table, QString *error)
+bool addRecordingColumn(const QSqlDatabase &db, const QString &table, QSqlError *error)
 {
     QSqlQuery query(db);
     if (!query.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table))) {
-        *error = query.lastError().text();
+        *error = query.lastError();
         return false;
     }
     bool there = false;
@@ -317,30 +391,71 @@ bool addRecordingColumn(const QSqlDatabase &db, const QString &table, QString *e
         there = true;
         has = has || query.value(1).toString() == QLatin1String("mbid");
     }
+    if (query.lastError().isValid()) {
+        *error = query.lastError();
+        return false;
+    }
     query.finish();
     if (!there || has)
         return true;
     if (query.exec(QStringLiteral("ALTER TABLE %1 ADD COLUMN mbid TEXT").arg(table)))
         return true;
-    *error = query.lastError().text();
+    *error = query.lastError();
     return false;
+}
+
+// RM-HELD: whether makeSchema has anything to do, found by reading only. False when the file could
+// not be read.
+bool needsSchema(const QSqlDatabase &db, bool *needs, QSqlError *error)
+{
+    QSqlQuery query(db);
+    auto broke = [&] {
+        *error = query.lastError();
+        return false;
+    };
+    if (!query.exec(QStringLiteral("SELECT name FROM sqlite_master WHERE type = 'table'")))
+        return broke();
+    QSet<QString> tables;
+    while (query.next())
+        tables.insert(query.value(0).toString());
+    if (query.lastError().isValid())
+        return broke();
+    *needs = false;
+    for (const char *table : { "songs", "albums", "playlists", "playlist_songs" })
+        *needs = *needs || !tables.contains(QLatin1String(table));
+    for (const char *table : { "songs", "pending" }) {
+        if (!tables.contains(QLatin1String(table)))
+            continue;
+        if (!query.exec(QStringLiteral("PRAGMA table_info(%1)").arg(QLatin1String(table))))
+            return broke();
+        bool has = false;
+        while (query.next())
+            has = has || query.value(1).toString() == QLatin1String("mbid");
+        if (query.lastError().isValid())
+            return broke();
+        *needs = *needs || !has;
+    }
+    if (!query.exec(QStringLiteral("PRAGMA user_version")) || !query.next())
+        return broke();
+    *needs = *needs || query.value(0).toInt() < 2;
+    return true;
 }
 
 // RM-STORE, RM-MBID: the tables are made and a file of an older schema is brought to 2, all in one
 // transaction. The columns are looked at whatever the number says (an older linuxBee set it back
 // to 1), and a newer number stays.
-bool makeSchema(const QSqlDatabase &db, QString *error)
+bool makeSchema(const QSqlDatabase &db, QSqlError *error)
 {
     QSqlQuery query(db);
     // the write lock first, so that the version read is the one that is written over
     if (!query.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
-        *error = query.lastError().text();
+        *error = query.lastError();
         return false;
     }
     auto run = [&](const QString &sql) {
         if (query.exec(sql))
             return true;
-        *error = query.lastError().text();
+        *error = query.lastError();
         return false;
     };
     const QStringList tables {
@@ -371,10 +486,10 @@ bool makeSchema(const QSqlDatabase &db, QString *error)
     if (wrote) {
         wrote = query.next();
         const int version = wrote ? query.value(0).toInt() : 0;
-        query.finish();
         if (!wrote)
-            *error = query.lastError().text();
-        else if (version < 2)
+            *error = query.lastError();
+        query.finish();
+        if (wrote && version < 2)
             wrote = run(QStringLiteral("PRAGMA user_version = 2"));
     }
     wrote = wrote && run(QStringLiteral("COMMIT"));
@@ -385,14 +500,37 @@ bool makeSchema(const QSqlDatabase &db, QString *error)
 
 }
 
-int Catalogue::Private::count(const QString &table) const
+int Catalogue::Private::count(const QString &table)
 {
     if (!isOpen())
         return 0;
-    QSqlQuery query(database());
-    if (!query.exec(QStringLiteral("SELECT COUNT(*) FROM ") + table) || !query.next())
-        return 0;
-    return query.value(0).toInt();
+    int found = 0;
+    QSqlError error;
+    {
+        QSqlQuery query(database());
+        if (query.exec(QStringLiteral("SELECT COUNT(*) FROM ") + table) && query.next())
+            found = query.value(0).toInt();
+        error = query.lastError();
+    }
+    met(error);
+    return found;
+}
+
+void Catalogue::Private::lose(const QSqlError &error)
+{
+    trouble = Trouble::Lost;
+    damaged = isDamage(error);
+    close();
+}
+
+void Catalogue::Private::met(const QSqlError &error)
+{
+    if (!error.isValid())
+        trouble = Trouble::None;
+    else if (isBusy(error))
+        trouble = Trouble::Held;
+    else
+        lose(error);
 }
 
 void Catalogue::Private::close()
@@ -411,23 +549,56 @@ void Catalogue::Private::close()
 bool Catalogue::Private::store(const Everything &all, const QString &address, bool hold,
     int *removed, int *playlistsRemoved, QString *error)
 {
+    if (!isOpen()) {
+        if (error)
+            *error = trouble == Trouble::Lost ? detail::lossWordsOf(*this)
+                                              : QStringLiteral("The catalogue is not open.");
+        return false;
+    }
+    QSqlError failed;
+    if (write(all, address, hold, removed, playlistsRemoved, error, &failed)) {
+        trouble = Trouble::None;
+        return true;
+    }
+    // write()'s queries are gone: the connection can be closed.
+    trouble = Trouble::None;
+    if (isBusy(failed)) {
+        trouble = Trouble::Held;
+        if (error)
+            *error = Catalogue::heldWords();
+    } else if (losesTheFile(failed)) {
+        lose(failed);
+        if (error && damaged)
+            *error = Catalogue::damagedWords(path);
+    }
+    return false;
+}
+
+bool Catalogue::Private::write(const Everything &all, const QString &address, bool hold,
+    int *removed, int *playlistsRemoved, QString *error, QSqlError *failed)
+{
     auto fail = [&](const QString &words) {
         if (error)
             *error = words;
         return false;
     };
-    if (!isOpen())
-        return fail(QStringLiteral("The catalogue is not open."));
     QSqlDatabase db = database();
-    if (!db.transaction())
-        return fail(QStringLiteral("The catalogue could not be written: ") + db.lastError().text());
+    {
+        // The write lock at the begin, where the wait is waited: a transaction that reads first is
+        // refused at once.
+        QSqlQuery begin(db);
+        if (!begin.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
+            *failed = begin.lastError();
+            return fail(QStringLiteral("The catalogue could not be written: ") + failed->text());
+        }
+    }
     auto undo = [&](const QString &words) {
         db.rollback();
         return fail(words);
     };
     auto broke = [&](const QSqlQuery &query) {
-        return undo(
-            QStringLiteral("The catalogue could not be written: ") + query.lastError().text());
+        *failed = query.lastError();
+        return undo(QStringLiteral("The catalogue could not be written: ") + failed->text());
     };
 
     // Whose file this is. Made here and not at the open, which must not begin to need a write.
@@ -443,6 +614,8 @@ bool Catalogue::Private::store(const Everything &all, const QString &address, bo
             marked = query.value(0).toString() == address;
             another = !marked;
         }
+        if (query.lastError().isValid())
+            return broke(query);
     }
     // Another server's songs are not this one's to hold back: a server whose every pass is held
     // would never have a catalogue of its own. A file with no address is this address's own. The
@@ -463,6 +636,8 @@ bool Catalogue::Private::store(const Everything &all, const QString &address, bo
             return broke(query);
         while (query.next())
             before.insert(query.value(0).toString());
+        if (query.lastError().isValid())
+            return broke(query);
     }
     QSet<QString> seen;
     {
@@ -521,11 +696,15 @@ bool Catalogue::Private::store(const Everything &all, const QString &address, bo
             return broke(query);
         while (query.next())
             listsBefore.insert(query.value(0).toString());
+        if (query.lastError().isValid())
+            return broke(query);
         if (!query.exec(QStringLiteral(
                 "SELECT playlistId, COUNT(*) FROM playlist_songs GROUP BY playlistId")))
             return broke(query);
         while (query.next())
             entriesBefore.insert(query.value(0).toString(), query.value(1).toInt());
+        if (query.lastError().isValid())
+            return broke(query);
     }
     int listsGone = 0;
     QSet<QString> listsRead;
@@ -573,7 +752,15 @@ bool Catalogue::Private::store(const Everything &all, const QString &address, bo
         QSqlQuery entry(db);
         QSqlQuery clear(db);
         // RM-LISTS (round 3): a file made before gains the column, in this transaction
-        if (!db.record(QStringLiteral("playlists")).contains(QStringLiteral("partial"))
+        if (!list.exec(QStringLiteral("PRAGMA table_info(playlists)")))
+            return broke(list);
+        bool hasPartial = false;
+        while (list.next())
+            hasPartial = hasPartial || list.value(1).toString() == QLatin1String("partial");
+        if (list.lastError().isValid())
+            return broke(list);
+        list.finish();
+        if (!hasPartial
             && !list.exec(QStringLiteral("ALTER TABLE playlists ADD COLUMN partial INTEGER")))
             return broke(list);
         if (!list.prepare(QStringLiteral("INSERT OR REPLACE INTO playlists (id, name, owner, "
@@ -581,7 +768,9 @@ bool Catalogue::Private::store(const Everything &all, const QString &address, bo
             || !entry.prepare(QStringLiteral(
                 "INSERT INTO playlist_songs (playlistId, position, songId) VALUES (?,?,?)"))
             || !clear.prepare(QStringLiteral("DELETE FROM playlist_songs WHERE playlistId = ?")))
-            return broke(list.lastError().isValid() ? list : entry);
+            return broke(list.lastError().isValid() ? list
+                    : entry.lastError().isValid()   ? entry
+                                                    : clear);
         for (const Playlist &p : all.playlists) {
             // A playlist that was read has its entries replaced, held removals or not, unless it
             // came back empty while it held some and removals are held (N-1L): then it is kept.
@@ -619,10 +808,14 @@ bool Catalogue::Private::store(const Everything &all, const QString &address, bo
     }
     // RM-RATE: a change still waiting is the owner's latest act, whatever the server said.
     QString why;
-    if (!detail::reapplyWaitingChanges(db, &why))
+    if (!detail::reapplyWaitingChanges(db, &why, failed))
         return undo(QStringLiteral("The catalogue could not be written: ") + why);
-    if (!db.commit())
-        return undo(QStringLiteral("The catalogue could not be written: ") + db.lastError().text());
+    {
+        // Not db.commit(): it drops SQLite's result code, and a reader alone makes this one busy.
+        QSqlQuery commit(db);
+        if (!commit.exec(QStringLiteral("COMMIT")))
+            return broke(commit);
+    }
     if (removed)
         *removed = gone;
     if (playlistsRemoved)
@@ -648,59 +841,149 @@ Catalogue::~Catalogue()
 
 bool Catalogue::open(const QString &databasePath, const QString &serverKey, QString *error)
 {
-    auto fail = [&](const QString &words) {
+    d->close();
+    d->path = databasePath;
+    d->trouble = Trouble::None;
+    d->damaged = false;
+    auto fail = [&](Trouble trouble, const QString &words) {
+        d->trouble = trouble;
         if (error)
             *error = words;
         return false;
     };
-    d->close();
     if (databasePath.isEmpty())
-        return fail(QStringLiteral("The catalogue has no file."));
-    // The catalogue's own folder is made when it is missing.
-    // RM-STORE: a folder made here is the owner's alone (0700); one that was there is left as it
-    // is.
-    const QString folder = QFileInfo(databasePath).absolutePath();
-    QStringList madeHere;
-    for (QString up = folder; !QFileInfo::exists(up); up = QFileInfo(up).absolutePath())
-        madeHere.prepend(up);
-    if (!QDir().mkpath(folder))
-        return fail(QStringLiteral("The folder of the catalogue could not be made: ") + folder);
-    for (const QString &made : std::as_const(madeHere))
-        QFile::setPermissions(
-            made, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-    // The file is made private before SQLite writes into it, and kept so.
+        return fail(Trouble::None, QStringLiteral("The catalogue has no file."));
+    // RM-HELD: a file that was there is not made anew: its drive may have gone, and a new one
+    // would lie under its mount point.
+    const bool there = QFileInfo::exists(databasePath);
+    if (!there && d->seenPath == databasePath)
+        return fail(Trouble::Lost,
+            QStringLiteral("The catalogue is not there just now, and is tried again."));
     const QFileDevice::Permissions ownerOnly = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
-    if (!QFileInfo::exists(databasePath)) {
+    if (!there) {
+        // The catalogue's own folder is made when it is missing.
+        // RM-STORE: a folder made here is the owner's alone (0700); one that was there is left as
+        // it is.
+        const QString folder = QFileInfo(databasePath).absolutePath();
+        QStringList madeHere;
+        for (QString up = folder; !QFileInfo::exists(up); up = QFileInfo(up).absolutePath())
+            madeHere.prepend(up);
+        if (!QDir().mkpath(folder))
+            return fail(Trouble::Lost,
+                QStringLiteral("The folder of the catalogue could not be made: ") + folder);
+        for (const QString &made : std::as_const(madeHere))
+            QFile::setPermissions(
+                made, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        // NewOnly: one that another program makes in this instant is opened, never emptied.
         QFile created(databasePath);
-        if (created.open(QIODevice::WriteOnly))
+        if (created.open(QIODevice::WriteOnly | QIODevice::NewOnly))
             created.close();
+        else if (!QFileInfo::exists(databasePath))
+            return fail(Trouble::Lost,
+                QStringLiteral("The catalogue could not be made: ") + created.errorString());
     }
+    d->seenPath = databasePath;
+    // The file is made private before SQLite writes into it, and kept so.
     QFile::setPermissions(databasePath, ownerOnly);
 
     // A name of its own, so that the catalogue never meets the library's connection.
     const QString name
         = QStringLiteral("linuxbee-remote-catalogue-%1").arg(nextConnection.fetch_add(1));
+    QSqlError met;
+    bool making = false;
+    bool opened = false;
     {
         QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
         db.setDatabaseName(databasePath);
+        db.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=%1").arg(kHeldWaitMs));
         if (!db.open()) {
-            const QString words = db.lastError().text();
-            db = QSqlDatabase();
-            QSqlDatabase::removeDatabase(name);
-            return fail(QStringLiteral("The catalogue could not be opened: ") + words);
+            met = db.lastError();
+        } else {
+            // RM-HELD: a look first, reading only; a file that is up to date asks for no write.
+            bool needs = false;
+            opened = needsSchema(db, &needs, &met);
+            if (opened && needs) {
+                making = true;
+                opened = makeSchema(db, &met);
+            }
+            if (!opened)
+                db.close();
         }
-        QString words;
-        if (!makeSchema(db, &words)) {
-            db.close();
-            db = QSqlDatabase();
-            QSqlDatabase::removeDatabase(name);
-            return fail(QStringLiteral("The catalogue could not be made: ") + words);
+    }
+    if (!opened) {
+        QSqlDatabase::removeDatabase(name);
+        if (isBusy(met))
+            return fail(Trouble::Held, heldWords());
+        if (isDamage(met)) {
+            d->damaged = true;
+            return fail(Trouble::Lost, damagedWords(databasePath));
         }
+        return fail(Trouble::Lost,
+            (making ? QStringLiteral("The catalogue could not be made: ")
+                    : QStringLiteral("The catalogue could not be opened: "))
+                + met.text());
     }
     QFile::setPermissions(databasePath, ownerOnly);
     d->connection = name;
     d->serverKey = serverKey;
     return true;
+}
+
+bool Catalogue::canWrite() const
+{
+    if (!d->isOpen())
+        return false;
+    // The drive went with it: SQLite would go on with the file it holds, at no path.
+    if (!QFileInfo::exists(d->path)) {
+        d->trouble = Trouble::Lost;
+        d->damaged = false;
+        d->close();
+        return false;
+    }
+    QSqlError error;
+    {
+        QSqlDatabase db = d->database();
+        QSqlQuery query(db);
+        // Waits for nobody. EXCLUSIVE, not IMMEDIATE: a reader alone stops a store at its commit.
+        if (!query.exec(QStringLiteral("PRAGMA busy_timeout = 0"))) {
+            error = query.lastError();
+        } else if (!query.exec(QStringLiteral("BEGIN EXCLUSIVE"))) {
+            error = query.lastError();
+        } else {
+            if (!query.exec(QStringLiteral("PRAGMA user_version")) || !query.next())
+                error = query.lastError();
+            query.finish();
+            if (!query.exec(QStringLiteral("ROLLBACK")) && !error.isValid())
+                error = query.lastError();
+        }
+        if (!query.exec(QStringLiteral("PRAGMA busy_timeout = %1").arg(kHeldWaitMs))
+            && !error.isValid())
+            error = query.lastError();
+    }
+    d->met(error);
+    return !error.isValid();
+}
+
+QString Catalogue::heldWords()
+{
+    return QStringLiteral("The catalogue is in use by another program, and is tried again.");
+}
+
+Catalogue::Trouble Catalogue::trouble() const
+{
+    return d->trouble;
+}
+
+QString Catalogue::lostWords()
+{
+    return QStringLiteral("The catalogue cannot be used just now, and is tried again.");
+}
+
+QString Catalogue::damagedWords(const QString &databasePath)
+{
+    return QStringLiteral("The catalogue is damaged. Plays may be waiting in it, so linuxBee makes "
+                          "no new one: ")
+        + databasePath;
 }
 
 int Catalogue::songCount() const
@@ -767,12 +1050,19 @@ QList<LibraryTrack> Catalogue::tracks() const
     QList<LibraryTrack> all;
     if (!d->isOpen())
         return all;
-    QSqlQuery query(d->database());
-    if (!query.exec(
-            QStringLiteral("SELECT ") + songColumns + QStringLiteral(" FROM songs ORDER BY rowid")))
-        return all;
-    while (query.next())
-        all.append(trackFrom(query, d->serverKey));
+    QSqlError error;
+    {
+        QSqlQuery query(d->database());
+        if (query.exec(QStringLiteral("SELECT ") + songColumns
+                + QStringLiteral(" FROM songs ORDER BY rowid"))) {
+            while (query.next())
+                all.append(trackFrom(query, d->serverKey));
+        }
+        error = query.lastError(); // after the last row too
+    }
+    d->met(error);
+    if (error.isValid())
+        all.clear(); // part of a list is not the list
     return all;
 }
 
@@ -780,14 +1070,20 @@ std::optional<LibraryTrack> Catalogue::track(const QString &songId) const
 {
     if (!d->isOpen())
         return std::nullopt;
-    QSqlQuery query(d->database());
-    if (!query.prepare(
-            QStringLiteral("SELECT ") + songColumns + QStringLiteral(" FROM songs WHERE id = ?")))
-        return std::nullopt;
-    query.addBindValue(songId);
-    if (!query.exec() || !query.next())
-        return std::nullopt;
-    return trackFrom(query, d->serverKey);
+    std::optional<LibraryTrack> found;
+    QSqlError error;
+    {
+        QSqlQuery query(d->database());
+        if (query.prepare(QStringLiteral("SELECT ") + songColumns
+                + QStringLiteral(" FROM songs WHERE id = ?"))) {
+            query.addBindValue(songId);
+            if (query.exec() && query.next())
+                found = trackFrom(query, d->serverKey);
+        }
+        error = query.lastError();
+    }
+    d->met(error);
+    return found;
 }
 
 namespace {
@@ -795,18 +1091,6 @@ namespace {
 // RM-PLAY: how long a read waits out a writer, at the open, the prepare and the step alike.
 constexpr int kReadWaitMs = 2000;
 std::atomic<int> nextReadConnection { 1 };
-
-// SQLite's BUSY (5) and LOCKED (6), also as their extended codes (the low byte keeps the kind).
-bool isBusy(const QSqlError &error)
-{
-    bool number = false;
-    const int code = error.nativeErrorCode().toInt(&number);
-    if (number && ((code & 0xff) == 5 || (code & 0xff) == 6))
-        return true;
-    const QString words = error.text();
-    return words.contains(QLatin1String("locked"), Qt::CaseInsensitive)
-        || words.contains(QLatin1String("busy"), Qt::CaseInsensitive);
-}
 
 enum class ReadOutcome { Found, NotThere, Busy, Failed };
 
@@ -876,15 +1160,22 @@ QStringList Catalogue::playlistSongs(const QString &playlistId) const
     QStringList ids;
     if (!d->isOpen())
         return ids;
-    QSqlQuery query(d->database());
-    if (!query.prepare(QStringLiteral(
-            "SELECT songId FROM playlist_songs WHERE playlistId = ? ORDER BY position")))
-        return ids;
-    query.addBindValue(playlistId);
-    if (!query.exec())
-        return ids;
-    while (query.next())
-        ids.append(query.value(0).toString());
+    QSqlError error;
+    {
+        QSqlQuery query(d->database());
+        if (query.prepare(QStringLiteral(
+                "SELECT songId FROM playlist_songs WHERE playlistId = ? ORDER BY position"))) {
+            query.addBindValue(playlistId);
+            if (query.exec()) {
+                while (query.next())
+                    ids.append(query.value(0).toString());
+            }
+        }
+        error = query.lastError();
+    }
+    d->met(error);
+    if (error.isValid())
+        ids.clear();
     return ids;
 }
 
@@ -894,11 +1185,18 @@ QList<std::pair<QString, QString>> Catalogue::playlists() const
     QList<std::pair<QString, QString>> found;
     if (!d->isOpen())
         return found;
-    QSqlQuery query(d->database());
-    if (!query.exec(QStringLiteral("SELECT id, name FROM playlists")))
-        return found;
-    while (query.next())
-        found.append({ query.value(0).toString(), query.value(1).toString() });
+    QSqlError error;
+    {
+        QSqlQuery query(d->database());
+        if (query.exec(QStringLiteral("SELECT id, name FROM playlists"))) {
+            while (query.next())
+                found.append({ query.value(0).toString(), query.value(1).toString() });
+        }
+        error = query.lastError();
+    }
+    d->met(error);
+    if (error.isValid())
+        found.clear();
     std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) {
         const QString left = a.second.toCaseFolded();
         const QString right = b.second.toCaseFolded();
@@ -982,7 +1280,7 @@ struct Sync::Private {
     void ask(const QString &endpoint, const QList<std::pair<QString, QString>> &params,
         const QString &object, std::function<void(const QJsonObject &)> then);
     void scan(bool first);
-    void end(const QString &refused);
+    void end(const QString &refused, bool notStored = false);
     void endQueued(const QString &refused);
     void songs(int offset);
     void albums(int offset);
@@ -1103,7 +1401,7 @@ QByteArray Sync::Private::formBody(const QList<std::pair<QString, QString>> &par
     return detail::formBody(server.apiKey, params);
 }
 
-void Sync::Private::end(const QString &refused)
+void Sync::Private::end(const QString &refused, bool notStored)
 {
     running = false;
     read = { };
@@ -1111,11 +1409,15 @@ void Sync::Private::end(const QString &refused)
     SyncReport report;
     report.refused = refused;
     report.noAnswer = noAnswer;
+    report.notStored = notStored;
     // A catalogue destroyed during the pass is not asked (it lists itself only while it lives).
-    if (catalogue && privateOf(catalogue)) {
+    // One that is held is not asked either: each read would wait again.
+    if (!notStored && catalogue && privateOf(catalogue)) {
         report.songs = catalogue->songCount();
-        report.albums = catalogue->albumCount();
-        report.playlists = catalogue->playlistCount();
+        if (catalogue->trouble() == Catalogue::Trouble::None)
+            report.albums = catalogue->albumCount();
+        if (catalogue->trouble() == Catalogue::Trouble::None)
+            report.playlists = catalogue->playlistCount();
     }
     emit owner->finished(report);
 }
@@ -1522,13 +1824,18 @@ void Sync::Private::finish()
     if (!held
         || !held->store(read, detail::serverAddressKey(server.address), hold, &removed,
             &playlistsRemoved, &error))
-        return end(error.isEmpty() ? QStringLiteral("The catalogue is not open.") : error);
+        return end(error.isEmpty() ? QStringLiteral("The catalogue is not open.") : error,
+            held && held->trouble == Catalogue::Trouble::Held);
     running = false;
     SyncReport report;
     report.completed = true;
-    report.songs = catalogue->songCount();
-    report.albums = catalogue->albumCount();
-    report.playlists = catalogue->playlistCount();
+    // Stored. A count that cannot be read just now is what was read, never "none".
+    auto counted = [this](int found, qsizetype readNow) {
+        return catalogue->trouble() == Catalogue::Trouble::None ? found : int(readNow);
+    };
+    report.songs = counted(catalogue->songCount(), seenSongs.size());
+    report.albums = counted(catalogue->albumCount(), seenAlbums.size());
+    report.playlists = counted(catalogue->playlistCount(), read.playlists.size());
     report.removed = removed;
     report.playlistsRemoved = playlistsRemoved;
     report.removalsHeld = hold;

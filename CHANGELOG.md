@@ -6,6 +6,7 @@ settings and the library file may still change.
 
 ## Unreleased
 
+- **A Navidrome catalogue that another program holds is no longer given up for the whole run, nor does the window stand still for it.** It is looked at again every 30 s without asking the server, the sync asked for is made once it is free, a failed read keeps what was on show, and a damaged `remote.db` is left as it is and said to be damaged.
 - **A gateway's error page no longer sets Navidrome plays, ratings or list edits aside.** A plain HTTP error or an unreadable answer counts only when Navidrome answers a ping right after it; what was set aside has one more try a day; a clock set back no longer makes an older rating win; and the status bar says in one line what may be lost, what was not taken and what could not be sent.
 - **A play, rating or Love that Navidrome refuses no longer holds back the ones behind it.** After the third refusal it is kept, said in the status bar and sent once more in the next run; a newer rating or Love of the same song replaces a refused older one.
 - **A Navidrome queue whose drive goes away no longer sends a confirmed play twice or hides plays under the mount point.** A file that was there in this run is not made anew while linuxBee runs, except to save held plays as it closes; a play or Love chosen with no file or no songs to look in is first asked for, so one the server no longer has is kept and said; one held play whose question fails lets the next have its turn; and after one send a copied list is no longer said to have been made twice.

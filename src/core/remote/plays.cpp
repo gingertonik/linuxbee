@@ -1061,7 +1061,7 @@ QString serverAddressKey(const QUrl &address)
     return addressKey(address);
 }
 
-bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
+bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error, QSqlError *met)
 {
     const QString unread = QStringLiteral("a waiting change could not be read");
     const std::optional<QStringList> names = queueColumns(db);
@@ -1077,7 +1077,8 @@ bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
         : QString();
     if (!query.exec(selectRows(*names) + QStringLiteral(" WHERE kind <> 0 AND kept = 0") + taken
             + QStringLiteral(" ORDER BY seq"))) {
-        *error = query.lastError().text();
+        *met = query.lastError();
+        *error = met->text();
         return false;
     }
     while (query.next()) {
@@ -1096,6 +1097,7 @@ bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
                 shown = showList(db, row.listId.toString(), row.listName.toString(), *ids);
             }
             if (!shown) {
+                *met = db.lastError();
                 *error = db.lastError().isValid() ? db.lastError().text()
                                                   : QStringLiteral("a waiting list edit");
                 return false;
@@ -1122,12 +1124,14 @@ bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error)
             wrote = update.exec();
         }
         if (!wrote) {
-            *error = update.lastError().text();
+            *met = update.lastError();
+            *error = met->text();
             return false;
         }
     }
     if (query.lastError().isValid()) {
-        *error = query.lastError().text();
+        *met = query.lastError();
+        *error = met->text();
         return false;
     }
     return true;

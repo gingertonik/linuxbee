@@ -3,6 +3,7 @@
 #include <QList>
 #include <QNetworkRequest>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QString>
 #include <QUrl>
 #include <QVariant>
@@ -12,7 +13,15 @@
 
 // What the Sync (remote.cpp) and the Check (servers.cpp) share, so that RM-AUTH, RM-ONLY, RM-HTTP
 // and the request's bounds are written once.
+namespace linuxbee::remote {
+class Catalogue;
+}
+
 namespace linuxbee::remote::detail {
+
+// RM-HELD: the words for a catalogue that was lost: damagedWords for one that is damaged, else
+// lostWords. Defined in remote.cpp.
+QString lossWords(const Catalogue &catalogue);
 
 // RM-HTTP: the address is an http or https one, and plain http is allowed to it. Empty when so.
 QString httpProblem(const QUrl &address);
@@ -34,7 +43,8 @@ QNetworkRequest buildRequest(const QUrl &address, const QString &endpoint, int t
 // what its catalogue says, in order. For the sync's store, inside its transaction. A file with no
 // queue, or with one that holds no changes yet, is left as it is. False when the file refused.
 // Defined in plays.cpp.
-bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error);
+// `met`: the database's own error, where one statement gave it (RM-HELD).
+bool reapplyWaitingChanges(const QSqlDatabase &db, QString *error, QSqlError *met);
 
 // What a kept song can be matched again by (RM-PLAYS, RM-MBID), as its catalogue row had it.
 struct SongKeys {

@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QSet>
 #include <QStatusBar>
+#include <QTimer>
 
 #include <algorithm>
 #include <optional>
@@ -16,6 +17,7 @@
 #include "navigator/navigatorpanel.h"
 #include "remote/reach.h"
 #include "remote/remote.h"
+#include "remote/remote_p.h"
 #include "shell/libraryshell.h"
 #include "tracklist/tracklistpage.h"
 
@@ -47,6 +49,17 @@ struct RemoteShell::Private {
         // RM-WINDOW: the whole catalogue as Playing Tracks asked it, held for one read of the node.
         QHash<QString, LibraryTrack> resolved;
         bool resolvedValid = false;
+        bool unread = false; // that read failed
+
+        // RM-HELD: the file is looked at until it can be used.
+        bool looking = false;
+        bool owed = false; // a sync was asked for, or lost, and is to be made then
+        bool madeAgain = false; // a lost sync was made again by itself
+        QString said; // the words last said about the file
+        // What was last read, so that a failed read is never "none".
+        int count = 0;
+        QList<std::pair<QString, QString>> playlists;
+        QHash<QString, LibraryTrack> kept; // the songs Playing Tracks showed
     };
 
     RemoteShell *owner = nullptr;
@@ -70,7 +83,11 @@ struct RemoteShell::Private {
     // goes with a sync, and with the next node that is not this one.
     QString cachedNode;
     QList<LibraryTrack> cachedTracks;
+    bool cachedStale = false; // to be read again; what is here shows if it cannot be
     bool letGoQueued = false;
+
+    QTimer lookTimer; // RM-HELD
+    int retryMs = 30000;
 
     // RM-WINDOW: the commands this shell turns off.
     QStringList controlled;
@@ -118,12 +135,152 @@ struct RemoteShell::Private {
         delete entry.sync.data();
     }
 
+    // RM-HELD: the same Catalogue at every try: it remembers where a file was.
     void openCatalogue(Entry &entry)
     {
-        entry.catalogue = std::make_unique<remote::Catalogue>();
+        if (!entry.catalogue)
+            entry.catalogue = std::make_unique<remote::Catalogue>();
         entry.open = entry.catalogue->open(dataFolder + QStringLiteral("/remote/")
                 + entry.server.key + QStringLiteral("/remote.db"),
             entry.server.key, &entry.openError);
+    }
+
+    void arm()
+    {
+        if (!lookTimer.isActive())
+            lookTimer.start(retryMs);
+    }
+
+    void lookLater(Entry &entry)
+    {
+        entry.looking = true;
+        arm();
+    }
+
+    // The words about a file are said when they are new.
+    void sayFile(Entry &entry, const QString &words)
+    {
+        if (entry.said == words)
+            return;
+        entry.said = words;
+        say(entry, words);
+    }
+
+    static QString troubleWords(const Entry &entry)
+    {
+        return entry.catalogue->trouble() == remote::Catalogue::Trouble::Lost
+            ? remote::detail::lossWords(*entry.catalogue)
+            : remote::Catalogue::heldWords();
+    }
+
+    // Asked after a read: true when what it gave is not the file's answer.
+    bool troubled(Entry &entry)
+    {
+        const remote::Catalogue::Trouble trouble = entry.catalogue->trouble();
+        if (trouble == remote::Catalogue::Trouble::None)
+            return false;
+        if (trouble == remote::Catalogue::Trouble::Lost)
+            entry.open = false;
+        entry.openError = troubleWords(entry);
+        lookLater(entry);
+        sayFile(entry, entry.openError);
+        return true;
+    }
+
+    // RM-HELD: whether a sync could be stored now. A server whose file cannot be used is
+    // remembered, and the words are said.
+    bool writable(Entry &entry)
+    {
+        const bool reopen = !entry.open;
+        if (reopen)
+            openCatalogue(entry);
+        bool can = false;
+        if (entry.open) {
+            can = entry.catalogue->canWrite();
+            if (!can) {
+                entry.openError = troubleWords(entry);
+                if (entry.catalogue->trouble() == remote::Catalogue::Trouble::Lost)
+                    entry.open = false;
+            }
+        }
+        if (reopen && entry.open)
+            refill(entry);
+        if (can && entry.open) {
+            entry.looking = false;
+            entry.owed = false; // this sync is the one that was owed
+            entry.said.clear();
+            return true;
+        }
+        entry.owed = true;
+        lookLater(entry);
+        entry.said = entry.openError;
+        say(entry, entry.openError); // a sync asked for is always answered
+        return false;
+    }
+
+    // RM-HELD: the look. The server is asked nothing by it.
+    void look()
+    {
+        const remote::ServerList list(settings, keys);
+        const QList<remote::ServerEntry> held = list.servers();
+        QStringList due;
+        for (const std::unique_ptr<Entry> &entry : entries) {
+            if (entry->looking && !entry->busy)
+                due.append(entry->server.key);
+        }
+        for (const QString &key : std::as_const(due)) {
+            Entry *entry = find(key);
+            if (!entry || !entry->looking || entry->busy)
+                continue;
+            if (std::none_of(held.cbegin(), held.cend(),
+                    [&key](const remote::ServerEntry &s) { return s.key == key; })) {
+                entry->looking = false;
+                entry->owed = false;
+                continue;
+            }
+            const bool reopen = !entry->open;
+            if (reopen)
+                openCatalogue(*entry);
+            if (!entry->open) {
+                sayFile(*entry, entry->openError);
+                continue;
+            }
+            if (!entry->catalogue->canWrite()) {
+                entry->openError = troubleWords(*entry);
+                sayFile(*entry, entry->openError);
+                if (entry->catalogue->trouble() == remote::Catalogue::Trouble::Lost)
+                    entry->open = false;
+                else if (reopen)
+                    refill(*entry); // it can be read
+                continue;
+            }
+            entry->looking = false;
+            refill(*entry);
+            entry = find(key);
+            if (!entry)
+                continue;
+            if (!entry->open) {
+                // Opened, and lost at its first reading: not opened again by itself.
+                if (reopen) {
+                    entry->looking = false;
+                    entry->owed = false;
+                }
+                continue;
+            }
+            if (entry->looking)
+                continue; // held again as it was read
+            entry->said.clear();
+            if (entry->owed) {
+                entry->owed = false;
+                request(key);
+            }
+        }
+        for (const std::unique_ptr<Entry> &entry : entries) {
+            if (entry->looking) {
+                arm();
+                break;
+            }
+        }
     }
 
     // The servers as the settings hold them now: a catalogue is opened for each new one, and one
@@ -144,6 +301,8 @@ struct RemoteShell::Private {
                 entry = std::make_unique<Entry>();
                 entry->server = server;
                 openCatalogue(*entry);
+                if (!entry->open)
+                    lookLater(*entry);
             }
             entry->server = server;
             ordered.push_back(std::move(entry));
@@ -162,9 +321,18 @@ struct RemoteShell::Private {
             node.key = entry->server.key;
             node.title = RemoteShell::tr("Navidrome (%1)").arg(hostOf(*entry));
             if (entry->open) {
-                node.count = entry->catalogue->songCount();
-                node.playlists = entry->catalogue->playlists();
+                const int count = entry->catalogue->songCount();
+                if (!troubled(*entry)) {
+                    const QList<std::pair<QString, QString>> playlists
+                        = entry->catalogue->playlists();
+                    if (!troubled(*entry)) {
+                        entry->count = count;
+                        entry->playlists = playlists;
+                    }
+                }
             }
+            node.count = entry->count;
+            node.playlists = entry->playlists;
             nodes.append(node);
         }
         shell->navigator()->setRemoteNodes(nodes);
@@ -178,12 +346,14 @@ struct RemoteShell::Private {
             cachedTracks.clear();
             return false;
         }
-        if (cachedNode == node) {
+        if (cachedNode == node && !cachedStale) {
             *tracks = cachedTracks;
             return true;
         }
-        cachedNode.clear();
-        cachedTracks.clear();
+        if (cachedNode != node) {
+            cachedNode.clear();
+            cachedTracks.clear();
+        }
         QString key = node.mid(kRemotePrefix.size());
         QString playlist;
         if (const qsizetype at = key.indexOf(kPlaylistPart); at >= 0) {
@@ -191,12 +361,14 @@ struct RemoteShell::Private {
             key.truncate(at);
         }
         QList<LibraryTrack> out;
-        const Entry *entry = find(key);
+        Entry *entry = find(key);
+        bool failed = entry && !entry->open;
         if (entry && entry->open) {
             if (playlist.isEmpty()) {
                 // D40: the whole catalogue, once for the node; the ids are given as it is read.
                 ++reads;
                 out = entry->catalogue->tracks();
+                failed = troubled(*entry);
                 for (LibraryTrack &track : out)
                     track.id = idFor(track.path);
             } else {
@@ -204,8 +376,12 @@ struct RemoteShell::Private {
                 // playlist; a song the catalogue no longer holds is passed over.
                 QSet<qint64> seen;
                 const QStringList songs = entry->catalogue->playlistSongs(playlist);
+                failed = troubled(*entry);
                 for (const QString &songId : songs) {
+                    if (failed)
+                        break;
                     std::optional<LibraryTrack> track = entry->catalogue->track(songId);
+                    failed = troubled(*entry);
                     if (!track)
                         continue;
                     track->id = idFor(track->path);
@@ -217,8 +393,11 @@ struct RemoteShell::Private {
             }
         }
         cachedNode = node;
-        cachedTracks = out;
-        *tracks = out;
+        // What was here stays when the file cannot be read; another node has nothing to show.
+        if (!failed)
+            cachedTracks = out;
+        cachedStale = failed;
+        *tracks = cachedTracks;
         return true;
     }
 
@@ -231,11 +410,16 @@ struct RemoteShell::Private {
         if (!parsed)
             return std::nullopt;
         Entry *entry = find(parsed->first);
-        if (!entry || !entry->open)
+        if (!entry)
             return std::nullopt;
         if (!entry->resolvedValid) {
-            ++reads;
-            const QList<LibraryTrack> all = entry->catalogue->tracks();
+            QList<LibraryTrack> all;
+            entry->unread = !entry->open;
+            if (entry->open) {
+                ++reads;
+                all = entry->catalogue->tracks();
+                entry->unread = troubled(*entry);
+            }
             entry->resolved.clear();
             entry->resolved.reserve(all.size());
             for (LibraryTrack track : all) {
@@ -254,11 +438,14 @@ struct RemoteShell::Private {
                     Qt::QueuedConnection);
             }
         }
-        const auto found
-            = entry->resolved.constFind(remote::songUri(parsed->first, parsed->second));
-        if (found == entry->resolved.constEnd())
+        const QString uri = remote::songUri(parsed->first, parsed->second);
+        const QHash<QString, LibraryTrack> &from = entry->unread ? entry->kept : entry->resolved;
+        const auto found = from.constFind(uri);
+        if (found == from.constEnd())
             return std::nullopt;
-        return found.value();
+        const LibraryTrack track = found.value();
+        entry->kept.insert(uri, track);
+        return track;
     }
 
     void letGoResolved()
@@ -313,6 +500,14 @@ struct RemoteShell::Private {
     // ---- RM-NODES, RM-STATE: the sync
     // ------------------------------------------------------------
 
+    // A sync asked for by hand: a lost one may be made again by itself once more.
+    void byHand(const QString &key)
+    {
+        if (Entry *entry = find(key))
+            entry->madeAgain = false;
+        request(key);
+    }
+
     void request(const QString &key)
     {
         Entry *entry = find(key);
@@ -365,10 +560,9 @@ struct RemoteShell::Private {
             say(entry, RemoteShell::tr("Navidrome refused the key."));
             return finishLater(key, false);
         }
-        if (!entry.open) {
-            say(entry, entry.openError);
+        // RM-HELD: no sync is begun while the file cannot be written.
+        if (!writable(entry))
             return finishLater(key, false);
-        }
         QString error;
         const std::optional<remote::Server> server = list.server(key, &error);
         if (!server) {
@@ -445,6 +639,8 @@ struct RemoteShell::Private {
                     // Answered: checked, and the sync follows.
                     list.setState(key, remote::ServerEntry::State::Checked);
                     entry->server.state = remote::ServerEntry::State::Checked;
+                    if (!writable(*entry))
+                        return finish(key, false);
                     sync(*entry, server);
                     return;
                 }
@@ -480,6 +676,11 @@ struct RemoteShell::Private {
                 Entry *entry = find(key);
                 if (!entry)
                     return;
+                // Before a listener reads anything: what the store met.
+                const remote::Catalogue::Trouble met = entry->catalogue->trouble();
+                const bool lost = met == remote::Catalogue::Trouble::Lost;
+                const QString lostWords
+                    = lost ? remote::detail::lossWords(*entry->catalogue) : QString();
                 tell(*entry, report.noAnswer, answered, refused); // before synced()
                 entry = find(key); // a listener may have changed the list
                 if (!entry)
@@ -492,6 +693,9 @@ struct RemoteShell::Private {
                     entry->server.state = remote::ServerEntry::State::Refused;
                     words = RemoteShell::tr("Navidrome refused the key.");
                 } else if (report.completed) {
+                    entry->madeAgain = false;
+                    entry->owed = false;
+                    entry->said.clear();
                     // A refusal heard while this ran stays.
                     if (entry->server.state == remote::ServerEntry::State::NotChecked) {
                         list.setState(key, remote::ServerEntry::State::Checked);
@@ -501,25 +705,48 @@ struct RemoteShell::Private {
                     if (report.removalsHeld)
                         words += RemoteShell::tr(" Fewer songs were read than Navidrome counts, so "
                                                  "nothing was removed.");
+                } else if (lost) {
+                    // RM-HELD: made again once by itself, when the file can be opened.
+                    entry->open = false;
+                    entry->openError = lostWords;
+                    if (!entry->madeAgain) {
+                        entry->madeAgain = true;
+                        entry->owed = true;
+                    }
+                    lookLater(*entry);
+                    words = entry->said = lostWords;
+                } else if (report.notStored) {
+                    entry->owed = true;
+                    lookLater(*entry);
+                    words = entry->said = report.refused;
                 } else if (report.refused == kSyncSilent) {
                     words = RemoteShell::tr("Navidrome did not answer. Showing what was synced "
                                             "before.");
                 } else {
                     words = report.refused;
                 }
-                afterSync(*entry);
+                // A file that is lost or held is not read here: each read would wait again. What a
+                // sync stored in it is read by the look.
+                if (met == remote::Catalogue::Trouble::None && !report.notStored) {
+                    refill(*entry);
+                } else if (report.completed) {
+                    cachedStale = true;
+                    if (lost)
+                        entry->open = false;
+                    lookLater(*entry);
+                }
                 say(*entry, words);
                 finish(key, report.completed);
             });
         run->start();
     }
 
-    // What the sync wrote is on the navigator, and the node on show is read again. Only a node that
-    // can hold remote tracks is: a library section is not read for a sync.
-    void afterSync(const Entry &entry)
+    // What the sync wrote, or a file that can be used again, is on the navigator, and the node on
+    // show is read again. Only a node that can hold remote tracks is: a library section is not read
+    // for a sync.
+    void refill(const Entry &entry)
     {
-        cachedNode.clear();
-        cachedTracks.clear();
+        cachedStale = true;
         letGoResolved();
         publishNodes();
         const QString node = shell->currentNode();
@@ -541,6 +768,8 @@ RemoteShell::RemoteShell(LibraryShell *shell, QSettings *settings, remote::KeySt
     d->settings = settings;
     d->keys = keys;
     d->dataFolder = dataFolder;
+    d->lookTimer.setSingleShot(true);
+    connect(&d->lookTimer, &QTimer::timeout, this, [this] { d->look(); });
 
     // RM-NODES: the nodes show what each catalogue holds, at once and without the network.
     d->refreshList();
@@ -618,7 +847,7 @@ RemoteShell::RemoteShell(LibraryShell *shell, QSettings *settings, remote::KeySt
             QString key = node.mid(kRemotePrefix.size());
             if (const qsizetype at = key.indexOf(kPlaylistPart); at >= 0)
                 key.truncate(at);
-            d->request(key);
+            d->byHand(key);
         });
     }
 }
@@ -643,7 +872,7 @@ void RemoteShell::syncAll()
     for (const std::unique_ptr<Private::Entry> &entry : d->entries)
         keysNow.append(entry->server.key);
     for (const QString &key : std::as_const(keysNow))
-        d->request(key);
+        d->byHand(key);
 }
 
 QString RemoteShell::lastMessage() const
@@ -659,6 +888,13 @@ int RemoteShell::catalogueReads() const
 void RemoteShell::setTimeoutMs(int ms)
 {
     d->timeoutMs = ms;
+}
+
+void RemoteShell::setHeldRetryMs(int ms)
+{
+    d->retryMs = ms;
+    if (d->lookTimer.isActive())
+        d->lookTimer.start(ms);
 }
 
 void RemoteShell::setReach(remote::Reach *reach)
