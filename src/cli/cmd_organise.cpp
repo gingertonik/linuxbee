@@ -7,6 +7,7 @@
 #include "command.h"
 #include "files/musicfiles.h"
 #include "organise/organiser.h"
+#include "remote/guard.h"
 #include "template/template.h"
 
 namespace {
@@ -25,6 +26,8 @@ const char *const kUsage = "usage: linuxbeectl organise [--to DIR] [--template T
 // in src/core/organise/execute.cpp, which the real run prints.
 QString skipReason(const PlannedMove &move)
 {
+    if (move.remote)
+        return linuxbee::remote::guardWords();
     switch (move.status) {
     case PlannedMove::Status::AlreadyInPlace:
         return QStringLiteral("already in place");

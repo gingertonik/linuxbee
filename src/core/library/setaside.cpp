@@ -289,7 +289,8 @@ struct Walk {
             if (!S_ISDIR(entry.info.st_mode))
                 continue; // a link is never followed
             const QByteArray path = folder + '/' + entry.name;
-            if (remote::isKeptCopy(QFile::decodeName(path)))
+            const QString met = QFile::decodeName(path);
+            if (remote::isKeptCopy(met) || (entry.name == "files" && remote::leadsToKeptCopy(met)))
                 continue; // RM-KEPT: nothing in a folder of kept copies is removed or moved
             if (isWaitingName(entry.name))
                 waiting(path);
@@ -311,7 +312,7 @@ Swept sweepSetAside(const QStringList &folders)
             continue;
         seen.insert(folder);
         // RM-KEPT: not a folder of kept copies, nor a link to one
-        if (remote::isKeptCopy(folder) || remote::isKeptCopy(QFileInfo(folder).canonicalFilePath()))
+        if (remote::isKeptCopy(folder) || remote::leadsToKeptCopy(folder))
             continue;
         walk.below(QFile::encodeName(folder));
     }

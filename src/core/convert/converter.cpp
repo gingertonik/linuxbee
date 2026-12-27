@@ -397,7 +397,11 @@ ConvertResult convertFile(const ConvertJob &job, const ConvertProgress &progress
 {
     // RM-GUARD: a remote track is refused before anything is looked at; ffmpeg is never started.
     // Round 2: so is a destination that claims remote, in any spelling of the scheme.
-    if (remote::claimsRemote(job.source) || remote::claimsRemote(job.destination))
+    // RM-KEPT: nor a destination that lies among the kept copies, as given or as its folder is
+    // made.
+    if (remote::claimsRemote(job.source) || remote::claimsRemote(job.destination)
+        || remote::liesInKeptCopies(job.destination)
+        || remote::liesInKeptCopies(QDir::cleanPath(job.destination)))
         return withStatus(ConvertResult::Status::InvalidJob, remote::guardWords());
 
     // Steps 1 and 2: the settings, the destination, then the source.

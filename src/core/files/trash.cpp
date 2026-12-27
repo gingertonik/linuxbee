@@ -278,13 +278,18 @@ static bool inATrash(const QString &realFolder)
 SendResult sendToTrashWith(const QString &path, QString *pathInTrash, const TrashMover &mover)
 {
     // RM-GUARD: a remote track is never handed over; asked before the path is looked at.
-    if (remote::claimsRemote(path))
+    // RM-KEPT: nor a name that lies among the kept copies.
+    if (remote::claimsRemote(path) || remote::liesInKeptCopies(path))
         return SendResult::NotTaken;
     // FD-SEND: a name that is empty, ends in "/" or is a folder is never handed over.
     if (path.isEmpty() || path.endsWith(QLatin1Char('/')) || QFileInfo(path).isDir())
         return SendResult::NotTaken;
     const QString folder = usableFolder(path);
     if (folder.isEmpty())
+        return SendResult::NotTaken;
+    // RM-KEPT: asked again of the name that is handed over, since `folder` may read a `..` another
+    // way.
+    if (remote::liesInKeptCopies(folder + QLatin1Char('/') + QFileInfo(path).fileName()))
         return SendResult::NotTaken;
     const QString dataHome = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
     if (dataHome.isEmpty())
@@ -343,7 +348,9 @@ QList<TrashOutcome> moveFilesToTrashWith(const QStringList &paths, const TrashMo
         if (given.isEmpty())
             continue; // an empty path is no path
         // RM-GUARD: a remote track is refused as given, before the path is made clean.
-        if (remote::claimsRemote(given)) {
+        // RM-KEPT: asked as given, and as made clean, which is the path worked on.
+        if (remote::claimsRemote(given) || remote::liesInKeptCopies(given)
+            || remote::liesInKeptCopies(QDir::cleanPath(given))) {
             if (seen.contains(given))
                 continue;
             seen.insert(given);

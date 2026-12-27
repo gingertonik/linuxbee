@@ -168,8 +168,10 @@ Library::~Library() = default;
 // reason when the file cannot be used.
 std::unique_ptr<Library> Library::open(const QString &databasePath, QString *error)
 {
-    // RM-GUARD (round 2): a path that claims remote is never opened or made.
-    if (remote::claimsRemote(databasePath)) {
+    // RM-GUARD (round 2): a path that claims remote is never opened or made. RM-KEPT: nor a
+    // library among the kept copies: opening makes its file and removes half-made ones beside it.
+    if (remote::claimsRemote(databasePath) || remote::liesInKeptCopies(databasePath)
+        || remote::liesInKeptCopies(QDir::cleanPath(databasePath))) {
         if (error)
             *error = remote::guardWords();
         return nullptr;

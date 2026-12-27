@@ -7,6 +7,8 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 
+#include "remote/guard.h"
+
 namespace linuxbee::ui {
 
 QList<PlannedMove> OrganiseDialog::preview() const
@@ -62,7 +64,7 @@ void OrganiseDialog::refreshPreview()
             ++cannot;
             break;
         case PlannedMove::Status::NotFound:
-            word = tr("File not found");
+            word = m.remote ? remote::guardWords() : tr("File not found");
             ++cannot;
             break;
         case PlannedMove::Status::NotAudio:
