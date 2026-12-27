@@ -399,29 +399,43 @@ int main(int argc, char *argv[])
         });
     QObject::connect(
         &reach, &linuxbee::remote::Reach::back, &plays, [&plays] { plays.sendWaiting(); });
-    QObject::connect(&plays, &linuxbee::remote::Plays::notSent, &remoteShell,
-        [&window](const QString &, int count) {
-            if (count > 0)
-                window.statusBar()->showMessage(linuxbee::remote::Plays::notSentWords(count));
-        });
-    // RM-PLAYS (round 2): plays the queue cannot take are held in memory, and said.
-    // RM-PLAYS (round 3): the words go when the held count is 0 (all servers together), if the bar
-    // still shows them and nothing else has taken its place.
+    // RM-REFUSED (N-7c round 2): one line for what only memory has, what the server did not take
+    // and the plays whose song is gone, over all servers, what may be lost first. It goes when all
+    // are 0, if the bar still shows it.
+    struct Waiting {
+        QHash<QString, int> notWritten, notTaken, notSent; // by server key
+        QString said;
+    };
+    auto counts = std::make_shared<Waiting>();
+    auto sayWaiting = [&window, counts] {
+        const auto total = [](const QHash<QString, int> &each) {
+            int sum = 0;
+            for (const int one : each)
+                sum += one;
+            return sum;
+        };
+        const QString words = linuxbee::remote::Plays::statusWords(
+            total(counts->notWritten), total(counts->notTaken), total(counts->notSent));
+        if (!words.isEmpty())
+            window.statusBar()->showMessage(words);
+        else if (!counts->said.isEmpty() && window.statusBar()->currentMessage() == counts->said)
+            window.statusBar()->clearMessage();
+        counts->said = words;
+    };
     QObject::connect(&plays, &linuxbee::remote::Plays::notWritten, &remoteShell,
-        [&window, held = QHash<QString, int>(), said = QString()](
-            const QString &key, int count) mutable {
-            held.insert(key, count);
-            int total = 0;
-            for (const int each : std::as_const(held))
-                total += each;
-            if (total > 0) {
-                said = linuxbee::remote::Plays::notWrittenWords(total);
-                window.statusBar()->showMessage(said);
-            } else if (!said.isEmpty()) {
-                if (window.statusBar()->currentMessage() == said)
-                    window.statusBar()->clearMessage();
-                said.clear();
-            }
+        [counts, sayWaiting](const QString &key, int count) {
+            counts->notWritten.insert(key, count);
+            sayWaiting();
+        });
+    QObject::connect(&plays, &linuxbee::remote::Plays::notTaken, &remoteShell,
+        [counts, sayWaiting](const QString &key, int count) {
+            counts->notTaken.insert(key, count);
+            sayWaiting();
+        });
+    QObject::connect(&plays, &linuxbee::remote::Plays::notSent, &remoteShell,
+        [counts, sayWaiting](const QString &key, int count) {
+            counts->notSent.insert(key, count);
+            sayWaiting();
         });
     auto giveServers = [&settings, remoteKeys, &remoteSource, &plays, &reach] {
         const linuxbee::remote::ServerList list(&settings, remoteKeys);

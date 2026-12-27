@@ -33,8 +33,8 @@ signals:
     void changed(const QString &serverKey, bool notReached); // only when it does
     // It did not answer before, and does now, and takes the key: what waited for it may go.
     void back(const QString &serverKey);
-    // It did not answer before, and now refuses the key (RM-AUTH): nothing more is to be asked of
-    // it.
+    // It refuses the key, the first time that is heard, whether it answered before or not (RM-AUTH;
+    // N-7c): nothing more is to be asked of it.
     void keyRefused(const QString &serverKey);
 
 private:
