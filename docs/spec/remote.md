@@ -1235,15 +1235,29 @@ node (N-9c); the streamed copies.
 - **A kept copy is told by its place, and by nothing else:** a path in `kept/<64 lowercase hex digits>/files` (RM-PIN, where),
   and that folder. No setting names it, so every profile's copies are known, and the command line knows them. **A
   `kept.db` that is gone or damaged changes nothing:** the copies are then in no list, and must not become the library's.
-- **A folder `files` reached through a link** is the one it leads to: a link to `kept/<...>` or above is no way in.
+- (N-9b2 round 2) **Who only asks goes by the text; who writes or walks looks where the path leads.**
+  - `isKeptCopy`, and so `claimsRemote`, judges the text of the clean path and never looks at the drive: they are asked for every path that is
+    played, shown, scanned or put in a list, on the window's thread too, and a drive may answer late.
+  - A tool about to write, move, remove or trash asks where the path leads (`leadsToKeptCopy`; for a name that is itself made, moved or
+    removed, `liesInKeptCopies`): saving tags, undo, the trash, Convert's destination, Organise's file and its target, the making of a library
+    file, and `linuxbeectl`'s arguments. **Only to decide:** the path worked on stays the one given.
+  - A walk resolves the folder it is given, and a folder `files` it meets.
+- (N-9b2 round 2) **Organise asks of the target the template built,** not of the target folder alone. Such an entry has `remote` set, no target, and is
+  skipped with the guard's words.
 - **`claimsRemote` is true for it,** so every guard of RM-GUARD refuses it, with the same words: no tag is written, undone,
   organised (out of the folder or into it), converted (from it or into it), trashed, or put in a local playlist, and the
   library takes no row for it. This is the one absolute path that a guard refuses. `isRemote` stays false: it is no track.
 - **The search for music, the count of unreadable names, and the folder monitor** do not go into such a folder, whether a
-  parent is a library folder, or the folder itself is one, or a link to it is. So a fetch wakes no scan.
+  parent is a library folder, or the folder itself is one, or a link to it is. (N-9b2 round 2) The sweep of a scan (L-SETASIDE) neither. The folder
+  monitor does not watch `kept/<64 hex digits>` itself: `kept.db` is written there. So a fetch wakes no scan.
 - `Pins` (RM-PIN) is what writes and removes there; it asks no guard.
 
-**Known:** a link the owner makes to one copy, in a folder of his own, is a file of his folder: the guards look at the path
-they are given, not at where a link of a file leads.
+**Known** (N-9b2 round 2)
+- A link the owner makes to one copy, in a folder of his own, is a file of his folder: it is listed and played, and the link can be moved or
+  removed. No tag is written through it.
+- A song added by hand through a link to `files/` becomes a row of the library. No tool changes it.
+- A bind mount of `files/` under another name leads to itself, and is not told from a folder of his own.
+- `remote.db` is written at each sync and play. With the data folder below a folder that is monitored, that wakes a scan of it. (The default
+  data folder is in a hidden one, which is not watched.)
 
 **Not in N-9b2:** the window's wiring and commands (N-9c).
