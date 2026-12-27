@@ -244,6 +244,9 @@ namespace {
 
 // RM-HELD: how long the catalogue waits for another program, on the window's thread.
 constexpr int kHeldWaitMs = 500;
+// RM-HELD: how long an open and canWrite() wait. linuxBee's own work holds the file for some ms at
+// most.
+constexpr int kLookWaitMs = 100;
 
 // SQLite's primary result code (the low byte of an extended one); 0 when there is none.
 int codeOf(const QSqlError &error)
@@ -895,16 +898,32 @@ bool Catalogue::open(const QString &databasePath, const QString &serverKey, QStr
     {
         QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
         db.setDatabaseName(databasePath);
-        db.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=%1").arg(kHeldWaitMs));
+        db.setConnectOptions(QStringLiteral("QSQLITE_BUSY_TIMEOUT=%1").arg(kLookWaitMs));
         if (!db.open()) {
             met = db.lastError();
         } else {
+            {
+                // RM-HELD: a store's pages stay in memory until its commit. Written out earlier,
+                // each row would wait for a reader anew, and half a second would be as long as it
+                // stays.
+                QSqlQuery query(db);
+                opened = query.exec(QStringLiteral("PRAGMA cache_spill = OFF"));
+                if (!opened)
+                    met = query.lastError();
+            }
             // RM-HELD: a look first, reading only; a file that is up to date asks for no write.
             bool needs = false;
-            opened = needsSchema(db, &needs, &met);
+            opened = opened && needsSchema(db, &needs, &met);
             if (opened && needs) {
                 making = true;
                 opened = makeSchema(db, &met);
+            }
+            if (opened) {
+                // Open: its reads and stores wait longer than the open did.
+                QSqlQuery query(db);
+                opened = query.exec(QStringLiteral("PRAGMA busy_timeout = %1").arg(kHeldWaitMs));
+                if (!opened)
+                    met = query.lastError();
             }
             if (!opened)
                 db.close();
@@ -944,8 +963,9 @@ bool Catalogue::canWrite() const
     {
         QSqlDatabase db = d->database();
         QSqlQuery query(db);
-        // Waits for nobody. EXCLUSIVE, not IMMEDIATE: a reader alone stops a store at its commit.
-        if (!query.exec(QStringLiteral("PRAGMA busy_timeout = 0"))) {
+        // Waits for linuxBee's own reads on other threads, no longer: a reader alone stops a store
+        // at its commit, so EXCLUSIVE and not IMMEDIATE.
+        if (!query.exec(QStringLiteral("PRAGMA busy_timeout = %1").arg(kLookWaitMs))) {
             error = query.lastError();
         } else if (!query.exec(QStringLiteral("BEGIN EXCLUSIVE"))) {
             error = query.lastError();

@@ -1,6 +1,7 @@
 #include "shell/remoteshell.h"
 
 #include <QAction>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QMainWindow>
@@ -55,6 +56,9 @@ struct RemoteShell::Private {
         bool looking = false;
         bool owed = false; // a sync was asked for, or lost, and is to be made then
         bool madeAgain = false; // a lost sync was made again by itself
+        int waitMs = 0; // before a sync that was held at its store is made again; 0: none was
+        QElapsedTimer sinceHeld;
+        int waitTurn = 0; // the newest wait's number; an older timer does nothing
         QString said; // the words last said about the file
         // What was last read, so that a failed read is never "none".
         int count = 0;
@@ -87,6 +91,7 @@ struct RemoteShell::Private {
     bool letGoQueued = false;
 
     QTimer lookTimer; // RM-HELD
+    QStringList round; // RM-HELD: the files of this round that are still to be looked at
     int retryMs = 30000;
 
     // RM-WINDOW: the commands this shell turns off.
@@ -218,69 +223,107 @@ struct RemoteShell::Private {
         return false;
     }
 
-    // RM-HELD: the look. The server is asked nothing by it.
+    // RM-HELD: the look. The server is asked nothing by it. It takes one file at a time, with the
+    // event loop between two, and every one of them in a round.
     void look()
     {
-        const remote::ServerList list(settings, keys);
-        const QList<remote::ServerEntry> held = list.servers();
-        QStringList due;
+        if (!round.isEmpty())
+            return; // the round under way arms the timer at its end
         for (const std::unique_ptr<Entry> &entry : entries) {
             if (entry->looking && !entry->busy)
-                due.append(entry->server.key);
+                round.append(entry->server.key);
         }
-        for (const QString &key : std::as_const(due)) {
-            Entry *entry = find(key);
-            if (!entry || !entry->looking || entry->busy)
-                continue;
-            if (std::none_of(held.cbegin(), held.cend(),
-                    [&key](const remote::ServerEntry &s) { return s.key == key; })) {
-                entry->looking = false;
-                entry->owed = false;
-                continue;
-            }
-            const bool reopen = !entry->open;
-            if (reopen)
-                openCatalogue(*entry);
-            if (!entry->open) {
-                sayFile(*entry, entry->openError);
-                continue;
-            }
-            if (!entry->catalogue->canWrite()) {
-                entry->openError = troubleWords(*entry);
-                sayFile(*entry, entry->openError);
-                if (entry->catalogue->trouble() == remote::Catalogue::Trouble::Lost)
-                    entry->open = false;
-                else if (reopen)
-                    refill(*entry); // it can be read
-                continue;
-            }
-            entry->looking = false;
-            refill(*entry);
-            entry = find(key);
-            if (!entry)
-                continue;
-            if (!entry->open) {
-                // Opened, and lost at its first reading: not opened again by itself.
-                if (reopen) {
-                    entry->looking = false;
-                    entry->owed = false;
-                }
-                continue;
-            }
-            if (entry->looking)
-                continue; // held again as it was read
-            entry->said.clear();
-            if (entry->owed) {
-                entry->owed = false;
-                request(key);
-            }
+        lookNext();
+    }
+
+    void lookNext()
+    {
+        if (!round.isEmpty())
+            lookAt(round.takeFirst());
+        if (!round.isEmpty()) {
+            QTimer::singleShot(0, owner, [this] { lookNext(); });
+            return;
         }
         for (const std::unique_ptr<Entry> &entry : entries) {
             if (entry->looking) {
-                arm();
+                lookTimer.start(retryMs);
                 break;
             }
         }
+    }
+
+    void lookAt(const QString &key)
+    {
+        Entry *entry = find(key);
+        if (!entry || !entry->looking || entry->busy)
+            return;
+        const remote::ServerList list(settings, keys);
+        const QList<remote::ServerEntry> held = list.servers();
+        if (std::none_of(held.cbegin(), held.cend(),
+                [&key](const remote::ServerEntry &s) { return s.key == key; })) {
+            entry->looking = false;
+            entry->owed = false;
+            return;
+        }
+        const bool reopen = !entry->open;
+        if (reopen)
+            openCatalogue(*entry);
+        if (!entry->open) {
+            sayFile(*entry, entry->openError);
+            return;
+        }
+        if (!entry->catalogue->canWrite()) {
+            entry->openError = troubleWords(*entry);
+            sayFile(*entry, entry->openError);
+            if (entry->catalogue->trouble() == remote::Catalogue::Trouble::Lost)
+                entry->open = false;
+            else if (reopen)
+                refill(*entry); // it can be read
+            return;
+        }
+        entry->looking = false;
+        refill(*entry);
+        entry = find(key);
+        if (!entry)
+            return;
+        if (!entry->open) {
+            // Opened, and lost at its first reading: not opened again by itself.
+            if (reopen) {
+                entry->looking = false;
+                entry->owed = false;
+            }
+            return;
+        }
+        if (entry->looking)
+            return; // held again as it was read
+        entry->said.clear();
+        if (entry->owed)
+            makeOwed(*entry);
+    }
+
+    // RM-HELD: the sync that is owed, now, or when its wait is over. A sync that was held as it was
+    // stored read the whole server for nothing: each one in a row waits twice as long, to half an
+    // hour.
+    void makeOwed(Entry &entry)
+    {
+        const QString key = entry.server.key;
+        const qint64 left = entry.waitMs > 0 ? entry.waitMs - entry.sinceHeld.elapsed() : 0;
+        if (left <= 0) {
+            entry.owed = false;
+            request(key);
+            return;
+        }
+        // A wait set before a refresh by hand is longer than the one that counts now.
+        const int turn = ++entry.waitTurn;
+        QTimer::singleShot(int(left), owner, [this, key, turn] {
+            Entry *entry = find(key);
+            if (!entry || entry->waitTurn != turn)
+                return;
+            // Held meanwhile: the look makes it.
+            if (!entry->owed || entry->busy || entry->looking)
+                return;
+            makeOwed(*entry);
+        });
     }
 
     // The servers as the settings hold them now: a catalogue is opened for each new one, and one
@@ -313,14 +356,15 @@ struct RemoteShell::Private {
     }
 
     // RM-NODES: the navigator is told what every catalogue holds.
-    void publishNodes()
+    // With `only`, that server's file is read, and the others give what was last read.
+    void publishNodes(const Entry *only = nullptr)
     {
         QList<NavigatorPanel::RemoteNode> nodes;
         for (const std::unique_ptr<Entry> &entry : entries) {
             NavigatorPanel::RemoteNode node;
             node.key = entry->server.key;
             node.title = RemoteShell::tr("Navidrome (%1)").arg(hostOf(*entry));
-            if (entry->open) {
+            if (entry->open && (!only || entry.get() == only)) {
                 const int count = entry->catalogue->songCount();
                 if (!troubled(*entry)) {
                     const QList<std::pair<QString, QString>> playlists
@@ -392,6 +436,10 @@ struct RemoteShell::Private {
                 }
             }
         }
+        // Opened with nothing to show, for a file that cannot be read: the bar says why, though it
+        // did before (another line may have come since).
+        if (failed && cachedNode != node)
+            say(*entry, entry->openError);
         cachedNode = node;
         // What was here stays when the file cannot be read; another node has nothing to show.
         if (!failed)
@@ -503,8 +551,10 @@ struct RemoteShell::Private {
     // A sync asked for by hand: a lost one may be made again by itself once more.
     void byHand(const QString &key)
     {
-        if (Entry *entry = find(key))
+        if (Entry *entry = find(key)) {
             entry->madeAgain = false;
+            entry->waitMs = 0;
+        }
         request(key);
     }
 
@@ -694,6 +744,7 @@ struct RemoteShell::Private {
                     words = RemoteShell::tr("Navidrome refused the key.");
                 } else if (report.completed) {
                     entry->madeAgain = false;
+                    entry->waitMs = 0;
                     entry->owed = false;
                     entry->said.clear();
                     // A refusal heard while this ran stays.
@@ -717,6 +768,9 @@ struct RemoteShell::Private {
                     words = entry->said = lostWords;
                 } else if (report.notStored) {
                     entry->owed = true;
+                    entry->waitMs
+                        = entry->waitMs > 0 ? std::min(entry->waitMs * 2, 60 * retryMs) : retryMs;
+                    entry->sinceHeld.start();
                     lookLater(*entry);
                     words = entry->said = report.refused;
                 } else if (report.refused == kSyncSilent) {
@@ -731,8 +785,10 @@ struct RemoteShell::Private {
                     refill(*entry);
                 } else if (report.completed) {
                     cachedStale = true;
-                    if (lost)
+                    if (lost) {
                         entry->open = false;
+                        entry->openError = lostWords;
+                    }
                     lookLater(*entry);
                 }
                 say(*entry, words);
@@ -744,11 +800,12 @@ struct RemoteShell::Private {
     // What the sync wrote, or a file that can be used again, is on the navigator, and the node on
     // show is read again. Only a node that can hold remote tracks is: a library section is not read
     // for a sync.
+    // RM-HELD: only this server's file is read; each other one that is held would be waited for.
     void refill(const Entry &entry)
     {
         cachedStale = true;
         letGoResolved();
-        publishNodes();
+        publishNodes(&entry);
         const QString node = shell->currentNode();
         if (node == kRemotePrefix + entry.server.key
             || node.startsWith(kRemotePrefix + entry.server.key + QLatin1Char('/'))
