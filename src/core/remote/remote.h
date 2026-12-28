@@ -54,6 +54,9 @@ struct SyncReport {
     // RM-REACH (N-9d): it did not complete because a request got no answer: no connection, none in
     // time, or a gateway's 502, 503 or 504. Whatever `refused` says.
     bool noAnswer = false;
+    // RM-HELD: it did not complete because another program held the catalogue as it was to be
+    // stored: everything was read and nothing stored.
+    bool notStored = false;
 };
 
 // RM-STORE: the catalogue of one server, in its own SQLite file.
@@ -64,7 +67,21 @@ public:
     Catalogue(const Catalogue &) = delete;
     Catalogue &operator=(const Catalogue &) = delete;
 
+    // RM-HELD: with another program holding the file it waits a tenth of a second, and *error is
+    // heldWords(). The reads and the store of an open one wait half a second. A file that needs no
+    // upgrade is opened though another program writes to it.
     bool open(const QString &databasePath, const QString &serverKey, QString *error);
+    // RM-HELD: whether a sync could store now; a short look, that waits a tenth of a second:
+    // linuxBee's own reads on other threads are not another program.
+    bool canWrite() const;
+    static QString heldWords();
+    // RM-HELD: what the last read, store or canWrite() met. What a read gave then is not "none".
+    // Held: another program has the file. Lost: the file could not be read or written (its drive
+    // went, it is damaged): this catalogue is closed until open() is called again.
+    enum class Trouble { None, Held, Lost };
+    Trouble trouble() const;
+    static QString lostWords();
+    static QString damagedWords(const QString &databasePath); // no database, or not a whole one
     int songCount() const;
     int albumCount() const;
     int playlistCount() const;

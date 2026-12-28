@@ -13,15 +13,36 @@
 #include <QNetworkRequest>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QTcpSocket>
 #include <QtTest>
 
+#include <atomic>
 #include <cstring>
+#include <dlfcn.h>
 #include <optional>
+#include <sys/socket.h>
 
 #include "remote/relay.h"
 #include "remote/remote.h"
 #include "support/fakesubsonic.h"
+
+// Every socket of this program is made here, Qt's too. While g_smallBuffers is set each gets buffers of 64 KiB (Linux doubles that), which
+// then do not grow; a connection taken by a listening socket has that one's.
+static std::atomic<bool> g_smallBuffers { false };
+static std::atomic<int> g_small { 0 };
+extern "C" __attribute__((visibility("default"))) int socket(int domain, int type, int protocol) noexcept
+{
+    using Real = int (*)(int, int, int);
+    static const Real real = reinterpret_cast<Real>(::dlsym(RTLD_NEXT, "socket"));
+    const int fd = real(domain, type, protocol);
+    if (fd >= 0 && g_smallBuffers) {
+        const int size = 64 * 1024;
+        if (::setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &size, sizeof size) == 0 && ::setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof size) == 0)
+            ++g_small;
+    }
+    return fd;
+}
 
 using namespace linuxbee;
 using namespace linuxbee::remote;
@@ -359,8 +380,12 @@ void RemoteRelayTest::itListensOnLoopbackOnly()
 void RemoteRelayTest::aSlowClientHoldsTheServerBack()
 {
     // RM-RELAY: bytes are passed as the client takes them. A client that takes none holds the relay at a
-    // bound (8 MiB of one answer), and the relay then holds the server back: of a 64 MB song, more than
-    // 16 MB is still unsent at the server after 2 s (the system's buffers between them hold the rest).
+    // bound (8 MiB of one answer), and the relay then holds the server back. The system's buffers between them
+    // would hold up to 56 MB more, by the machine's settings: here they are small, 2 MB for all of them is
+    // ample, and what has left the server after 2 s is what the relay holds.
+    g_smallBuffers = true;
+    const auto usual = qScopeGuard([] { g_smallBuffers = false; });
+    g_small = 0;
     FakeSubsonic fake;
     QVERIFY(fake.listen());
     fake.fill(1);
@@ -377,7 +402,9 @@ void RemoteRelayTest::aSlowClientHoldsTheServerBack()
     QTRY_COMPARE_WITH_TIMEOUT(fake.requestsTo(s(u"stream")).size(), 1, 5000);
     QTest::qWait(2000);
     const qint64 unsent = fake.streamUnsent();
-    QVERIFY2(unsent > 16 * 1000 * 1000, qPrintable(QString::number(unsent)));
+    QVERIFY2(g_small >= 4, qPrintable(QString::number(g_small))); // the fake's, the relay's two and the client's
+    const qint64 left = 64 * 1000 * 1000 - unsent;
+    QVERIFY2(left > 0 && left < 8 * 1024 * 1024 + 2 * 1000 * 1000, qPrintable(QString::number(left)));
 }
 
 void RemoteRelayTest::aRangePastTheEndEndsThatReadOnly()
